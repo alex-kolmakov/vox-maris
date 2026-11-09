@@ -1,0 +1,38 @@
+# Every hard limit in one audited place. Starting values, to be calibrated on real runs.
+version: 1
+
+# Admission
+max_file_bytes: 21474836480
+max_duration_s: 259200
+min_duration_s: 30
+min_sample_rate: 1000
+max_sample_rate: 768000
+max_channels: 64
+low_sample_rate: 4000
+
+# Inspection
+inspect_blocks: 64
+heavy_clip_fraction: 0.01
+quiet_rms_dbfs: -90.0
+
+# Run guards
+run_wall_s: 21600
+run_retries: 20
+tool_max_attempts: 4
+backoff_base_s: 1.0
+backoff_cap_s: 30.0
+max_dead_fraction: 0.1
+chunk_s: 600
+
+# Spend
+llm_usd: 0.5
+gpu_usd: 2.0
+
+# Agent loops
+agent_turns: 8
+script_revisions: 3
+voice_regenerations: 2
+
+# Output
+disk_gb: 50
+max_sounds: 50000

@@ -82,6 +82,13 @@ root_package = "hydrophone_listener"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
+name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
+type = "layers"
+layers = ["limits | errors", "contracts"]
+containers = ["hydrophone_listener"]
+exhaustive = false
+
+[[tool.importlinter.contracts]]
 name = "Core stays free of ML and agent frameworks"
 type = "forbidden"
 source_modules = ["hydrophone_listener"]
