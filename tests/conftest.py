@@ -7,6 +7,7 @@ import pytest
 from hydrophone_listener.budget import Budget
 from hydrophone_listener.contracts import Resource
 from hydrophone_listener.limits import Limits
+from hydrophone_listener.runner import ToolRunner
 from hydrophone_listener.store import RunStore
 from hydrophone_listener.trace import Tracer
 
@@ -37,3 +38,8 @@ def budget(store: RunStore, limits: Limits) -> Budget:
         replay=store.budget_entries(),
         sink=store.budget_append,
     )
+
+
+@pytest.fixture
+def runner(store: RunStore, tracer: Tracer, budget: Budget, limits: Limits) -> ToolRunner:
+    return ToolRunner(store, tracer, budget, limits, sleep=lambda _s: None)
