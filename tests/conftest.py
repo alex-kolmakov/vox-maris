@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from hydrophone_listener.budget import Budget
+from hydrophone_listener.contracts import Resource
 from hydrophone_listener.limits import Limits
 from hydrophone_listener.store import RunStore
 from hydrophone_listener.trace import Tracer
@@ -22,3 +24,16 @@ def store(tmp_path: Path) -> RunStore:
 @pytest.fixture
 def tracer(store: RunStore) -> Tracer:
     return Tracer(store.events_path, run_id="rec-1", record_id="rec-1", session_id="s1")
+
+
+@pytest.fixture
+def budget(store: RunStore, limits: Limits) -> Budget:
+    return Budget(
+        {
+            Resource.LLM_USD: 0.5,
+            Resource.GPU_USD: limits.gpu_usd,
+            Resource.RETRIES: limits.run_retries,
+        },
+        replay=store.budget_entries(),
+        sink=store.budget_append,
+    )
