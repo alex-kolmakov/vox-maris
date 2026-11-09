@@ -1,0 +1,57 @@
+# Fast gate on every commit. Slow tests and evals run separately (make gate).
+minimum_pre_commit_version: "4.0"
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]
+  - repo: local
+    hooks:
+      - id: no-data-files
+        name: no audio, video or array files in git
+        entry: "audio, video and array files must not be committed"
+        language: fail
+        files: '(?i)\.(wav|flac|mp3|ogg|mp4|mov|npy|npz|h5|ckpt|safetensors|onnx|pt|pth)$'
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --exit-non-zero-on-fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy strict
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: import-linter
+        name: import layers
+        entry: uv run lint-imports
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: pytest-fast
+        name: unit tests with coverage floor
+        entry: uv run pytest -m "not slow" --cov --cov-report=term-missing
+        language: system
+        pass_filenames: false
+        always_run: true

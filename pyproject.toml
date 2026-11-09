@@ -1,0 +1,88 @@
+[project]
+name = "hydrophone-listener"
+version = "0.1.0"
+description = "Upload any hydrophone recording; get a page, a teaser video and every detected sound."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "MIT" }
+dependencies = [
+    "pydantic>=2.9",
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "soundfile>=0.12",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+agent = ["pydantic-ai-slim>=2.66"]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "pre-commit>=4.0",
+    "import-linter>=2.1",
+    "detect-secrets>=1.5",
+    "types-pyyaml",
+    "scipy-stubs",
+]
+
+[project.scripts]
+hydrophone-listener = "hydrophone_listener.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hydrophone_listener"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RET", "PTH", "S", "BLE", "T20", "RUF", "PL"]
+ignore = ["PLR0913", "PLR0917", "PLR2004", "S301"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607", "PLR0915"]
+"scripts/**" = ["T20"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["soundfile", "soundfile.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers --strict-config"
+markers = ["slow: excluded from the pre-commit run"]
+
+[tool.coverage.run]
+source = ["hydrophone_listener"]
+branch = true
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+
+[tool.importlinter]
+root_package = "hydrophone_listener"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Core stays free of ML and agent frameworks"
+type = "forbidden"
+source_modules = ["hydrophone_listener"]
+forbidden_modules = ["torch", "tensorflow", "transformers"]
