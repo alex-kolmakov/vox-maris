@@ -11,9 +11,11 @@ from pathlib import Path
 import mlx_whisper
 import numpy as np
 import soundfile as sf
+import torch
 from kokoro import KPipeline
 
 WHISPER = "mlx-community/whisper-large-v3-turbo"
+SEED = 7
 RATE = 24000
 GOOD_RECALL = 0.85
 SLOWER_EACH_TRY = 0.05
@@ -40,6 +42,7 @@ def main():
         best = None
         for attempt in range(request["regenerations"] + 1):
             speed = 1.0 - SLOWER_EACH_TRY * attempt
+            torch.manual_seed(SEED + attempt)
             audio = np.concatenate(
                 [r.audio.numpy() for r in pipeline(text, voice=voice, speed=speed)]
             )

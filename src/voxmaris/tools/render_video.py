@@ -140,7 +140,8 @@ class Studio:
         self.inp = inp
         self.artifacts = artifacts
         self.frames_dir = artifacts / "video"
-        self.frames_dir.mkdir(exist_ok=True)
+        shutil.rmtree(self.frames_dir, ignore_errors=True)
+        self.frames_dir.mkdir()
         self.plan = json.loads((artifacts / inp.plan).read_text())
         self.script: dict[str, str] = json.loads((artifacts / inp.script).read_text())
         self.sections = self.plan["sections"]

@@ -57,7 +57,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         except DirtyRepositoryError as exc:
             sys.stderr.write(f"{exc}\n")
             return 2
-        settings = {"voice": args.voice, "title": args.title or args.id, "agent": args.agent}
+        settings = {
+            "voice": args.voice,
+            "title": args.title or args.id,
+            "agent": args.agent,
+            "script_from": args.script_from,
+        }
         manifest = build_manifest(repo, commit, settings, Path(__file__).resolve().parent)
         if agent is not None:
             manifest["language_model"] = lm_model_fingerprint(agent.profile.model)
