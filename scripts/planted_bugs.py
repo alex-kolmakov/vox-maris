@@ -1,0 +1,98 @@
+"""Plant known bugs in a throwaway copy and confirm the fast tests catch each one. Exit 1 if not."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PACKAGE = "src/voxmaris/"
+BUGS = [
+    ("ledger ignored on resume", "runner.py", "recorded = self._store.ledger_get(key)", "recorded = None"),
+    ("orphaned money forgotten", "budget.py", "for orphan in list(self._open.values()):", "for orphan in []:"),
+    ("held money not counted", "budget.py", "self._spent[resource] + held + amount", "self._spent[resource] + amount"),
+    ("torn tail not repaired", "store.py", 'if data and not data.endswith(b"\\n"):', "if False:"),
+    ("SIGKILL treated as permanent", "runner.py", "if exit_code == -signal.SIGKILL:", "if False:"),
+    ("argument values leak to the caller", "runner.py", "include_input=False", "include_input=True"),
+    ("symlink followed", "workflow.py", "info = path.lstat()", "info = path.stat()"),
+    ("silence accepted", "tools/inspect_recording.py", "if peak == 0.0:", "if peak < 0.0:"),
+    ("attempt cap removed", "runner.py", "if attempt >= self._limits.tool_max_attempts:", "if attempt >= 10**6:"),
+    ("deadline ignored", "runner.py", "if self._monotonic() >= self._deadline:", "if False:"),
+    ("fixable error escapes the run", "workflow.py", "except ToolError as exc:", "except ZeroDivisionError as exc:"),
+    ("stubborn item stops the run", "workflow.py", "            dead += 1", "            raise"),
+    ("node spans may carry cost", "trace.py", "if self.kind not in LEAF_KINDS and any(", "if False and any("),
+    ("noise floor ignored", "detection.py", "if patch.peak_db >= getattr(floors, scale.name):", "if True:"),
+    ("percussive floor ignored", "detection.py", 'if row["peak_db"] >= floors.percussive[row["band"]]', "if True"),
+    ("frequencies not clamped for Raven", "report.py", "high = min(nyquist, float(row[\"f_hi\"]))", "high = float(row[\"f_hi\"])"),
+    ("agent turn cap removed", "agent/guard.py", "if self.turns > self._limits.agent_turns:", "if False:"),
+    ("repeated answers not stopped", "agent/guard.py", "if signature == self._previous:", "if False:"),
+    ("triage decision paid for twice", "agent/triage.py", "recorded = store.ledger_get(key)", "recorded = None"),
+    ("script checks skipped", "storyboard.py", "if _DIGIT.search(text):", "if False:"),
+    ("unsupported sources allowed in script", "storyboard.py", "BANNED_SOURCES - allowed", "frozenset()"),
+    ("script paid for twice", "agent/writer.py", "recorded = writing.store.ledger_get(key)", "recorded = None"),
+    ("writer failure not caught", "agent/writer.py", "except (AgentStoppedError, BudgetRefusedError) as exc:", "except ZeroDivisionError as exc:"),
+    ("filler allowed in script", "storyboard.py", 'issues += [f"{sid}: filler, remove: {p}" for p in BANNED_FILLER if p in lowered]', "pass"),
+    ("uncertainty allowed everywhere", "storyboard.py", 'if sid != "outro":\n        issues += [', "if False:\n        issues += ["),
+    ("single confident seconds count as song", "tools/humpback.py", "if second - start >= MIN_RUN_S:", "if True:"),
+    ("weak crackle named as shrimp", "storyboard.py", 'float(np.median([c["rate"] for c in inside])) >= CRACKLE_RATE', "True"),
+    ("named close-ups left out of the plan", "storyboard.py", "chosen = [*known, *[p for p in picks if p[\"label\"] != \"shrimp\"]][:MAX_CLOSEUPS]", "chosen = picks[:MAX_CLOSEUPS]"),
+    ("vessel not hedged", "storyboard.py", "[] if any(h in lowered for h in HEDGES) else", "[] if True else"),
+    ("parts may write other segments", "agent/writer.py", "extra = sorted(set(written) - set(ids))", "extra = []"),
+    ("video loudness unchecked", "tools/render_video.py", "if abs(lufs - TARGET_LUFS) > LUFS_TOLERANCE:", "if False:"),
+    ("video duration unchecked", "tools/render_video.py", "if abs(duration - expected_s) > DURATION_TOLERANCE_S:", "if False:"),
+    ("section gaps from a bad partition", "sections.py", "b = a\n    return cuts[::-1]", "b = a - 1 if a else a\n    return cuts[::-1]"),
+    ("source hash left out of the key", "workflow.py", "source = deps.runner.call(deps.tools.fingerprint, fingerprint_input)", 'source = deps.runner.call(deps.tools.fingerprint, fingerprint_input).model_copy(update={"sha256": "0" * 64})'),
+]  # fmt: skip
+
+
+def check(bug: tuple[str, str, str, str]) -> tuple[str, str]:
+    name, relative, before, after = bug
+    with tempfile.TemporaryDirectory(prefix="planted-") as raw:
+        work = Path(raw)
+        shutil.copytree(ROOT / "src", work / "src")
+        shutil.copytree(
+            ROOT / "tests", work / "tests", ignore=shutil.ignore_patterns("__pycache__")
+        )
+        shutil.copy2(ROOT / "pyproject.toml", work / "pyproject.toml")
+        target = work / PACKAGE / relative
+        source = target.read_text()
+        if before not in source:
+            return name, "NOT APPLIED"
+        text = source.replace(before, after, 1)
+        target.write_text(text)
+        env = {**os.environ, "PYTHONPATH": str(work / "src")}
+        outcome = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-m",
+                "not slow",
+                "-x",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+            ],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+    return name, "caught" if outcome.returncode == 1 else f"SURVIVED ({outcome.returncode})"
+
+
+def main() -> int:
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(check, BUGS))
+    for name, verdict in results:
+        print(f"{verdict:12} {name}")
+    return 0 if all(verdict == "caught" for _, verdict in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
