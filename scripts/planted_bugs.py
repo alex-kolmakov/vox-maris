@@ -44,7 +44,7 @@ BUGS = [
     ("shape check skipped for whales", "storyboard.py", "if detector.needs_matching_sound:", "if False:"),
     ("agent can invent claims", "agent/deliberate.py", "        if unknown:\n", "        if False:\n"),
     ("video made from uncommitted code", "provenance.py", "    if changes:\n", "    if False:\n"),
-    ("vessel not hedged", "storyboard.py", "[] if any(h in lowered for h in HEDGES) else", "[] if True else"),
+    ("vessel not hedged", "storyboard.py", "if any(h in lowered for h in HEDGES)", "if True"),
     ("parts may write other segments", "agent/writer.py", "extra = sorted(set(written) - set(ids))", "extra = []"),
     ("video loudness unchecked", "tools/render_video.py", "if abs(lufs - TARGET_LUFS) > LUFS_TOLERANCE:", "if False:"),
     ("video duration unchecked", "tools/render_video.py", "if abs(duration - expected_s) > DURATION_TOLERANCE_S:", "if False:"),

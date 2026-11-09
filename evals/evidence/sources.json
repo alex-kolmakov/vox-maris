@@ -1,0 +1,204 @@
+{
+ "cards": {
+  "blue_whale": {
+   "absent_tested": [
+    "est_cameron_ship_channel",
+    "est_hudson_river_as02",
+    "fw_chew_magna_reservoir_192k",
+    "fw_krakojohka_pearl_mussels"
+   ],
+   "claims_where_unknown": [],
+   "false_claims": [],
+   "present_found": [
+    "monterey"
+   ],
+   "present_missed": []
+  },
+  "fin_whale": {
+   "absent_tested": [
+    "est_cameron_ship_channel",
+    "est_hudson_river_as02",
+    "fw_chew_magna_reservoir_192k",
+    "fw_krakojohka_pearl_mussels"
+   ],
+   "claims_where_unknown": [],
+   "false_claims": [],
+   "present_found": [
+    "monterey"
+   ],
+   "present_missed": []
+  },
+  "humpback": {
+   "absent_tested": [
+    "est_cameron_ship_channel",
+    "est_hudson_river_as02",
+    "fw_chew_magna_reservoir_192k",
+    "fw_krakojohka_pearl_mussels"
+   ],
+   "claims_where_unknown": [],
+   "false_claims": [],
+   "present_found": [
+    "monterey"
+   ],
+   "present_missed": []
+  },
+  "snapping_shrimp": {
+   "absent_tested": [
+    "arc_glider_sg153_polarfront",
+    "arc_greenland_sony_stereo",
+    "arc_greenland_soundtrap",
+    "arc_mbarc_arctic01b_32k",
+    "atl_hatteras_adeon_4ch16k",
+    "est_hudson_river_as02",
+    "fw_chew_magna_reservoir_192k",
+    "fw_krakojohka_pearl_mussels",
+    "ice_palaoa_ekstrom_shelf_96k",
+    "mb01",
+    "monterey",
+    "nrs01_ice",
+    "sb01",
+    "so_weddell_awi229_sv1010"
+   ],
+   "claims_where_unknown": [],
+   "false_claims": [],
+   "measures": {
+    "arc_glider_sg153_polarfront": {
+     "claimed": false,
+     "kurtosis": 230.4,
+     "rate": 27.3
+    },
+    "arc_greenland_sony_stereo": {
+     "claimed": false,
+     "kurtosis": 3.1,
+     "rate": 5.8
+    },
+    "arc_greenland_soundtrap": {
+     "claimed": false,
+     "kurtosis": 7.1,
+     "rate": 41.3
+    },
+    "arc_mbarc_arctic01b_32k": {
+     "claimed": false,
+     "kurtosis": 3.1,
+     "rate": 4.8
+    },
+    "atl_hatteras_adeon_4ch16k": {
+     "claimed": false,
+     "kurtosis": 3.0,
+     "rate": 0.8
+    },
+    "est_cameron_ship_channel": {
+     "claimed": false,
+     "kurtosis": 57.0,
+     "rate": 46.8
+    },
+    "est_hudson_river_as02": {
+     "claimed": false,
+     "kurtosis": 23.2,
+     "rate": 4.8
+    },
+    "fk01_reef": {
+     "claimed": true,
+     "kurtosis": 1615.6,
+     "rate": 55.7
+    },
+    "fw_chew_magna_reservoir_192k": {
+     "claimed": false,
+     "kurtosis": 13.3,
+     "rate": 16.6
+    },
+    "fw_krakojohka_pearl_mussels": {
+     "claimed": false,
+     "kurtosis": 407.7,
+     "rate": 14.2
+    },
+    "gr01": {
+     "claimed": true,
+     "kurtosis": 481.8,
+     "rate": 66.5
+    },
+    "ice_palaoa_ekstrom_shelf_96k": {
+     "claimed": false,
+     "kurtosis": 5.8,
+     "rate": 42.0
+    },
+    "mb01": {
+     "claimed": false,
+     "kurtosis": 3.1,
+     "rate": 5.9
+    },
+    "monterey": {
+     "claimed": false,
+     "kurtosis": 3.9,
+     "rate": 7.5
+    },
+    "nrs01_ice": {
+     "claimed": false,
+     "kurtosis": null,
+     "rate": null
+    },
+    "reef_eu9_coral_100k": {
+     "claimed": true,
+     "kurtosis": 2161.0,
+     "rate": 80.1
+    },
+    "reef_moorea_e2b_barrier_slope": {
+     "claimed": true,
+     "kurtosis": 169.3,
+     "rate": 86.3
+    },
+    "sb01": {
+     "claimed": false,
+     "kurtosis": 3.0,
+     "rate": 3.3
+    },
+    "so_weddell_awi229_sv1010": {
+     "claimed": false,
+     "kurtosis": null,
+     "rate": null
+    }
+   },
+   "present_found": [
+    "fk01_reef",
+    "gr01",
+    "reef_eu9_coral_100k",
+    "reef_moorea_e2b_barrier_slope"
+   ],
+   "present_missed": []
+  },
+  "vessel": {
+   "claims": 13,
+   "new_site_claims": 5,
+   "new_site_precision": 0.6,
+   "new_site_true": 3,
+   "precision": 0.85,
+   "rule_was_tuned_on": "fk01_reef",
+   "sites": {
+    "fk01_reef": {
+     "claims": 8,
+     "log_rows_in_deployment": 757,
+     "true": 8
+    },
+    "gr01": {
+     "claims": 3,
+     "log_rows_in_deployment": 94,
+     "true": 1
+    },
+    "mb01": {
+     "claims": 1,
+     "log_rows_in_deployment": 401,
+     "true": 1
+    },
+    "sb01": {
+     "claims": 1,
+     "log_rows_in_deployment": 1228,
+     "true": 1
+    }
+   },
+   "true": 11
+  }
+ },
+ "failed": [],
+ "registry_sha256": "7a7ca3be9c082941f82233330720966d66aaf51f09116c027442dfa03aae7639",
+ "registry_version": 1
+}

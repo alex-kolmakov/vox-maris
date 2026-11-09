@@ -32,6 +32,7 @@ OUT = ROOT / "evals/evidence/sources.json"
 CHUNK_S = 600
 MIN_VESSEL_PRECISION = 0.5
 MIN_VESSEL_EVENTS = 5
+TUNED_ON = "fk01_reef"
 
 
 def expand(value: str) -> Path:
@@ -125,7 +126,7 @@ def vessel(path: Path, spec: dict[str, Any]) -> dict[str, Any]:
                 b = dt.datetime.fromisoformat(row[1].replace("Z", "+00:00")).astimezone(dt.UTC)
                 logged.append(((a - start).total_seconds(), (b - start).total_seconds()))
     hits = sum(any(a < e and b > s for s, e in logged) for a, b, _ in passages)
-    return {"claims": len(passages), "true": hits, "logged": len(logged)}
+    return {"claims": len(passages), "true": hits, "log_rows_in_deployment": len(logged)}
 
 
 def job(item: tuple[str, str, Any, Path]) -> tuple[str, str, Any]:
@@ -176,11 +177,20 @@ def main() -> int:
             cards[key] = card({n: r[key] for n, r in results["whales"].items()}, corpus[key], {})
     logs = results["vessel"]
     claims, true = sum(r["claims"] for r in logs.values()), sum(r["true"] for r in logs.values())
+    fresh = {n: r for n, r in logs.items() if n != TUNED_ON}
+    fresh_claims, fresh_true = (
+        sum(r["claims"] for r in fresh.values()),
+        sum(r["true"] for r in fresh.values()),
+    )
     cards[VESSEL_ID] = {
         "sites": logs,
         "claims": claims,
         "true": true,
         "precision": round(true / max(claims, 1), 2),
+        "rule_was_tuned_on": TUNED_ON,
+        "new_site_claims": fresh_claims,
+        "new_site_true": fresh_true,
+        "new_site_precision": round(fresh_true / max(fresh_claims, 1), 2),
     }
     failures = []
     for key, value in cards.items():
@@ -195,7 +205,7 @@ def main() -> int:
         "cards": cards,
         "failed": failures,
     }
-    OUT.write_text(json.dumps(document, indent=1, sort_keys=True))
+    OUT.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n")
     print("FAILED:" if failures else "ALL PASSED", failures)
     return 1 if failures else 0
 
