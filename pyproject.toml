@@ -84,7 +84,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
 type = "layers"
-layers = ["limits | errors", "contracts"]
+layers = ["store", "limits | errors", "contracts"]
 containers = ["hydrophone_listener"]
 exhaustive = false
 
