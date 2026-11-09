@@ -1,0 +1,68 @@
+# Which sounds Vox Maris may name, and on what evidence. Thresholds are frozen here and scored by
+# `make eval-sources`; changing one means rerunning that gate. "probably" and "possibly" are the
+# only wordings allowed.
+version: 1
+detectors:
+  snapping_shrimp:
+    spoken: the crackle of snapping shrimp
+    screen: Snapping shrimp (probable)
+    claim: probably
+    words: [shrimp]
+    min_rate: 8000
+    how_we_know: this part crackles at the density and sharpness snapping shrimp produce
+    crackle_rate: 30.0
+    crackle_kurtosis: 100.0
+    min_closeup_hz: 2000.0
+  humpback:
+    spoken: humpback whale song
+    screen: Humpback whale song (probable)
+    claim: probably
+    words: [humpback, whale, whales]
+    min_rate: 10000
+    how_we_know: a humpback model was confident for a long stretch around it
+    model: humpback
+    step_s: 1.0
+    score: 0.9
+    min_run_s: 20.0
+    band_hz: [100.0, 4000.0]
+    duration_s: [0.3, 8.0]
+  blue_whale:
+    spoken: a blue whale call
+    screen: Blue whale call (possible)
+    claim: possibly
+    words: [blue, whale, whales]
+    min_rate: 1000
+    how_we_know: a whale model was confident and the sound has the pitch and length of a blue whale call
+    model: multispecies:Bm
+    step_s: 5.0
+    score: 0.9
+    min_run_s: 10.0
+    needs_matching_sound: true
+    band_hz: [36.0, 50.0]
+    duration_s: [4.0, 60.0]
+  fin_whale:
+    spoken: a fin whale pulse
+    screen: Fin whale pulse (possible)
+    claim: possibly
+    words: [fin, whale, whales]
+    min_rate: 1000
+    how_we_know: a whale model was confident and the sound has the pitch and length of a fin whale pulse
+    model: multispecies:Bp
+    step_s: 5.0
+    score: 0.9
+    min_run_s: 5.0
+    needs_matching_sound: true
+    min_runs_per_hour: 6.0
+    band_hz: [15.0, 30.0]
+    duration_s: [0.3, 3.0]
+  vessel:
+    spoken: a passing vessel
+    screen: Passing vessel (possible)
+    claim: possibly
+    words: [vessel, vessels, boat, boats, ship, ships, engine, engines]
+    min_rate: 2000
+    how_we_know: low sound rose well above its usual level for minutes, as a passing vessel does
+    band_hz: [20.0, 1000.0]
+    rise_db: 6.0
+    min_seconds: 300.0
+    floor_seconds: 3600.0

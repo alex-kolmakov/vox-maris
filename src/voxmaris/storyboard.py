@@ -10,6 +10,7 @@ import numpy as np
 from scipy import ndimage
 
 from voxmaris.sections import Section, SectionStats
+from voxmaris.sources import Detector, registry
 
 AMBIENCE_S = 20.0
 MAX_CLOSEUPS = 3
@@ -43,25 +44,17 @@ BANNED_OUTSIDE_OUTRO = (
 SPED_UP = "sped up"
 REPEAT_WORDS = 4
 REPEAT_SEGMENTS = 5
-CRACKLE_RATE = 30.0
-CRACKLE_KURTOSIS = 100.0
-SHRIMP = "the crackle of snapping shrimp"
-HUMPBACK = "humpback whale song"
-VESSEL = "a passing vessel"
-SOURCE_WORDS = {
-    SHRIMP: {"shrimp"},
-    HUMPBACK: {"humpback", "whale", "whales"},
-    VESSEL: {"vessel", "vessels", "boat", "boats", "ship", "ships", "engine", "engines"},
+REG = registry().detectors
+SHRIMP_ID, HUMPBACK_ID, VESSEL_ID = "snapping_shrimp", "humpback", "vessel"
+SHRIMP, HUMPBACK, VESSEL = REG[SHRIMP_ID].spoken, REG[HUMPBACK_ID].spoken, REG[VESSEL_ID].spoken
+SOURCE_WORDS = {d.spoken: set(d.words) for d in REG.values()}
+POSSIBLE_ONLY = {d.spoken for d in REG.values() if d.claim == "possibly"}
+HEDGED_WORDS = {w for d in REG.values() if d.claim == "possibly" for w in d.words} - {
+    "whale",
+    "whales",
 }
-POSSIBLE_ONLY = {VESSEL}
 HEDGES = ("possibly", "perhaps", "might", "may ", "could")
-VESSEL_LOW_HZ = 20.0
-VESSEL_HIGH_HZ = 1000.0
-VESSEL_RISE_DB = 6.0
-VESSEL_MIN_S = 300.0
-VESSEL_FLOOR_S = 3600.0
 COLUMN_S = 10.0
-MIN_SHRIMP_HZ = 2000.0
 MUCH_DB = 8.0
 CHANGE_DB = 3.0
 TREND_DB = 4.0
@@ -236,7 +229,8 @@ def pick_closeups(
     bursts_all = percussive
     bursts = sorted(filter(inside, percussive), key=lambda s: s["score"], reverse=True)
     if shrimp:
-        bursts = [b for b in bursts if b["f_lo"] >= MIN_SHRIMP_HZ]
+        floor = REG[SHRIMP_ID].min_closeup_hz or 0.0
+        bursts = [b for b in bursts if b["f_lo"] >= floor]
     if bursts:
         same_band = [b for b in bursts if abs(b["band"] - bursts[0]["band"]) <= 1]
         chosen: list[dict[str, Any]] = []
@@ -247,7 +241,7 @@ def pick_closeups(
                 break
         plans.append(
             {
-                "label": "shrimp" if shrimp else "click",
+                "label": SHRIMP_ID if shrimp else "click",
                 "examples": [_box(c) for c in chosen],
                 "why": "a clear snap from a section full of them"
                 if shrimp
@@ -263,7 +257,7 @@ def pick_closeups(
 def build_plan(
     sections: list[Section], clear: list[dict[str, Any]], percussive: list[dict[str, Any]],
     every: list[dict[str, Any]], total_s: float,
-    humpback_runs: tuple[tuple[float, float], ...] = (),
+    runs: dict[str, list[tuple[float, float]]] | None = None,
     passages: tuple[tuple[float, float, float], ...] = (),
     names: list[list[str]] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
@@ -281,18 +275,19 @@ def build_plan(
                 "words": WORDS["section"],
             }
         )
-        shrimp = names is not None and SHRIMP in names[section.number - 1]
+        allowed = names[section.number - 1] if names is not None else None
+        shrimp = allowed is not None and SHRIMP in allowed
         picks = pick_closeups(section, clear, percussive, every, shrimp)
         known = [
             item
             for item in (
                 vessel_closeup(section, list(passages)),
-                humpback_closeup(section, every, list(humpback_runs)),
-                *[p for p in picks if p["label"] == "shrimp"],
+                *[whale_closeup(section, every, key, items) for key, items in (runs or {}).items()],
+                *[p for p in picks if p["label"] == SHRIMP_ID],
             )
-            if item
+            if item and (allowed is None or REG[item["label"]].spoken in allowed)
         ]
-        chosen = [*known, *[p for p in picks if p["label"] != "shrimp"]][:MAX_CLOSEUPS]
+        chosen = [*known, *[p for p in picks if p["label"] != SHRIMP_ID]][:MAX_CLOSEUPS]
         for k, closeup in enumerate(chosen, start=1):
             segments.append(
                 {
@@ -424,50 +419,75 @@ def _overview(plan: dict[str, Any], context: StoryContext | None) -> dict[str, A
 
 
 def find_vessel_passages(found: list[dict[str, Any]]) -> list[tuple[float, float, float]]:
-    """Low sound rising well above its own floor for minutes. Found 3 of 12 logged ships."""
+    """Low sound rising well above its own floor for minutes."""
+    detector = REG[VESSEL_ID]
+    assert detector.band_hz and detector.floor_seconds and detector.rise_db and detector.min_seconds  # noqa: S101
     rows = [
         (chunk["start_s"] + COLUMN_S * i, row, chunk["soundscape"]["edges"])
         for chunk in found
         for i, row in enumerate(chunk["soundscape"]["db"])
     ]
-    window = int(VESSEL_FLOOR_S / COLUMN_S)
+    window = int(detector.floor_seconds / COLUMN_S)
     if len(rows) < window:
         return []
     times = np.array([r[0] for r in rows])
     edges = np.asarray(rows[0][2], float)
     centres = np.sqrt(edges[:-1] * edges[1:])
-    band = np.array([r[1] for r in rows], float)[
-        :, (centres >= VESSEL_LOW_HZ) & (centres < VESSEL_HIGH_HZ)
-    ]
+    low_hz, high_hz = detector.band_hz
+    band = np.array([r[1] for r in rows], float)[:, (centres >= low_hz) & (centres < high_hz)]
     low = 10 * np.log10(np.mean(10 ** (band / 10), axis=1))
     excess = ndimage.median_filter(
         low - ndimage.percentile_filter(low, 20, size=window, mode="nearest"), 7, mode="nearest"
     )
-    joined = ndimage.binary_closing(excess >= VESSEL_RISE_DB, structure=np.ones(13, dtype=bool))
+    joined = ndimage.binary_closing(excess >= detector.rise_db, structure=np.ones(13, dtype=bool))
     labels, _ = ndimage.label(joined)
     passages: list[tuple[float, float, float]] = []
     for slices in ndimage.find_objects(labels):
         if slices is None:
             continue
         a, b = slices[0].start, slices[0].stop
-        if (b - a) * COLUMN_S >= VESSEL_MIN_S:
-            passages.append(
-                (
-                    float(times[a]),
-                    float(times[b - 1]) + COLUMN_S,
-                    float(times[a + int(np.argmax(low[a:b]))]),
-                )
-            )
+        if (b - a) * COLUMN_S >= detector.min_seconds:
+            loudest = float(times[a + int(np.argmax(low[a:b]))])
+            passages.append((float(times[a]), float(times[b - 1]) + COLUMN_S, loudest))
     return passages
+
+
+def _matches_shape(row: dict[str, Any], detector: Detector) -> bool:
+    if detector.band_hz is None or detector.duration_s is None:
+        return False
+    length = row["t1"] - row["t0"]
+    low, high = detector.band_hz
+    shortest, longest = detector.duration_s
+    return low <= _centre(row) <= high and shortest <= length <= longest
+
+
+def confirm_runs(
+    runs: dict[str, list[tuple[float, float]]], every: list[dict[str, Any]]
+) -> dict[str, list[tuple[float, float]]]:
+    """Some detectors also need a detected sound of the right pitch and length in the run."""
+    confirmed: dict[str, list[tuple[float, float]]] = {}
+    for key, items in runs.items():
+        detector = REG[key]
+        kept = items
+        if detector.needs_matching_sound:
+            kept = [
+                (a, b)
+                for a, b in items
+                if any(_matches_shape(r, detector) and r["t0"] < b and r["t1"] > a for r in every)
+            ]
+        if kept:
+            confirmed[key] = kept
+    return confirmed
 
 
 def attribute(
     sections: list[Section],
     found: list[dict[str, Any]],
-    humpback_runs: list[tuple[float, float]],
+    runs: dict[str, list[tuple[float, float]]],
     passages: list[tuple[float, float, float]] | None = None,
 ) -> list[list[str]]:
-    """Names we can stand behind, per section. Each rule passed tests on labelled recordings."""
+    """Names we can stand behind, per section, from the frozen rules in the registry."""
+    shrimp = REG[SHRIMP_ID]
     names: list[list[str]] = []
     for section in sections:
         inside = [
@@ -477,12 +497,16 @@ def attribute(
         ]
         here: list[str] = []
         if inside and (
-            float(np.median([c["rate"] for c in inside])) >= CRACKLE_RATE
-            and float(np.median([c["kurtosis"] for c in inside])) >= CRACKLE_KURTOSIS
+            float(np.median([c["rate"] for c in inside])) >= (shrimp.crackle_rate or 0.0)
+            and float(np.median([c["kurtosis"] for c in inside]))
+            >= (shrimp.crackle_kurtosis or 0.0)
         ):
             here.append(SHRIMP)
-        if any(a < section.end_s and b > section.start_s for a, b in humpback_runs):
-            here.append(HUMPBACK)
+        here += [
+            REG[key].spoken
+            for key, items in runs.items()
+            if any(a < section.end_s and b > section.start_s for a, b in items)
+        ]
         if any(a < section.end_s and b > section.start_s for a, b, _ in passages or []):
             here.append(VESSEL)
         names.append(here)
@@ -493,13 +517,14 @@ def vessel_closeup(
     section: Section, passages: list[tuple[float, float, float]]
 ) -> dict[str, Any] | None:
     inside = [p for p in passages if section.start_s <= p[2] < section.end_s]
-    if not inside:
+    band = REG[VESSEL_ID].band_hz
+    if not inside or band is None:
         return None
     start, end, loudest = max(inside, key=lambda p: p[1] - p[0])
     t0 = max(section.start_s, loudest - 10.0)
     return {
-        "label": "vessel",
-        "examples": [{"t0": t0, "t1": t0 + 20.0, "f_lo": VESSEL_LOW_HZ, "f_hi": VESSEL_HIGH_HZ}],
+        "label": VESSEL_ID,
+        "examples": [{"t0": t0, "t1": t0 + 20.0, "f_lo": band[0], "f_hi": band[1]}],
         "why": "the loudest moment of a long rise in low sound",
         "prominence": "far above the background",
         "character": None,
@@ -509,43 +534,35 @@ def vessel_closeup(
     }
 
 
-def humpback_closeup(
-    section: Section, every: list[dict[str, Any]], runs: list[tuple[float, float]]
+def whale_closeup(
+    section: Section,
+    every: list[dict[str, Any]],
+    key: str,
+    runs: list[tuple[float, float]],
 ) -> dict[str, Any] | None:
-    """The loudest detected sound inside a confident stretch of song, if there is one."""
+    """The loudest sound of the right shape inside a confident stretch, if there is one."""
+    detector = REG[key]
     held = [
         row
         for row in every
         if section.start_s <= row["t0"] < section.end_s
         and any(a <= row["t0"] and row["t1"] <= b for a, b in runs)
-        and 100.0 <= _centre(row) <= 4000.0
-        and 0.3 <= row["t1"] - row["t0"] <= 8.0
+        and _matches_shape(row, detector)
     ]
     if not held:
         return None
     row = max(held, key=lambda s: s["peak_db"])
     return {
-        "label": "humpback",
+        "label": key,
         "examples": [_box(row)],
-        "why": "a sound inside a long stretch the humpback model scored confidently",
+        "why": detector.how_we_know,
         "prominence": _prominence(row["peak_db"]),
         "character": _character(row),
         **_commonness(row, every, section),
     }
 
 
-LABEL_WORDS = {
-    "sound": "a sound",
-    "click": "a short burst",
-    "humpback": HUMPBACK,
-    "shrimp": "snapping shrimp",
-    "vessel": VESSEL,
-}
-HOW_WE_KNOW = {
-    "humpback": "a humpback model was confident for a long stretch around it",
-    "shrimp": "this part crackles at the density and sharpness snapping shrimp produce",
-    "vessel": "low sound rose well above its usual level for minutes, as a passing vessel does",
-}
+LABEL_WORDS = {"sound": "a sound", "click": "a short burst"}
 
 
 def _closeup_fact(item: dict[str, Any], say_sped_up: bool) -> dict[str, Any]:
@@ -553,7 +570,7 @@ def _closeup_fact(item: dict[str, Any], say_sped_up: bool) -> dict[str, Any]:
     centre = float(np.sqrt(max(first["f_lo"], 5.0) * first["f_hi"]))
     fact = {
         "segment": item["id"],
-        "kind": LABEL_WORDS[item["label"]],
+        "kind": LABEL_WORDS.get(item["label"]) or REG[item["label"]].spoken,
         "pitch": pitch_word(centre),
         "length": length_word(first["t1"] - first["t0"]),
         "how_loud_against_its_surroundings": item["prominence"],
@@ -563,14 +580,43 @@ def _closeup_fact(item: dict[str, Any], say_sped_up: bool) -> dict[str, Any]:
     }
     if item.get("character"):
         fact["shape"] = item["character"]
-    if item["label"] in HOW_WE_KNOW:
-        fact["how_we_know"] = HOW_WE_KNOW[item["label"]]
-    if item["label"] == "vessel":
-        fact["must_say_possibly"] = True
+    if item["label"] in REG:
+        fact["how_we_know"] = REG[item["label"]].how_we_know
+        if REG[item["label"]].claim == "possibly":
+            fact["must_say_possibly"] = True
+    if "lasts" in item:
         fact["lasts_about"] = item["lasts"]
     if say_sped_up:
         fact["say_once_that_low_sounds_are_sped_up"] = True
     return fact
+
+
+def list_claims(
+    sections: list[Section], names: list[list[str]], total_s: float
+) -> list[dict[str, Any]]:
+    """Every claim the detectors made, for the agent to weigh."""
+    words = {d.spoken: d for d in REG.values()}
+    return [
+        {
+            "id": f"s{section.number}:{name}",
+            "section": section.number,
+            "source": name,
+            "wording": words[name].claim,
+            "when": when_words(section.start_s, total_s),
+            "evidence": words[name].how_we_know,
+            "other_claims_here": [other for other in here if other != name],
+        }
+        for section, here in zip(sections, names, strict=True)
+        for name in here
+    ]
+
+
+def apply_decision(names: list[list[str]], drop: list[str]) -> list[list[str]]:
+    gone = set(drop)
+    return [
+        [name for name in here if f"s{number}:{name}" not in gone]
+        for number, here in enumerate(names, start=1)
+    ]
 
 
 def _named_here(names: list[str]) -> dict[str, list[str]]:
@@ -588,6 +634,7 @@ def build_facts(
     percussive_count: int,
     context: StoryContext | None = None,
     names: list[list[str]] | None = None,
+    lead: str | None = None,
 ) -> dict[str, Any]:
     """Everything the writer may say, in words. No digits, no file names, no metadata."""
     total = float(plan["total_s"])
@@ -623,7 +670,7 @@ def build_facts(
             "clear_sounds_found": count_words(clear_count),
             "short_bursts_listed": count_words(percussive_count),
         },
-        "overview": _overview(plan, context),
+        "overview": {**_overview(plan, context), **({"lead_with": lead} if lead else {})},
         "limits": (
             ("Apart from what is named, none" if any(names or []) else "None")
             + " of these sounds has been identified and no person has checked them. Sounds "
@@ -660,11 +707,13 @@ def _wording_issues(sid: str, text: str, words: list[str], allowed: frozenset[st
 
 
 def _hedge_issues(sid: str, words: list[str], text: str) -> list[str]:
-    if not SOURCE_WORDS[VESSEL].intersection(words):
+    if not HEDGED_WORDS.intersection(words):
         return []
     lowered = f"{text.lower()} "
     return (
-        [] if any(h in lowered for h in HEDGES) else [f"{sid}: say possibly when naming a vessel"]
+        []
+        if any(h in lowered for h in HEDGES)
+        else [f"{sid}: say possibly when naming this source"]
     )
 
 

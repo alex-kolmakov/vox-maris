@@ -330,31 +330,33 @@ def crackly(start: float, rate: float, kurtosis: float) -> dict[str, Any]:
 
 
 def test_only_dense_sharp_crackle_is_named() -> None:
-    names = storyboard.attribute([SECTION], [crackly(0, 60, 500), crackly(300, 40, 400)], [])
+    names = storyboard.attribute([SECTION], [crackly(0, 60, 500), crackly(300, 40, 400)], {})
     assert names == [[storyboard.SHRIMP]]
 
 
 @pytest.mark.parametrize(("rate", "kurtosis"), [(10.0, 500.0), (60.0, 5.0)])
 def test_weak_or_unsharp_crackle_is_not_named(rate: float, kurtosis: float) -> None:
-    assert storyboard.attribute([SECTION], [crackly(0, rate, kurtosis)], []) == [[]]
+    assert storyboard.attribute([SECTION], [crackly(0, rate, kurtosis)], {}) == [[]]
 
 
 def test_recordings_without_crackle_data_get_no_name() -> None:
-    assert storyboard.attribute([SECTION], [{"start_s": 0, "crackle": None}], []) == [[]]
+    assert storyboard.attribute([SECTION], [{"start_s": 0, "crackle": None}], {}) == [[]]
 
 
 def test_humpback_is_named_only_where_a_run_overlaps() -> None:
-    assert storyboard.attribute([SECTION], [], [(100.0, 150.0)]) == [[storyboard.HUMPBACK]]
-    assert storyboard.attribute([SECTION], [], [(1000.0, 1050.0)]) == [[]]
+    assert storyboard.attribute([SECTION], [], {"humpback": [(100.0, 150.0)]}) == [
+        [storyboard.HUMPBACK]
+    ]
+    assert storyboard.attribute([SECTION], [], {"humpback": [(1000.0, 1050.0)]}) == [[]]
 
 
 def test_humpback_closeup_comes_from_inside_a_run() -> None:
     inside = sound(110, peak=20)
     outside = sound(300, peak=60)
-    pick = storyboard.humpback_closeup(SECTION, [inside, outside], [(100.0, 150.0)])
+    pick = storyboard.whale_closeup(SECTION, [inside, outside], "humpback", [(100.0, 150.0)])
     assert pick is not None
     assert pick["examples"][0]["t0"] == 110
-    assert storyboard.humpback_closeup(SECTION, [outside], [(100.0, 150.0)]) is None
+    assert storyboard.whale_closeup(SECTION, [outside], "humpback", [(100.0, 150.0)]) is None
 
 
 def test_names_unlock_only_their_own_words() -> None:
@@ -381,8 +383,8 @@ def test_a_long_low_rise_is_a_possible_vessel() -> None:
     passages = storyboard.find_vessel_passages([soundscape_chunk(levels)])
     assert len(passages) == 1
     assert passages[0][0] == pytest.approx(1000, abs=60)
-    assert storyboard.attribute([SECTION], [], [], [(800.0, 1100.0, 900.0)]) == [[]]
-    assert storyboard.attribute([SECTION], [], [], [(100.0, 500.0, 300.0)]) == [[storyboard.VESSEL]]
+    assert storyboard.attribute([SECTION], [], {}, [(800.0, 1100.0, 900.0)]) == [[]]
+    assert storyboard.attribute([SECTION], [], {}, [(100.0, 500.0, 300.0)]) == [[storyboard.VESSEL]]
 
 
 def test_a_brief_rise_is_not_a_vessel() -> None:
@@ -408,14 +410,14 @@ def test_vessel_must_be_hedged_in_the_script() -> None:
 def test_shrimp_sections_show_high_snaps_labelled() -> None:
     low, high = {**burst(10, 50, band=1), "f_lo": 300.0}, {**burst(90, 20, band=9), "f_lo": 3000.0}
     picks = storyboard.pick_closeups(SECTION, [], [low, high], [], shrimp=True)
-    assert picks[-1]["label"] == "shrimp"
+    assert picks[-1]["label"] == "snapping_shrimp"
     assert picks[-1]["examples"][0]["t0"] == 90
 
 
 def test_named_closeups_come_first() -> None:
     names = [[storyboard.VESSEL]]
     plan = storyboard.build_plan(
-        [SECTION], [sound(50, peak=40)], [], [sound(50)], 600.0, (), ((100.0, 500.0, 300.0),), names
+        [SECTION], [sound(50, peak=40)], [], [sound(50)], 600.0, {}, ((100.0, 500.0, 300.0),), names
     )
     labels = [s["label"] for s in plan["segments"] if s["kind"] == "closeup"]
     assert labels[0] == "vessel"
@@ -426,5 +428,41 @@ def test_named_closeups_come_first() -> None:
 
 def test_humpback_closeup_reaches_the_plan() -> None:
     row = sound(110, peak=30)
-    plan = storyboard.build_plan([SECTION], [], [], [row], 600.0, ((100.0, 150.0),))
+    plan = storyboard.build_plan([SECTION], [], [], [row], 600.0, {"humpback": [(100.0, 150.0)]})
     assert next(s["label"] for s in plan["segments"] if s["kind"] == "closeup") == "humpback"
+
+
+def test_detectors_needing_a_shape_require_a_matching_sound() -> None:
+    call = sound(100, lo=36, hi=50, length=6.0)
+    other = sound(100, lo=300, hi=500, length=6.0)
+    runs = {"blue_whale": [(90.0, 120.0)]}
+    assert storyboard.confirm_runs(runs, [call]) == runs
+    assert storyboard.confirm_runs(runs, [other]) == {}
+
+
+def test_possible_whales_must_be_hedged() -> None:
+    plan = storyboard.build_plan([SECTION], [], [], [], 600.0)
+    script = clean(plan)
+    script["s1"] = "A fin pulse right here in this stretch."
+    issues = storyboard.script_issues(script, plan, frozenset({"fin", "whale"}))
+    assert any("say possibly" in i for i in issues)
+
+
+def test_claims_are_listed_and_only_named_ones_can_be_dropped() -> None:
+    names = [[storyboard.SHRIMP, storyboard.VESSEL]]
+    claims = storyboard.list_claims([SECTION], names, 600.0)
+    assert claims[0]["id"] == f"s1:{storyboard.SHRIMP}"
+    assert claims[1]["wording"] == "possibly"
+    assert storyboard.apply_decision(names, [claims[1]["id"]]) == [[storyboard.SHRIMP]]
+    assert storyboard.apply_decision(names, ["s1:not a real claim"]) == names
+
+
+def test_dropped_claims_leave_the_plan() -> None:
+    plan = storyboard.build_plan([SECTION], [], [], [], 600.0, {}, ((100.0, 500.0, 300.0),), [[]])
+    assert [s for s in plan["segments"] if s["kind"] == "closeup"] == []
+
+
+def test_lead_reaches_the_overview() -> None:
+    plan = storyboard.build_plan([SECTION], [], [], [], 600.0)
+    facts = storyboard.build_facts(plan, 0, 0, None, [[storyboard.SHRIMP]], storyboard.SHRIMP)
+    assert facts["overview"]["lead_with"] == storyboard.SHRIMP

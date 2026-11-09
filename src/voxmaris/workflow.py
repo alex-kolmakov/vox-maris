@@ -11,9 +11,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from voxmaris.agent.deliberate import PROMPT_VERSION as DELIBERATE_PROMPT
+from voxmaris.agent.deliberate import Deliberating, Deliberation, default_decision, deliberate
 from voxmaris.agent.profiles import ModelProfile
+from voxmaris.agent.triage import PROMPT_VERSION as TRIAGE_PROMPT
 from voxmaris.agent.triage import ModelFactory, decide, excluded_chunks
 from voxmaris.agent.triage import build_facts as build_triage_facts
+from voxmaris.agent.writer import PROMPT_VERSION as WRITER_PROMPT
 from voxmaris.agent.writer import ScriptResult, Writing, write_script
 from voxmaris.budget import Budget
 from voxmaris.contracts import (
@@ -33,16 +37,21 @@ from voxmaris.errors import (
     ToolError,
 )
 from voxmaris.limits import Limits
+from voxmaris.provenance import file_sha
 from voxmaris.report import rank_sounds, selection_table
 from voxmaris.runner import Tool, ToolRunner
 from voxmaris.sections import build_minutes, find_sections, section_stats
+from voxmaris.sources import registry
 from voxmaris.store import RunStore
 from voxmaris.storyboard import (
     StoryContext,
+    apply_decision,
     attribute,
     build_facts,
     build_plan,
+    confirm_runs,
     find_vessel_passages,
+    list_claims,
     script_issues,
     template_script,
 )
@@ -55,12 +64,6 @@ from voxmaris.tools.find_sounds import (
     Floors,
     analysis_rate_for,
 )
-from voxmaris.tools.humpback import (
-    MIN_SAMPLE_RATE,
-    FindHumpback,
-    HumpbackInput,
-    HumpbackRuns,
-)
 from voxmaris.tools.inspect_recording import (
     InspectInput,
     InspectRecording,
@@ -70,6 +73,7 @@ from voxmaris.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
 from voxmaris.tools.narrate import Narrate, NarrateInput, NarrateOutput
 from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
 from voxmaris.tools.source import FingerprintInput, FingerprintSource
+from voxmaris.tools.whales import FindWhales, WhaleRuns, WhalesInput
 from voxmaris.trace import Tracer, read_events
 
 LEVELS_ARTIFACT = "levels.json"
@@ -79,6 +83,7 @@ PLAN_ARTIFACT = "plan.json"
 FACTS_ARTIFACT = "facts.json"
 SCRIPT_ARTIFACT = "script.json"
 SOUNDSCAPE_ARTIFACT = "soundscape.json"
+MANIFEST_ARTIFACT = "run_manifest.json"
 
 
 @dataclass(frozen=True)
@@ -92,7 +97,7 @@ class ToolSet:
     find: Tool[FindInput, FindOutput] = field(default_factory=FindSounds)
     narrate: Tool[NarrateInput, NarrateOutput] = field(default_factory=Narrate)
     render: Tool[RenderInput, VideoReport] = field(default_factory=RenderVideo)
-    humpback: Tool[HumpbackInput, HumpbackRuns] = field(default_factory=FindHumpback)
+    whales: Tool[WhalesInput, WhaleRuns] = field(default_factory=FindWhales)
 
 
 @dataclass(frozen=True)
@@ -111,7 +116,9 @@ class MediaConfig:
     worker: str
     voice: str
     title: str
-    humpback_worker: str = ""
+    whales_worker: str = ""
+    script_from: str = ""
+    manifest: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -149,6 +156,8 @@ class _Outcome:
     script_source: str = ""
     script_open_issues: tuple[str, ...] = ()
     narration_lowest_recall: float | None = None
+    claims: tuple[str, ...] = ()
+    claims_dropped: tuple[str, ...] = ()
 
 
 def admit(path: Path, limits: Limits) -> tuple[Finding | None, FingerprintInput | None]:
@@ -215,6 +224,10 @@ def _soundscape_artifact(found: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> ScriptResult:
+    media = deps.media
+    if media is not None and media.script_from:
+        reused: dict[str, str] = json.loads(Path(media.script_from).read_text())
+        return ScriptResult(reused, "reused", (), 0)
     if deps.agent is None:
         return ScriptResult(template_script(plan, facts), "template", (), 0)
     return write_script(
@@ -231,20 +244,40 @@ def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> Scr
     )
 
 
-def _humpback_runs(
+def _deliberate(deps: _Deps, claims: list[dict[str, Any]]) -> Deliberation:
+    if deps.agent is None:
+        return default_decision(claims)
+    return deliberate(
+        claims,
+        Deliberating(
+            deps.agent.make_model,
+            deps.agent.profile,
+            deps.store,
+            deps.tracer,
+            deps.budget,
+            deps.limits,
+        ),
+    )
+
+
+def _whale_runs(
     deps: _Deps, source: SourceRef, report: InspectReport, media: MediaConfig
-) -> list[tuple[float, float]]:
-    """Whale evidence. Too low a sample rate or a failed model means no claim, never a false one."""
-    if report.sample_rate < MIN_SAMPLE_RATE:
-        return []
-    inp = HumpbackInput(source=source, python=media.python, worker=media.humpback_worker)
+) -> dict[str, list[tuple[float, float]]]:
+    """Whale evidence. A failed model means no claim, never a false one."""
+    inp = WhalesInput(
+        source=source,
+        duration_s=report.duration_s,
+        python=media.python,
+        worker=media.whales_worker,
+        rules=registry().model_dump_json(),
+    )
     try:
-        with deps.tracer.span(SpanKind.STEP, "humpback"):
-            return list(deps.runner.call(deps.tools.humpback, inp).runs)
+        with deps.tracer.span(SpanKind.STEP, "whales"):
+            return dict(deps.runner.call(deps.tools.whales, inp).runs)
     except RunStopError:
         raise
     except PermanentError:
-        return []
+        return {}
 
 
 def _make_video(
@@ -266,14 +299,19 @@ def _make_video(
         return
     sections = find_sections(minutes)
     every = [row for chunk in found for row in chunk["sounds"]]
-    runs = _humpback_runs(deps, source, report, media)
+    runs = confirm_runs(_whale_runs(deps, source, report, media), every)
     passages = find_vessel_passages(found)
     names = attribute(sections, found, runs, passages)
+    decision = _deliberate(deps, list_claims(sections, names, report.duration_s))
+    names = apply_decision(names, decision.drop)
     plan = build_plan(
-        sections, clear, percussive, every, report.duration_s, tuple(runs), tuple(passages), names
+        sections, clear, percussive, every, report.duration_s, runs, tuple(passages), names
     )
     context = StoryContext(tuple(section_stats(minutes, sections)))
-    facts = build_facts(plan, len(clear), len(percussive), context, names)
+    lead = next((c.split(":", 1)[1] for c in [decision.lead] if c), None)
+    facts = build_facts(plan, len(clear), len(percussive), context, names, lead)
+    outcome.claims = tuple(n for here in names for n in here)
+    outcome.claims_dropped = tuple(decision.drop)
     outcome.sections = len(sections)
     outcome.artifacts = (
         *outcome.artifacts,
@@ -282,8 +320,11 @@ def _make_video(
         _write_json(deps, SOUNDSCAPE_ARTIFACT, _soundscape_artifact(found)),
     )
     result = _script_for(deps, plan, facts)
+    if result.source == "reused" and set(result.script) != {seg["id"] for seg in plan["segments"]}:
+        outcome.video_error = "the supplied script does not match this recording's plan"
+        return
     if result.source == "agent":
-        issues = script_issues(result.script, plan)
+        issues = script_issues(result.script, plan, frozenset(facts["allowed_source_words"]))
         if issues:
             result = ScriptResult(template_script(plan, facts), "template", tuple(issues), 0)
     outcome.script_source = result.source
@@ -318,6 +359,35 @@ def _make_video(
         outcome.video_error = str(exc)
         return
     outcome.video = f"artifacts/{video.reference}"
+    deps.store.write_artifact(
+        MANIFEST_ARTIFACT,
+        json.dumps(
+            {
+                **media.manifest,
+                "source_sha256": source.sha256,
+                "script_sha256": file_sha(deps.store.artifacts_dir / SCRIPT_ARTIFACT),
+                "script_source": result.source,
+                "video_sha256": file_sha(deps.store.artifacts_dir / video.reference),
+                "prompt_versions": {
+                    "writer": WRITER_PROMPT,
+                    "triage": TRIAGE_PROMPT,
+                    "deliberate": DELIBERATE_PROMPT,
+                },
+                "tool_versions": {
+                    tool.name: tool.version
+                    for tool in (
+                        deps.tools.find,
+                        deps.tools.floor,
+                        deps.tools.whales,
+                        deps.tools.narrate,
+                        deps.tools.render,
+                    )
+                },
+            },
+            indent=1,
+            sort_keys=True,
+        ).encode(),
+    )
     outcome.video_seconds = video.duration_s
     outcome.artifacts = (*outcome.artifacts, outcome.video)
 
@@ -545,6 +615,8 @@ def run_recording(
         script_source=outcome.script_source,
         script_open_issues=outcome.script_open_issues,
         narration_lowest_recall=outcome.narration_lowest_recall,
+        claims=outcome.claims,
+        claims_dropped=outcome.claims_dropped,
     )
     store.write_summary(summary)
     return summary

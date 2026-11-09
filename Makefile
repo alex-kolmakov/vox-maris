@@ -1,4 +1,4 @@
-.PHONY: setup setup-media check test gate eval-local
+.PHONY: setup setup-media check test gate eval-local eval-sources
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -25,4 +25,7 @@ eval-local:
 
 setup-media:
 	uv venv workers/.venv --python 3.12
-	uv pip install --python workers/.venv/bin/python kokoro mlx-whisper tensorflow scipy soundfile numpy "misaki[en]" "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
+	uv pip sync --python workers/.venv/bin/python workers/requirements.lock
+
+eval-sources:
+	uv run python evals/sources.py

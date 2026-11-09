@@ -1,0 +1,32 @@
+# Recordings used to score the source detectors, and what we can say about each one independently
+# of the detectors. "present" and "absent" come from habitat or human logs, never from a detector.
+# Anything else counts as unknown: a claim there is reported but not scored.
+manifest: ~/Projects/hydrophone-data/manifest.csv
+extra:
+  monterey: ~/Projects/ocean-listening/data/slice.wav
+  fk01_reef: ~/Projects/ocean-listening/data/reef.wav
+  nrs01_ice: ~/Projects/ocean-listening/data/ice.wav
+  gr01: ~/Projects/ocean-listening/data/vessel_test/gr01/audio.flac
+  sb01: ~/Projects/ocean-listening/data/vessel_test/sb01/audio.flac
+  mb01: ~/Projects/ocean-listening/data/vessel_test/mb01/audio.flac
+snapping_shrimp:
+  present: [fk01_reef, gr01, reef_moorea_e2b_barrier_slope, reef_eu9_coral_100k]
+  absent: [monterey, nrs01_ice, sb01, mb01, arc_glider_sg153_polarfront, arc_greenland_sony_stereo,
+    arc_greenland_soundtrap, arc_mbarc_arctic01b_32k, ice_palaoa_ekstrom_shelf_96k,
+    ice_svalbard_tempelfjorden_landfast_ice, so_weddell_awi229_sv1010, atl_hatteras_adeon_4ch16k,
+    est_hudson_river_as02, fw_chew_magna_reservoir_192k, fw_krakojohka_pearl_mussels]
+humpback:
+  present: [monterey]
+  absent: &no_whales [fw_chew_magna_reservoir_192k, fw_krakojohka_pearl_mussels, est_hudson_river_as02,
+    est_cameron_ship_channel]
+blue_whale:
+  present: [monterey]
+  absent: *no_whales
+fin_whale:
+  present: [monterey]
+  absent: *no_whales
+vessel_logs:
+  fk01_reef: {log: ~/Projects/ocean-listening/data/fk01_meta/SanctSound_FK01_01_ships.csv, start: "2019-04-04T11:31:33Z"}
+  gr01: {log: ~/Projects/ocean-listening/data/vessel_test/gr01/ships.csv, meta: ~/Projects/ocean-listening/data/vessel_test/gr01/meta.json}
+  sb01: {log: ~/Projects/ocean-listening/data/vessel_test/sb01/ships.csv, meta: ~/Projects/ocean-listening/data/vessel_test/sb01/meta.json}
+  mb01: {log: ~/Projects/ocean-listening/data/vessel_test/mb01/ships.csv, meta: ~/Projects/ocean-listening/data/vessel_test/mb01/meta.json}

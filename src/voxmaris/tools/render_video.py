@@ -27,6 +27,7 @@ from scipy import signal
 from voxmaris.contracts import SourceRef
 from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
+from voxmaris.sources import registry
 from voxmaris.tools.narrate import NarrateOutput
 
 Audio = NDArray[np.float64]
@@ -45,6 +46,8 @@ VIDEO_NAME = "video.mp4"
 BACKGROUND = "#0b1320"
 TEXT = "#e8eef5"
 ACCENT = "#00e5ff"
+LOCAL_LABELS = {"sound": "Unidentified sound", "click": "Short burst"}
+SHORT_LABELS = {"sound": "sound", "click": "burst"}
 COLOURS = ["#4fd1ff", "#ffcf6b", "#7be495", "#ff8a7a", "#c792ea", "#f78c6c", "#89ddff"]
 _FFMPEG_LOG = ["-y", "-loglevel", "error"]
 
@@ -435,13 +438,7 @@ class Studio:
             return ax
 
         count = len(item["examples"])
-        name = {
-            "sound": "Unidentified sound",
-            "click": "Short burst",
-            "humpback": "Humpback whale song (probable)",
-            "shrimp": "Snapping shrimp (probable)",
-            "vessel": "Passing vessel (possible)",
-        }[item["label"]]
+        name = LOCAL_LABELS.get(item["label"]) or registry().detectors[item["label"]].screen
         title = f"{name} · {count} similar examples" if count > 1 else name
         first = item["examples"][0]
         pitch = float(np.sqrt(max(first["f_lo"], 5.0) * first["f_hi"]))
@@ -472,7 +469,7 @@ class Studio:
                     if s.get("section") == section["number"] and s["kind"] == "closeup"
                 ]
                 text = " · ".join(
-                    f"{ {'sound': 'sound', 'click': 'burst', 'humpback': 'humpback', 'shrimp': 'shrimp', 'vessel': 'vessel?'}[s['label']] } ~{np.sqrt(max(s['examples'][0]['f_lo'], 5.0) * s['examples'][0]['f_hi']):.0f} Hz"
+                    f"{SHORT_LABELS.get(s['label'], s['label'].replace('_', ' '))} ~{np.sqrt(max(s['examples'][0]['f_lo'], 5.0) * s['examples'][0]['f_hi']):.0f} Hz"
                     for s in picks
                 )
                 figure.text(0.30, y, text, fontsize=16)

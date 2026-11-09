@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from voxmaris.provenance import DirtyRepositoryError, build_manifest, file_sha, require_committed
+
+
+def repository(tmp_path: Path) -> Path:
+    for arguments in (
+        ["init", "-q"],
+        ["config", "user.email", "test@example.invalid"],
+        ["config", "user.name", "Test"],
+    ):
+        subprocess.run(["git", "-C", str(tmp_path), *arguments], check=True)
+    (tmp_path / "a.txt").write_text("x")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "first"], check=True)
+    return tmp_path
+
+
+def test_committed_tree_returns_the_commit(tmp_path: Path) -> None:
+    assert len(require_committed(repository(tmp_path))) == 40
+
+
+def test_uncommitted_changes_refuse_the_video(tmp_path: Path) -> None:
+    repo = repository(tmp_path)
+    (repo / "a.txt").write_text("changed")
+    with pytest.raises(DirtyRepositoryError, match=r"a\.txt"):
+        require_committed(repo)
+
+
+def test_untracked_files_refuse_the_video(tmp_path: Path) -> None:
+    repo = repository(tmp_path)
+    (repo / "new.py").write_text("x")
+    with pytest.raises(DirtyRepositoryError):
+        require_committed(repo)
+
+
+def test_a_folder_that_is_not_a_repository_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(DirtyRepositoryError, match="not a git"):
+        require_committed(tmp_path)
+
+
+def test_manifest_pins_what_matters(tmp_path: Path) -> None:
+    (tmp_path / "uv.lock").write_text("lock")
+    manifest = build_manifest(tmp_path, "abc", {"voice": "v"}, Path("src/voxmaris"))
+    assert manifest["commit"] == "abc"
+    assert manifest["locks"]["uv_lock"] == file_sha(tmp_path / "uv.lock")
+    assert manifest["configuration"]["sources.yaml"]
+    assert file_sha(tmp_path / "missing") is None

@@ -156,3 +156,5 @@ class RunSummary(Strict):
     script_source: str = ""
     script_open_issues: tuple[str, ...] = ()
     narration_lowest_recall: float | None = None
+    claims: tuple[str, ...] = ()
+    claims_dropped: tuple[str, ...] = ()

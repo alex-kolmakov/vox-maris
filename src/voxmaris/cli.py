@@ -11,6 +11,12 @@ from pathlib import Path
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
+from voxmaris.provenance import (
+    DirtyRepositoryError,
+    build_manifest,
+    lm_model_fingerprint,
+    require_committed,
+)
 from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
 
 WORKERS = Path(__file__).resolve().parents[2] / "workers"
@@ -35,6 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--video", action="store_true", help="also make the narrated video")
     run.add_argument("--title", default=None, help="title shown on screen; never sent to a model")
     run.add_argument("--voice", default="bf_emma")
+    run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
     run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
     args = parser.parse_args(argv)
     record = Record(id=args.id, source_path=str(args.source))
@@ -44,12 +51,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         agent = AgentConfig(profile=profile, make_model=lambda: build_model(profile))
     media = None
     if args.video:
+        repo = WORKERS.parent
+        try:
+            commit = require_committed(repo)
+        except DirtyRepositoryError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return 2
+        settings = {"voice": args.voice, "title": args.title or args.id, "agent": args.agent}
+        manifest = build_manifest(repo, commit, settings, Path(__file__).resolve().parent)
+        if agent is not None:
+            manifest["language_model"] = lm_model_fingerprint(agent.profile.model)
         media = MediaConfig(
             python=args.media_python,
             worker=str(WORKERS / "narrate.py"),
-            humpback_worker=str(WORKERS / "humpback.py"),
+            whales_worker=str(WORKERS / "whales.py"),
             voice=args.voice,
             title=args.title or args.id,
+            script_from=args.script_from or "",
+            manifest=manifest,
         )
     summary = run_recording(
         record, args.runs_dir, limits=Limits.load(args.limits), agent=agent, media=media

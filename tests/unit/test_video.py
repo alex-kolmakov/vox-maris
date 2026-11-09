@@ -14,11 +14,12 @@ from tests.audio import noise, write
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.errors import PermanentError
 from voxmaris.limits import Limits
-from voxmaris.runner import Isolation, ToolContext
+from voxmaris.runner import Isolation, ToolContext, ToolResult
+from voxmaris.sources import model_runs, sustained_runs
 from voxmaris.tools import render_video
-from voxmaris.tools.humpback import sustained_runs
 from voxmaris.tools.narrate import Narrate, NarrateInput
 from voxmaris.tools.render_video import check_video
+from voxmaris.tools.whales import FindWhales, WhaleRuns, WhalesInput
 from voxmaris.workflow import MediaConfig, ToolSet, run_recording
 
 RATE = 8000
@@ -80,6 +81,12 @@ def test_whole_video_is_made_and_passes_its_checks(
     write(tmp_path / "a.wav", source, RATE)
     media = MediaConfig(python=sys.executable, worker=str(worker), voice="bf_emma", title="Test")
 
+    class NoWhales(FindWhales):
+        isolation = Isolation.INLINE
+
+        def run(self, inp: WhalesInput, ctx: ToolContext) -> ToolResult[WhaleRuns]:
+            return ToolResult(WhaleRuns(runs={}))
+
     class InlineRender(render_video.RenderVideo):
         isolation = Isolation.INLINE
 
@@ -88,7 +95,7 @@ def test_whole_video_is_made_and_passes_its_checks(
         tmp_path / "runs",
         limits=limits.model_copy(update={"chunk_s": 60.0}),
         media=media,
-        tools=ToolSet(render=InlineRender()),
+        tools=ToolSet(render=InlineRender(), whales=NoWhales()),
     )
     assert summary.status is RunStatus.COMPLETED, summary.reason
     assert summary.video_error == ""
@@ -132,6 +139,19 @@ def test_wrong_loudness_is_caught(tmp_path: Path) -> None:
 
 
 def test_sustained_runs_ignore_brief_confidence() -> None:
-    assert sustained_runs([0.95] * 6 + [0.1] * 3) == []
-    assert sustained_runs([0.1] * 2 + [0.95] * 25 + [0.1]) == [(2.0, 27.0)]
-    assert sustained_runs([0.95] * 30) == [(0.0, 30.0)]
+    assert sustained_runs([0.95] * 6 + [0.1] * 3, 1.0, 0.9, 20.0) == []
+    assert sustained_runs([0.1] * 2 + [0.95] * 25 + [0.1], 1.0, 0.9, 20.0) == [(2.0, 27.0)]
+    assert sustained_runs([0.95] * 3, 5.0, 0.9, 10.0) == [(0.0, 15.0)]
+
+
+def test_model_rules_come_from_the_registry() -> None:
+    runs = model_runs({"humpback": [0.95] * 25, "multispecies:Bm": [0.95] * 1}, 3600.0)
+    assert runs["humpback"] == [(0.0, 25.0)]
+    assert runs["blue_whale"] == []
+
+
+def test_fin_needs_several_pulses_an_hour() -> None:
+    few = [0.95] + [0.1] * 719
+    assert "fin_whale" not in model_runs({"multispecies:Bp": few}, 3600.0)
+    many = ([0.95, 0.1] * 10) + [0.1] * 700
+    assert len(model_runs({"multispecies:Bp": many}, 3600.0)["fin_whale"]) == 10
