@@ -11,10 +11,9 @@ dependencies = [
     "scipy>=1.14",
     "soundfile>=0.12",
     "pyyaml>=6.0",
+    "pydantic-ai-slim[openai]>=2.66",
+    "matplotlib>=3.9",
 ]
-
-[project.optional-dependencies]
-agent = ["pydantic-ai-slim>=2.66"]
 
 [dependency-groups]
 dev = [
@@ -49,8 +48,11 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RET", "PTH", "S", "BLE", 
 ignore = ["PLR0913", "PLR0917", "PLR2004", "S301"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S603", "S607", "PLR0915"]
-"scripts/**" = ["T20"]
+"src/voxmaris/tools/render_video.py" = ["E501", "RUF001", "RUF028", "PLC0415", "S603", "S607", "PLR0915"]
+"tests/**" = ["S101", "S603", "S607", "PLR0915", "SLF001", "E501"]
+"scripts/**" = ["T20", "S603", "S607", "E501"]
+"workers/**" = ["T20", "E501", "S603", "S607", "ANN", "PTH"]
+"evals/**" = ["T20", "E501", "SLF001", "S603", "S607", "PLR0915"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -84,9 +86,28 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
 type = "layers"
-layers = ["cli", "(agent)", "workflow", "tools", "runner", "budget | trace | store", "limits | errors", "contracts"]
+layers = ["cli", "workflow", "tools", "report", "runner | detection", "budget | trace | store", "limits | errors", "contracts"]
 containers = ["voxmaris"]
 exhaustive = false
+
+[[tool.importlinter.contracts]]
+name = "Only the agent layer imports the agent framework"
+type = "forbidden"
+source_modules = [
+    "voxmaris.cli",
+    "voxmaris.tools",
+    "voxmaris.detection",
+    "voxmaris.report",
+    "voxmaris.runner",
+    "voxmaris.budget",
+    "voxmaris.trace",
+    "voxmaris.store",
+    "voxmaris.limits",
+    "voxmaris.errors",
+    "voxmaris.contracts",
+]
+forbidden_modules = ["pydantic_ai"]
+allow_indirect_imports = "true"
 
 [[tool.importlinter.contracts]]
 name = "Core stays free of ML and agent frameworks"
