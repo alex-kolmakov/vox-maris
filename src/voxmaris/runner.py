@@ -25,10 +25,10 @@ from pydantic import BaseModel, ValidationError
 from voxmaris.budget import Budget
 from voxmaris.contracts import LedgerEntry, Resource, SpanKind
 from voxmaris.errors import (
+    AttemptsExhaustedError,
     DeadlineExceededError,
     FixableError,
     PermanentError,
-    RetriesExhaustedError,
     ToolError,
     TransientError,
     UnexpectedToolError,
@@ -295,7 +295,7 @@ class ToolRunner:
 
     def _before_retry(self, tool: Tool[Any, Any], attempt: int, exc: TransientError) -> None:
         if attempt >= self._limits.tool_max_attempts:
-            raise RetriesExhaustedError(f"{tool.name} failed {attempt} times: {exc}") from exc
+            raise AttemptsExhaustedError(f"{tool.name} failed {attempt} times: {exc}") from exc
         self._budget.commit(self._budget.reserve(Resource.RETRIES, 1, tool.name))
         ceiling = min(self._limits.backoff_base_s * 2 ** (attempt - 1), self._limits.backoff_cap_s)
         self._sleep(self._rng.uniform(ceiling / 2, ceiling))

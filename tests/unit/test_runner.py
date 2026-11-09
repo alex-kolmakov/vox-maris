@@ -9,11 +9,11 @@ from tests.unit.doubles import Echo, In, Paid, Scripted
 from voxmaris.budget import Budget
 from voxmaris.contracts import Resource, SpanKind
 from voxmaris.errors import (
+    AttemptsExhaustedError,
     BudgetRefusedError,
     DeadlineExceededError,
     FixableError,
     PermanentError,
-    RetriesExhaustedError,
     ToolError,
     TransientError,
     UnexpectedToolError,
@@ -70,7 +70,7 @@ def test_transient_retries_then_succeeds(
 
 def test_attempt_cap(runner: ToolRunner, limits: Limits, store: RunStore) -> None:
     tool = Scripted(*[TransientError("x") for _ in range(10)])
-    with pytest.raises(RetriesExhaustedError):
+    with pytest.raises(AttemptsExhaustedError):
         runner.call(tool, In())
     assert tool.runs == limits.tool_max_attempts
     assert store.ledger_all() == []
@@ -192,7 +192,7 @@ def test_process_timeout_is_transient(
 ) -> None:
     configured = limits.model_copy(update={"tool_max_attempts": 1})
     runner = ToolRunner(store, tracer, budget, configured, sleep=lambda _s: None)
-    with pytest.raises(RetriesExhaustedError, match="timed out"):
+    with pytest.raises(AttemptsExhaustedError, match="timed out"):
         runner.call(doubles.ChildSleeps(), In())
 
 
@@ -207,7 +207,7 @@ def test_sigkill_is_transient(
 ) -> None:
     configured = limits.model_copy(update={"tool_max_attempts": 1})
     runner = ToolRunner(store, tracer, budget, configured, sleep=lambda _s: None)
-    with pytest.raises(RetriesExhaustedError, match="killed"):
+    with pytest.raises(AttemptsExhaustedError, match="killed"):
         runner.call(doubles.ChildKilled(), In())
 
 
@@ -231,7 +231,7 @@ def test_child_transient_keeps_class(
 ) -> None:
     configured = limits.model_copy(update={"tool_max_attempts": 1})
     runner = ToolRunner(store, tracer, budget, configured, sleep=lambda _s: None)
-    with pytest.raises(RetriesExhaustedError, match="try again"):
+    with pytest.raises(AttemptsExhaustedError, match="try again"):
         runner.call(doubles.ChildTransient(), In())
 
 

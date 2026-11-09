@@ -44,6 +44,18 @@ class UnexpectedToolError(PermanentError):
     record_in_ledger = False
 
 
+class AttemptsExhaustedError(PermanentError):
+    """One item used up its retries. Costs that item only, and a resume may try it again."""
+
+    record_in_ledger = False
+
+
+class AgentStoppedError(PermanentError):
+    """The agent could not reach a decision within its limits. The run falls back without it."""
+
+    record_in_ledger = False
+
+
 class RunStopError(PermanentError):
     """The whole run must stop. Never ledgered: the item itself did not fail."""
 
@@ -55,8 +67,4 @@ class BudgetRefusedError(RunStopError):
 
 
 class DeadlineExceededError(RunStopError):
-    pass
-
-
-class RetriesExhaustedError(RunStopError):
     pass

@@ -142,3 +142,17 @@ class RunSummary(Strict):
     sessions: int = 1
     session_wall_s: float = 0.0
     artifacts: tuple[str, ...] = ()
+    triage_action: str = ""
+    triage_reason: str = ""
+    chunks_excluded: int = 0
+    sounds_clear: int = 0
+    sounds_percussive: int = 0
+    sounds_truncated: int = 0
+    funnel: dict[str, int] = Field(default_factory=dict)
+    sections: int = 0
+    video: str = ""
+    video_seconds: float = 0.0
+    video_error: str = ""
+    script_source: str = ""
+    script_open_issues: tuple[str, ...] = ()
+    narration_lowest_recall: float | None = None

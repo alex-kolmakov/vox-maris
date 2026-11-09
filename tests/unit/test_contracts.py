@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from voxmaris.contracts import FailureClass, Record, Resource
 from voxmaris.errors import (
+    AttemptsExhaustedError,
     BudgetRefusedError,
     FixableError,
     PermanentError,
@@ -47,6 +48,7 @@ def test_failure_classes() -> None:
 def test_only_item_failures_are_ledgered() -> None:
     assert PermanentError.record_in_ledger
     assert not UnexpectedToolError.record_in_ledger
+    assert not AttemptsExhaustedError.record_in_ledger
     assert not RunStopError.record_in_ledger
     assert not BudgetRefusedError.record_in_ledger
 
