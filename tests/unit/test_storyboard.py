@@ -466,3 +466,41 @@ def test_lead_reaches_the_overview() -> None:
     plan = storyboard.build_plan([SECTION], [], [], [], 600.0)
     facts = storyboard.build_facts(plan, 0, 0, None, [[storyboard.SHRIMP]], storyboard.SHRIMP)
     assert facts["overview"]["lead_with"] == storyboard.SHRIMP
+
+
+def test_a_source_in_most_sections_is_said_once_overall() -> None:
+    two = Section(2, 600.0, 900.0, 700.0, SECTION.differences, 1.0)
+    plan = storyboard.build_plan([SECTION, two], [], [], [], 900.0)
+    names = [[storyboard.SHRIMP], [storyboard.SHRIMP]]
+    facts = storyboard.build_facts(plan, 0, 0, None, names)
+    assert facts["overview"]["heard_throughout"] == [storyboard.SHRIMP]
+    assert all("likely_sources_here" not in section for section in facts["sections"])
+
+
+def test_common_sounds_do_not_get_a_rarity_note() -> None:
+    plan, _ = plan_and_facts()
+    item = next(s for s in plan["segments"] if s["kind"] == "closeup")
+    common = {
+        **item,
+        "others_like_it": "hundreds",
+        "where_they_are": "most of them elsewhere in the recording",
+        "prominence": "far above the background",
+    }
+    fact = storyboard._closeup_fact(common, False)
+    assert "others_like_it" not in fact
+    assert "how_loud_against_its_surroundings" not in fact
+    rare = {
+        **common,
+        "others_like_it": "none",
+        "where_they_are": "nothing else like it in the recording",
+    }
+    assert storyboard._closeup_fact(rare, False)["others_like_it"] == "none"
+
+
+def test_template_hedges_named_sounds() -> None:
+    plan = storyboard.build_plan(
+        [SECTION], [], [], [], 600.0, {}, ((100.0, 500.0, 300.0),), [[storyboard.VESSEL]]
+    )
+    facts = storyboard.build_facts(plan, 0, 0, None, [[storyboard.VESSEL]])
+    script = storyboard.template_script(plan, facts)
+    assert script["s1_1"].startswith("Possibly a passing vessel")

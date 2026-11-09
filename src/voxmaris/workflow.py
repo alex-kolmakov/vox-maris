@@ -84,6 +84,7 @@ FACTS_ARTIFACT = "facts.json"
 SCRIPT_ARTIFACT = "script.json"
 SOUNDSCAPE_ARTIFACT = "soundscape.json"
 MANIFEST_ARTIFACT = "run_manifest.json"
+DECISION_ARTIFACT = "decision.json"
 
 
 @dataclass(frozen=True)
@@ -245,6 +246,10 @@ def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> Scr
 
 
 def _deliberate(deps: _Deps, claims: list[dict[str, Any]]) -> Deliberation:
+    if deps.media is not None and deps.media.script_from:
+        saved = Path(deps.media.script_from).with_name(DECISION_ARTIFACT)
+        if saved.is_file():
+            return Deliberation.model_validate_json(saved.read_text())
     if deps.agent is None:
         return default_decision(claims)
     return deliberate(
@@ -304,6 +309,10 @@ def _make_video(
     names = attribute(sections, found, runs, passages)
     decision = _deliberate(deps, list_claims(sections, names, report.duration_s))
     names = apply_decision(names, decision.drop)
+    outcome.artifacts = (
+        *outcome.artifacts,
+        deps.store.write_artifact(DECISION_ARTIFACT, decision.model_dump_json().encode()),
+    )
     plan = build_plan(
         sections, clear, percussive, every, report.duration_s, runs, tuple(passages), names
     )

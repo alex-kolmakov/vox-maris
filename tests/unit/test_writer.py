@@ -127,8 +127,17 @@ def test_revisions_are_capped_and_issues_stay_visible(writing_for: Any, limits: 
     assert script.steps == []
 
 
+def test_a_cut_off_part_is_retried_before_the_template(writing_for: Any) -> None:
+    script = Script(
+        STOP, draft(lines(PARTS[0])), draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict()
+    )
+    result = run(writing_for(script))
+    assert result.source == "agent"
+    assert "Plain" in result.script["intro"]
+
+
 def test_one_failed_part_uses_the_template_for_that_part(writing_for: Any) -> None:
-    script = Script(STOP, draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict())
+    script = Script(STOP, STOP, draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict())
     result = run(writing_for(script))
     assert result.source == "mixed"
     assert result.script["intro"].startswith("This lasts")
@@ -136,7 +145,7 @@ def test_one_failed_part_uses_the_template_for_that_part(writing_for: Any) -> No
 
 
 def test_every_part_failing_is_the_template(writing_for: Any) -> None:
-    result = run(writing_for(Script(STOP, STOP, STOP)))
+    result = run(writing_for(Script(*[STOP] * 6)))
     assert result.source == "template"
 
 
@@ -153,7 +162,7 @@ def test_failed_fact_check_keeps_the_draft_and_says_so(writing_for: Any) -> None
 
 def test_failed_revision_keeps_the_last_draft(writing_for: Any) -> None:
     original = lines(["intro"])[0]["text"]
-    result = run(writing_for(Script(*full(), verdict([ISSUE]), STOP, verdict())))
+    result = run(writing_for(Script(*full(), verdict([ISSUE]), STOP, STOP, verdict())))
     assert result.script["intro"] == original
     assert result.source == "mixed"
 

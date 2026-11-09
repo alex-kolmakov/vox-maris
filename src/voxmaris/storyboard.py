@@ -562,6 +562,12 @@ def whale_closeup(
     }
 
 
+QUIET_PROMINENCE = "only just above the background"
+RARE_COUNTS = {"none", "one", "a few"}
+NOTABLE_PLACES = {
+    "almost all of them in this part of the recording",
+    "nothing else like it in the recording",
+}
 LABEL_WORDS = {"sound": "a sound", "click": "a short burst"}
 
 
@@ -573,15 +579,17 @@ def _closeup_fact(item: dict[str, Any], say_sped_up: bool) -> dict[str, Any]:
         "kind": LABEL_WORDS.get(item["label"]) or REG[item["label"]].spoken,
         "pitch": pitch_word(centre),
         "length": length_word(first["t1"] - first["t0"]),
-        "how_loud_against_its_surroundings": item["prominence"],
-        "others_like_it": item["others_like_it"],
-        "where_they_are": item["where_they_are"],
-        "times_played": count_words(len(item["examples"])),
     }
+    if item["prominence"] == QUIET_PROMINENCE:
+        fact["how_loud_against_its_surroundings"] = item["prominence"]
+    if item["others_like_it"] in RARE_COUNTS or item["where_they_are"] in NOTABLE_PLACES:
+        fact["others_like_it"] = item["others_like_it"]
+        fact["where_they_are"] = item["where_they_are"]
     if item.get("character"):
         fact["shape"] = item["character"]
     if item["label"] in REG:
         fact["how_we_know"] = REG[item["label"]].how_we_know
+        fact["claim"] = REG[item["label"]].claim
         if REG[item["label"]].claim == "possibly":
             fact["must_say_possibly"] = True
     if "lasts" in item:
@@ -619,6 +627,17 @@ def apply_decision(names: list[list[str]], drop: list[str]) -> list[list[str]]:
     ]
 
 
+def _widespread(names: list[list[str]]) -> set[str]:
+    """A source in most sections is said once for the whole recording, not section by section."""
+    if len(names) < 2:
+        return set()
+    counts: dict[str, int] = {}
+    for here in names:
+        for name in here:
+            counts[name] = counts.get(name, 0) + 1
+    return {name for name, count in counts.items() if count * 2 >= len(names) and count >= 2}
+
+
 def _named_here(names: list[str]) -> dict[str, list[str]]:
     likely = [n for n in names if n not in POSSIBLE_ONLY]
     possible = [n for n in names if n in POSSIBLE_ONLY]
@@ -642,6 +661,7 @@ def build_facts(
     for segment in plan["segments"]:
         if segment["kind"] == "closeup":
             by_section.setdefault(segment["section"], []).append(segment)
+    widespread = _widespread(names or [])
     sections = []
     told_about_speed = False
     for index, section in enumerate(plan["sections"]):
@@ -659,7 +679,7 @@ def build_facts(
                     dict.fromkeys(_describe(d) for d in section["differences"])
                 )[:3],
                 **_measured_section(context, index),
-                **_named_here(names[index] if names else []),
+                **_named_here([n for n in (names[index] if names else []) if n not in widespread]),
                 "closeups": closeups,
             }
         )
@@ -670,7 +690,11 @@ def build_facts(
             "clear_sounds_found": count_words(clear_count),
             "short_bursts_listed": count_words(percussive_count),
         },
-        "overview": {**_overview(plan, context), **({"lead_with": lead} if lead else {})},
+        "overview": {
+            **_overview(plan, context),
+            **({"lead_with": lead} if lead else {}),
+            **({"heard_throughout": sorted(widespread)} if widespread else {}),
+        },
         "limits": (
             ("Apart from what is named, none" if any(names or []) else "None")
             + " of these sounds has been identified and no person has checked them. Sounds "
@@ -785,8 +809,8 @@ def template_script(plan: dict[str, Any], facts: dict[str, Any]) -> dict[str, st
             f"{section['when'].capitalize()}, for {section['lasts']}: {differs}."
         )
         for item in section["closeups"]:
+            claim = f"{item['claim'].capitalize()} " if item.get("claim") else ""
             script[item["segment"]] = (
-                f"{item['kind'].capitalize()} at a {item['pitch']} pitch, {item['length']} long, "
-                f"{item['how_loud_against_its_surroundings']}."
+                f"{claim}{item['kind']}, at a {item['pitch']} pitch, {item['length']} long."
             )
     return script

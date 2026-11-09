@@ -24,8 +24,9 @@ from voxmaris.store import RunStore
 from voxmaris.storyboard import script_issues, template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "5"
+PROMPT_VERSION = "6"
 _MAX_ISSUES = 20
+FALLBACK_REASONING = "none"
 
 WRITER = """\
 You write the spoken narration for a video that guides a listener through one long underwater
@@ -56,6 +57,7 @@ Rules:
 - Use only the facts given. Never invent how something sounds, or what caused anything.
 - Use varied wording. Do not reuse a phrase from what is already written.
 - Only mention that sounds are sped up where a fact tells you to.
+- Say a source that is heard_throughout once, in the intro or outro, not in each section.
 - Short sentences. Stay within the word budget.
 """
 
@@ -167,6 +169,7 @@ def _draft_part(
     done: dict[str, str],
     feedback: list[str],
     writing: Writing,
+    reasoning: str,
 ) -> dict[str, str]:
     known = {segment["id"]: segment for segment in plan["segments"]}
     checked = {"segments": [known[i] for i in (*done, *ids) if i in known]}
@@ -199,7 +202,7 @@ def _draft_part(
         prompt += f"\n\nALREADY WRITTEN, do not repeat these sentences:\n{json.dumps(done)}"
     if feedback:
         prompt += "\n\nA fact check found these problems. Fix them:\n" + "\n".join(feedback)
-    draft: ScriptDraft = _run(agent, prompt, writing, writing.profile.writer_reasoning)
+    draft: ScriptDraft = _run(agent, prompt, writing, reasoning)
     return draft.as_script()
 
 
@@ -220,13 +223,18 @@ def _write_part(
     notes: list[str],
 ) -> None:
     done = {key: value for key, value in script.items() if key not in ids}
-    try:
-        script.update(_draft_part(plan, facts, ids, done, feedback, writing))
-    except AgentStoppedError as exc:
-        notes.append(f"{ids[0]}: {exc}")
-        if not all(i in script for i in ids):
-            fallback = template_script(plan, facts)
-            script.update({i: fallback[i] for i in ids})
+    failure: AgentStoppedError | None = None
+    for reasoning in (writing.profile.writer_reasoning, FALLBACK_REASONING):
+        try:
+            script.update(_draft_part(plan, facts, ids, done, feedback, writing, reasoning))
+        except AgentStoppedError as exc:
+            failure = exc
+        else:
+            return
+    notes.append(f"{ids[0]}: {failure}")
+    if not all(i in script for i in ids):
+        fallback = template_script(plan, facts)
+        script.update({i: fallback[i] for i in ids})
 
 
 def _write(plan: dict[str, Any], facts: dict[str, Any], writing: Writing) -> ScriptResult:
