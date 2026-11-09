@@ -5,14 +5,21 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import BaseModel
 
 from tests.audio import noise, write
 from voxmaris.cli import main
 from voxmaris.contracts import Record, RunStatus, SourceRef, SpanKind
-from voxmaris.errors import BudgetRefusedError, PermanentError
+from voxmaris.errors import (
+    BudgetRefusedError,
+    FixableError,
+    PermanentError,
+    TransientError,
+)
 from voxmaris.limits import Limits
 from voxmaris.runner import Isolation, ToolContext, ToolResult
 from voxmaris.store import RunStore, StoreConflictError
+from voxmaris.tools.find_sounds import CalibrateFloor, FindSounds
 from voxmaris.tools.inspect_recording import (
     InspectInput,
     InspectRecording,
@@ -31,6 +38,14 @@ class Fingerprint(FingerprintSource):
 
 
 class Inspect(InspectRecording):
+    isolation = Isolation.INLINE
+
+
+class Floor(CalibrateFloor):
+    isolation = Isolation.INLINE
+
+
+class Find(FindSounds):
     isolation = Isolation.INLINE
 
 
@@ -61,7 +76,13 @@ class Over(Measure):
 
 
 def tools(measure: MeasureChunk | None = None) -> ToolSet:
-    return ToolSet(fingerprint=Fingerprint(), inspect=Inspect(), measure=measure or Measure())
+    return ToolSet(
+        fingerprint=Fingerprint(),
+        inspect=Inspect(),
+        measure=measure or Measure(),
+        floor=Floor(),
+        find=Find(),
+    )
 
 
 @pytest.fixture
@@ -85,12 +106,15 @@ def test_completed_run(wav: Path, tmp_path: Path, fast: Limits) -> None:
     root = tmp_path / "runs"
     summary = run_recording(Record(id="r1", source_path=str(wav)), root, limits=fast, tools=tools())
     assert summary.status is RunStatus.COMPLETED
-    assert (summary.chunks_total, summary.chunks_done, summary.chunks_dead) == (7, 7, 0)
-    assert summary.executed_calls == 9
+    assert (summary.chunks_total, summary.chunks_done, summary.chunks_dead) == (6, 6, 0)
+    assert summary.executed_calls == 15
     levels = json.loads((root / "r1/artifacts/levels.json").read_text())
     assert sum(item["frames"] for item in levels) == 32 * RATE
     assert check_trace(root / "r1/events.jsonl") == []
     assert json.loads((root / "r1/summary.json").read_text())["status"] == "completed"
+    assert (root / "r1/artifacts/sounds.json").exists()
+    assert (root / "r1/artifacts/selections.txt").read_text().startswith("Selection\t")
+    assert summary.funnel["raw_patches"] >= 0
 
 
 def test_rerun_executes_nothing(wav: Path, tmp_path: Path, fast: Limits) -> None:
@@ -102,7 +126,7 @@ def test_rerun_executes_nothing(wav: Path, tmp_path: Path, fast: Limits) -> None
     )
     assert summary.status is RunStatus.COMPLETED
     assert measure.seen == []
-    assert (summary.executed_calls, summary.cached_calls, summary.sessions) == (0, 9, 2)
+    assert (summary.executed_calls, summary.cached_calls, summary.sessions) == (0, 15, 2)
 
 
 def test_kill_and_resume_redoes_only_unfinished_work(
@@ -115,7 +139,7 @@ def test_kill_and_resume_redoes_only_unfinished_work(
     assert first.seen == [0, 1, 2]
     second = Measure()
     assert run(wav, root, fast, tools(second)) is RunStatus.COMPLETED
-    assert second.seen == [3, 4, 5, 6]
+    assert second.seen == [3, 4, 5]
     assert check_trace(root / "r1/events.jsonl") == []
 
 
@@ -125,7 +149,7 @@ def test_changed_source_is_new_work(wav: Path, tmp_path: Path, fast: Limits) -> 
     write(wav, noise(32, RATE, seed=9), RATE)
     measure = Measure()
     assert run(wav, root, fast, tools(measure)) is RunStatus.COMPLETED
-    assert measure.seen == list(range(7))
+    assert measure.seen == list(range(6))
 
 
 def test_id_cannot_be_reused_for_another_file(wav: Path, tmp_path: Path, fast: Limits) -> None:
@@ -156,7 +180,7 @@ def test_many_dead_chunks_fail_the_run(wav: Path, tmp_path: Path, fast: Limits) 
         tools=tools(Measure(corrupt=frozenset({0, 1, 2}))),
     )
     assert summary.status is RunStatus.FAILED
-    assert "3 of 7" in summary.reason
+    assert "3 of 6" in summary.reason
 
 
 def test_budget_refusal_stops_the_run(wav: Path, tmp_path: Path, fast: Limits) -> None:
@@ -170,8 +194,83 @@ def test_inspect_permanent_failure_fails_the_run(wav: Path, tmp_path: Path, fast
         def run(self, inp: InspectInput, ctx: ToolContext) -> ToolResult[InspectReport]:
             raise PermanentError("nope")
 
-    toolset = ToolSet(fingerprint=Fingerprint(), inspect=Broken(), measure=Measure())
+    toolset = ToolSet(
+        fingerprint=Fingerprint(), inspect=Broken(), measure=Measure(), floor=Floor(), find=Find()
+    )
     assert run(wav, tmp_path / "runs", fast, toolset) is RunStatus.FAILED
+
+
+def test_fixable_error_in_a_deterministic_step_fails_with_summary(
+    wav: Path, tmp_path: Path, fast: Limits
+) -> None:
+    class Fixable(Inspect):
+        def run(self, inp: InspectInput, ctx: ToolContext) -> ToolResult[InspectReport]:
+            raise FixableError("no caller can change this")
+
+    root = tmp_path / "runs"
+    toolset = ToolSet(fingerprint=Fingerprint(), inspect=Fixable(), measure=Measure())
+    summary = run_recording(Record(id="r1", source_path=str(wav)), root, limits=fast, tools=toolset)
+    assert summary.status is RunStatus.FAILED
+    assert "no caller" in summary.reason
+    assert (root / "r1/summary.json").exists()
+    assert check_trace(root / "r1/events.jsonl") == []
+
+
+def test_invalid_arguments_in_a_deterministic_step_fail_with_summary(
+    wav: Path, tmp_path: Path, fast: Limits
+) -> None:
+    class Wanted(BaseModel):
+        something_else: int
+
+    class Fussy(Inspect):
+        input_model = Wanted  # type: ignore[assignment]
+
+    toolset = ToolSet(fingerprint=Fingerprint(), inspect=Fussy(), measure=Measure())
+    assert run(wav, tmp_path / "runs", fast, toolset) is RunStatus.FAILED
+    assert (tmp_path / "runs/r1/summary.json").exists()
+
+
+class Stubborn(Measure):
+    def __init__(self, bad: frozenset[int] | None = None) -> None:
+        super().__init__()
+        self.bad = bad
+
+    def run(self, inp: ChunkInput, ctx: ToolContext) -> ToolResult[ChunkStats]:
+        self.seen.append(inp.index)
+        if self.bad is None or inp.index in self.bad:
+            raise TransientError("keeps timing out")
+        return MeasureChunk.run(self, inp, ctx)
+
+
+def test_stubborn_chunk_costs_only_itself_and_resume_retries_only_it(
+    wav: Path, tmp_path: Path, limits: Limits
+) -> None:
+    configured = limits.model_copy(update={"chunk_s": 1.0, "tool_max_attempts": 2})
+    root = tmp_path / "runs"
+    record = Record(id="r1", source_path=str(wav))
+    first = run_recording(record, root, limits=configured, tools=tools(Stubborn(frozenset({2}))))
+    assert first.status is RunStatus.COMPLETED
+    assert (first.chunks_done, first.chunks_dead) == (31, 1)
+    second_tool = Stubborn(frozenset())
+    second = run_recording(record, root, limits=configured, tools=tools(second_tool))
+    assert (second.chunks_done, second.chunks_dead) == (32, 0)
+    assert second_tool.seen == [2]
+
+
+def test_run_wide_retry_budget_still_stops_a_broken_run(
+    wav: Path, tmp_path: Path, limits: Limits
+) -> None:
+    configured = limits.model_copy(
+        update={"chunk_s": 1.0, "tool_max_attempts": 2, "run_retries": 3}
+    )
+    summary = run_recording(
+        Record(id="r1", source_path=str(wav)),
+        tmp_path / "runs",
+        limits=configured,
+        tools=tools(Stubborn()),
+    )
+    assert summary.status is RunStatus.STOPPED
+    assert "retries" in summary.reason
 
 
 def reject_reason(path: Path, root: Path, limits: Limits) -> tuple[RunStatus, str]:

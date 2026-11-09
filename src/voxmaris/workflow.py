@@ -5,10 +5,16 @@ from __future__ import annotations
 import json
 import stat
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from voxmaris.agent.profiles import ModelProfile
+from voxmaris.agent.triage import ModelFactory, decide, excluded_chunks
+from voxmaris.agent.triage import build_facts as build_triage_facts
+from voxmaris.agent.writer import ScriptResult, Writing, write_script
 from voxmaris.budget import Budget
 from voxmaris.contracts import (
     Finding,
@@ -20,20 +26,59 @@ from voxmaris.contracts import (
     SpanKind,
     Verdict,
 )
-from voxmaris.errors import PermanentError, RunStopError
+from voxmaris.errors import (
+    AgentStoppedError,
+    PermanentError,
+    RunStopError,
+    ToolError,
+)
 from voxmaris.limits import Limits
+from voxmaris.report import rank_sounds, selection_table
 from voxmaris.runner import Tool, ToolRunner
+from voxmaris.sections import build_minutes, find_sections, section_stats
 from voxmaris.store import RunStore
+from voxmaris.storyboard import (
+    StoryContext,
+    attribute,
+    build_facts,
+    build_plan,
+    find_vessel_passages,
+    script_issues,
+    template_script,
+)
+from voxmaris.tools.find_sounds import (
+    CalibrateFloor,
+    FindInput,
+    FindOutput,
+    FindSounds,
+    FloorInput,
+    Floors,
+    analysis_rate_for,
+)
+from voxmaris.tools.humpback import (
+    MIN_SAMPLE_RATE,
+    FindHumpback,
+    HumpbackInput,
+    HumpbackRuns,
+)
 from voxmaris.tools.inspect_recording import (
     InspectInput,
     InspectRecording,
     InspectReport,
 )
 from voxmaris.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
+from voxmaris.tools.narrate import Narrate, NarrateInput, NarrateOutput
+from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
 from voxmaris.tools.source import FingerprintInput, FingerprintSource
 from voxmaris.trace import Tracer, read_events
 
 LEVELS_ARTIFACT = "levels.json"
+SOUNDS_ARTIFACT = "sounds.json"
+SELECTIONS_ARTIFACT = "selections.txt"
+PLAN_ARTIFACT = "plan.json"
+FACTS_ARTIFACT = "facts.json"
+SCRIPT_ARTIFACT = "script.json"
+SOUNDSCAPE_ARTIFACT = "soundscape.json"
 
 
 @dataclass(frozen=True)
@@ -43,6 +88,42 @@ class ToolSet:
     fingerprint: Tool[FingerprintInput, SourceRef] = field(default_factory=FingerprintSource)
     inspect: Tool[InspectInput, InspectReport] = field(default_factory=InspectRecording)
     measure: Tool[ChunkInput, ChunkStats] = field(default_factory=MeasureChunk)
+    floor: Tool[FloorInput, Floors] = field(default_factory=CalibrateFloor)
+    find: Tool[FindInput, FindOutput] = field(default_factory=FindSounds)
+    narrate: Tool[NarrateInput, NarrateOutput] = field(default_factory=Narrate)
+    render: Tool[RenderInput, VideoReport] = field(default_factory=RenderVideo)
+    humpback: Tool[HumpbackInput, HumpbackRuns] = field(default_factory=FindHumpback)
+
+
+@dataclass(frozen=True)
+class AgentConfig:
+    """Which model makes the decisions. Without one, difficult files stop at needs_triage."""
+
+    profile: ModelProfile
+    make_model: ModelFactory
+
+
+@dataclass(frozen=True)
+class MediaConfig:
+    """Everything a video needs beyond the recording. Absent means no video."""
+
+    python: str
+    worker: str
+    voice: str
+    title: str
+    humpback_worker: str = ""
+
+
+@dataclass(frozen=True)
+class _Deps:
+    runner: ToolRunner
+    tracer: Tracer
+    tools: ToolSet
+    store: RunStore
+    budget: Budget
+    limits: Limits
+    agent: AgentConfig | None
+    media: MediaConfig | None
 
 
 @dataclass
@@ -54,6 +135,20 @@ class _Outcome:
     chunks_done: int = 0
     chunks_dead: int = 0
     artifacts: tuple[str, ...] = ()
+    triage_action: str = ""
+    triage_reason: str = ""
+    chunks_excluded: int = 0
+    sounds_clear: int = 0
+    sounds_percussive: int = 0
+    sounds_truncated: int = 0
+    funnel: dict[str, int] = field(default_factory=dict)
+    sections: int = 0
+    video: str = ""
+    video_seconds: float = 0.0
+    video_error: str = ""
+    script_source: str = ""
+    script_open_issues: tuple[str, ...] = ()
+    narration_lowest_recall: float | None = None
 
 
 def admit(path: Path, limits: Limits) -> tuple[Finding | None, FingerprintInput | None]:
@@ -74,37 +169,210 @@ def admit(path: Path, limits: Limits) -> tuple[Finding | None, FingerprintInput 
 
 
 def plan_chunks(source: SourceRef, report: InspectReport, chunk_s: float) -> list[ChunkInput]:
+    """Equal chunks, with a short tail joined to the last one so nothing is analysed in scraps."""
     chunk_frames = max(1, int(chunk_s * report.sample_rate))
+    starts = list(range(0, report.frames, chunk_frames))
+    if len(starts) > 1 and report.frames - starts[-1] < chunk_frames / 2:
+        starts.pop()
+    ends = [*starts[1:], report.frames]
     return [
-        ChunkInput(
-            source=source,
-            index=index,
-            start_frame=start,
-            frames=min(chunk_frames, report.frames - start),
-        )
-        for index, start in enumerate(range(0, report.frames, chunk_frames))
+        ChunkInput(source=source, index=index, start_frame=start, frames=end - start)
+        for index, (start, end) in enumerate(zip(starts, ends, strict=True))
     ]
 
 
-def _measure_all(
-    runner: ToolRunner, tools: ToolSet, chunks: list[ChunkInput], store: RunStore, limits: Limits
-) -> _Outcome:
+def _measure_all(deps: _Deps, chunks: list[ChunkInput]) -> tuple[list[ChunkStats], str, int]:
     stats: list[ChunkStats] = []
     dead = 0
     for chunk in chunks:
         try:
-            stats.append(runner.call(tools.measure, chunk))
+            stats.append(deps.runner.call(deps.tools.measure, chunk))
         except RunStopError:
             raise
         except PermanentError:
             dead += 1
-    reference = store.write_artifact(
+    reference = deps.store.write_artifact(
         LEVELS_ARTIFACT, json.dumps([item.model_dump(mode="json") for item in stats]).encode()
     )
+    return stats, reference, dead
+
+
+def _write_json(deps: _Deps, name: str, value: Any) -> str:
+    return deps.store.write_artifact(name, json.dumps(value).encode())
+
+
+def _soundscape_artifact(found: list[dict[str, Any]]) -> dict[str, Any]:
+    times: list[float] = []
+    rows: list[list[float]] = []
+    edges: list[float] = []
+    for chunk in found:
+        scape = chunk["soundscape"]
+        edges = scape["edges"]
+        for i, row in enumerate(scape["db"]):
+            times.append(chunk["start_s"] + 10.0 * i)
+            rows.append(row)
+    return {"edges": edges, "times": times, "db": rows}
+
+
+def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> ScriptResult:
+    if deps.agent is None:
+        return ScriptResult(template_script(plan, facts), "template", (), 0)
+    return write_script(
+        plan,
+        facts,
+        Writing(
+            deps.agent.make_model,
+            deps.agent.profile,
+            deps.store,
+            deps.tracer,
+            deps.budget,
+            deps.limits,
+        ),
+    )
+
+
+def _humpback_runs(
+    deps: _Deps, source: SourceRef, report: InspectReport, media: MediaConfig
+) -> list[tuple[float, float]]:
+    """Whale evidence. Too low a sample rate or a failed model means no claim, never a false one."""
+    if report.sample_rate < MIN_SAMPLE_RATE:
+        return []
+    inp = HumpbackInput(source=source, python=media.python, worker=media.humpback_worker)
+    try:
+        with deps.tracer.span(SpanKind.STEP, "humpback"):
+            return list(deps.runner.call(deps.tools.humpback, inp).runs)
+    except RunStopError:
+        raise
+    except PermanentError:
+        return []
+
+
+def _make_video(
+    deps: _Deps,
+    found: list[dict[str, Any]],
+    clear: list[dict[str, Any]],
+    percussive: list[dict[str, Any]],
+    report: InspectReport,
+    source: SourceRef,
+    outcome: _Outcome,
+) -> None:
+    media = deps.media
+    if media is None:
+        return
+    with deps.tracer.span(SpanKind.STEP, "sections"):
+        minutes = build_minutes(found)
+    if minutes is None:
+        outcome.video_error = "the recording is too short to divide into sections"
+        return
+    sections = find_sections(minutes)
+    every = [row for chunk in found for row in chunk["sounds"]]
+    runs = _humpback_runs(deps, source, report, media)
+    passages = find_vessel_passages(found)
+    names = attribute(sections, found, runs, passages)
+    plan = build_plan(
+        sections, clear, percussive, every, report.duration_s, tuple(runs), tuple(passages), names
+    )
+    context = StoryContext(tuple(section_stats(minutes, sections)))
+    facts = build_facts(plan, len(clear), len(percussive), context, names)
+    outcome.sections = len(sections)
+    outcome.artifacts = (
+        *outcome.artifacts,
+        _write_json(deps, PLAN_ARTIFACT, plan),
+        _write_json(deps, FACTS_ARTIFACT, facts),
+        _write_json(deps, SOUNDSCAPE_ARTIFACT, _soundscape_artifact(found)),
+    )
+    result = _script_for(deps, plan, facts)
+    if result.source == "agent":
+        issues = script_issues(result.script, plan)
+        if issues:
+            result = ScriptResult(template_script(plan, facts), "template", tuple(issues), 0)
+    outcome.script_source = result.source
+    outcome.script_open_issues = result.open_issues
+    outcome.artifacts = (*outcome.artifacts, _write_json(deps, SCRIPT_ARTIFACT, result.script))
+    narrate = NarrateInput(
+        texts=result.script,
+        voice=media.voice,
+        regenerations=deps.limits.voice_regenerations,
+        python=media.python,
+        worker=media.worker,
+    )
+    try:
+        with deps.tracer.span(SpanKind.STEP, "narrate"):
+            narration = deps.runner.call(deps.tools.narrate, narrate)
+        outcome.narration_lowest_recall = min(s.recall for s in narration.segments.values())
+        with deps.tracer.span(SpanKind.STEP, "render"):
+            video = deps.runner.call(
+                deps.tools.render,
+                RenderInput(
+                    source=source,
+                    title=media.title,
+                    plan=PLAN_ARTIFACT,
+                    script=SCRIPT_ARTIFACT,
+                    soundscape=SOUNDSCAPE_ARTIFACT,
+                    narration=narration,
+                ),
+            )
+    except RunStopError:
+        raise
+    except PermanentError as exc:
+        outcome.video_error = str(exc)
+        return
+    outcome.video = f"artifacts/{video.reference}"
+    outcome.video_seconds = video.duration_s
+    outcome.artifacts = (*outcome.artifacts, outcome.video)
+
+
+def _detect(
+    deps: _Deps,
+    chunks: list[ChunkInput],
+    report: InspectReport,
+    source: SourceRef,
+    skip: set[int],
+    outcome: _Outcome,
+) -> None:
+    """Find sounds in every usable chunk, write the ranked results, then make the video."""
+    rate = analysis_rate_for(report.sample_rate)
+    floors = deps.runner.call(deps.tools.floor, FloorInput(rate=rate, seconds=deps.limits.chunk_s))
+    found: list[dict[str, Any]] = []
+    funnel: Counter[str] = Counter()
+    for chunk in chunks:
+        if chunk.index in skip:
+            continue
+        try:
+            result = deps.runner.call(
+                deps.tools.find, FindInput(chunk=chunk, floors=floors, analysis_rate=rate)
+            )
+        except RunStopError:
+            raise
+        except PermanentError:
+            funnel["chunks_failed"] += 1
+            continue
+        funnel.update(result.funnel)
+        found.append(json.loads((deps.store.artifacts_dir / result.reference).read_text()))
+    clear, percussive, truncated = rank_sounds(found, deps.limits.max_sounds)
+    document = json.dumps({"clear": clear, "percussive": percussive}).encode()
+    outcome.artifacts = (
+        *outcome.artifacts,
+        deps.store.write_artifact(SOUNDS_ARTIFACT, document),
+        deps.store.write_artifact(
+            SELECTIONS_ARTIFACT, selection_table(clear, percussive, rate).encode()
+        ),
+    )
+    outcome.sounds_clear = len(clear)
+    outcome.sounds_percussive = len(percussive)
+    outcome.sounds_truncated = truncated
+    outcome.funnel = dict(funnel)
+    _make_video(deps, found, clear, percussive, report, source, outcome)
+
+
+def _finish_analysable(
+    deps: _Deps, chunks: list[ChunkInput], report: InspectReport, source: SourceRef
+) -> _Outcome:
+    stats, reference, dead = _measure_all(deps, chunks)
     status, reason = RunStatus.COMPLETED, ""
-    if dead / len(chunks) > limits.max_dead_fraction:
+    if dead / len(chunks) > deps.limits.max_dead_fraction:
         status, reason = RunStatus.FAILED, f"{dead} of {len(chunks)} chunks could not be read"
-    return _Outcome(
+    outcome = _Outcome(
         status=status,
         reason=reason,
         chunks_total=len(chunks),
@@ -112,43 +380,97 @@ def _measure_all(
         chunks_dead=dead,
         artifacts=(reference,),
     )
+    if status is RunStatus.COMPLETED:
+        _detect(
+            deps,
+            chunks,
+            report,
+            source,
+            {c.index for c in chunks} - {s.index for s in stats},
+            outcome,
+        )
+    return outcome
 
 
-def _pipeline(
-    record: Record,
-    runner: ToolRunner,
-    tracer: Tracer,
-    tools: ToolSet,
-    store: RunStore,
-    limits: Limits,
+def _triage(
+    deps: _Deps,
+    agent: AgentConfig,
+    chunks: list[ChunkInput],
+    report: InspectReport,
+    source: SourceRef,
 ) -> _Outcome:
-    with tracer.span(SpanKind.STEP, "admit"):
-        refusal, fingerprint_input = admit(Path(record.source_path), limits)
+    with deps.tracer.span(SpanKind.STEP, "measure_chunks"):
+        stats, reference, dead = _measure_all(deps, chunks)
+    common: dict[str, Any] = {
+        "chunks_total": len(chunks),
+        "chunks_done": len(stats),
+        "chunks_dead": dead,
+        "artifacts": (reference,),
+    }
+    facts = build_triage_facts(source.sha256, report, stats, len(chunks))
+    try:
+        plan = decide(
+            facts,
+            stats,
+            make_model=agent.make_model,
+            profile=agent.profile,
+            store=deps.store,
+            tracer=deps.tracer,
+            budget=deps.budget,
+            limits=deps.limits,
+        )
+    except AgentStoppedError as exc:
+        return _Outcome(RunStatus.NEEDS_TRIAGE, reason=f"agent stopped: {exc}", **common)
+    skipped = excluded_chunks(plan, stats)
+    status = RunStatus.COMPLETED
+    if plan.action == "reject" or len(stats) == len(skipped):
+        status = RunStatus.REJECTED
+    outcome = _Outcome(
+        status,
+        reason=plan.reason if status is RunStatus.REJECTED else "",
+        triage_action=plan.action,
+        triage_reason=plan.reason,
+        chunks_excluded=len(skipped),
+        **common,
+    )
+    if status is RunStatus.COMPLETED:
+        unusable = skipped | ({c.index for c in chunks} - {s.index for s in stats})
+        with deps.tracer.span(SpanKind.STEP, "find_sounds"):
+            _detect(deps, chunks, report, source, unusable, outcome)
+    return outcome
+
+
+def _pipeline(record: Record, deps: _Deps) -> _Outcome:
+    with deps.tracer.span(SpanKind.STEP, "admit"):
+        refusal, fingerprint_input = admit(Path(record.source_path), deps.limits)
     if refusal is not None or fingerprint_input is None:
         return _Outcome(
             RunStatus.REJECTED,
             reason=refusal.code if refusal else "",
             findings=(refusal,) if refusal else (),
         )
-    with tracer.span(SpanKind.STEP, "fingerprint"):
-        source = runner.call(tools.fingerprint, fingerprint_input)
-    with tracer.span(SpanKind.STEP, "inspect"):
-        report = runner.call(tools.inspect, InspectInput(source=source))
+    with deps.tracer.span(SpanKind.STEP, "fingerprint"):
+        source = deps.runner.call(deps.tools.fingerprint, fingerprint_input)
+    with deps.tracer.span(SpanKind.STEP, "inspect"):
+        report = deps.runner.call(deps.tools.inspect, InspectInput(source=source))
     if report.verdict is Verdict.REJECTED:
         return _Outcome(
             RunStatus.REJECTED,
             reason=", ".join(f.code for f in report.findings if f.severity == "reject"),
             findings=report.findings,
         )
+    chunks = plan_chunks(source, report, deps.limits.chunk_s)
     if report.verdict is Verdict.DIFFICULT:
-        return _Outcome(
-            RunStatus.NEEDS_TRIAGE,
-            reason=", ".join(f.code for f in report.findings if f.severity == "difficult"),
-            findings=report.findings,
-        )
-    with tracer.span(SpanKind.STEP, "measure_chunks"):
-        chunks = plan_chunks(source, report, limits.chunk_s)
-        outcome = _measure_all(runner, tools, chunks, store, limits)
+        if deps.agent is None:
+            return _Outcome(
+                RunStatus.NEEDS_TRIAGE,
+                reason=", ".join(f.code for f in report.findings if f.severity == "difficult"),
+                findings=report.findings,
+            )
+        outcome = _triage(deps, deps.agent, chunks, report, source)
+    else:
+        with deps.tracer.span(SpanKind.STEP, "measure_chunks"):
+            outcome = _finish_analysable(deps, chunks, report, source)
     outcome.findings = report.findings
     return outcome
 
@@ -160,6 +482,8 @@ def run_recording(
     limits: Limits | None = None,
     tools: ToolSet | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    agent: AgentConfig | None = None,
+    media: MediaConfig | None = None,
 ) -> RunSummary:
     """Run or resume one record. Finished tool calls are read back from the ledger."""
     limits = limits or Limits.load()
@@ -180,10 +504,13 @@ def run_recording(
     runner = ToolRunner(store, tracer, budget, limits, sleep=sleep)
     try:
         with tracer.span(SpanKind.RUN, "run_recording"):
-            outcome = _pipeline(record, runner, tracer, tools, store, limits)
+            outcome = _pipeline(
+                record, _Deps(runner, tracer, tools, store, budget, limits, agent, media)
+            )
     except RunStopError as exc:
         outcome = _Outcome(RunStatus.STOPPED, reason=str(exc))
-    except PermanentError as exc:
+    except ToolError as exc:
+        # Includes fixable errors: a deterministic step has no caller who could fix them.
         outcome = _Outcome(RunStatus.FAILED, reason=str(exc))
     sessions = sum(
         1 for e in read_events(store.events_path) if e.kind is SpanKind.RUN and e.phase == "start"
@@ -204,6 +531,20 @@ def run_recording(
         sessions=sessions,
         session_wall_s=time.monotonic() - begun,
         artifacts=outcome.artifacts,
+        triage_action=outcome.triage_action,
+        triage_reason=outcome.triage_reason,
+        chunks_excluded=outcome.chunks_excluded,
+        sounds_clear=outcome.sounds_clear,
+        sounds_percussive=outcome.sounds_percussive,
+        sounds_truncated=outcome.sounds_truncated,
+        funnel=outcome.funnel,
+        sections=outcome.sections,
+        video=outcome.video,
+        video_seconds=outcome.video_seconds,
+        video_error=outcome.video_error,
+        script_source=outcome.script_source,
+        script_open_issues=outcome.script_open_issues,
+        narration_lowest_recall=outcome.narration_lowest_recall,
     )
     store.write_summary(summary)
     return summary

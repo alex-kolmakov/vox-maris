@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
-from voxmaris.workflow import run_recording
+from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
+
+WORKERS = Path(__file__).resolve().parents[2] / "workers"
 
 _FAILED = {RunStatus.FAILED, RunStatus.STOPPED}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     parser = argparse.ArgumentParser(prog="voxmaris")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run or resume one recording")
@@ -22,8 +27,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--id", required=True, help="record id; re-using it resumes the run")
     run.add_argument("--runs-dir", type=Path, default=Path("runs"))
     run.add_argument("--limits", type=Path, default=None)
+    run.add_argument(
+        "--agent",
+        default=None,
+        help="model profile for difficult recordings, for example local; omit to stop at triage",
+    )
+    run.add_argument("--video", action="store_true", help="also make the narrated video")
+    run.add_argument("--title", default=None, help="title shown on screen; never sent to a model")
+    run.add_argument("--voice", default="bf_emma")
+    run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
     args = parser.parse_args(argv)
     record = Record(id=args.id, source_path=str(args.source))
-    summary = run_recording(record, args.runs_dir, limits=Limits.load(args.limits))
+    agent = None
+    if args.agent:
+        profile = load_profile(args.agent)
+        agent = AgentConfig(profile=profile, make_model=lambda: build_model(profile))
+    media = None
+    if args.video:
+        media = MediaConfig(
+            python=args.media_python,
+            worker=str(WORKERS / "narrate.py"),
+            humpback_worker=str(WORKERS / "humpback.py"),
+            voice=args.voice,
+            title=args.title or args.id,
+        )
+    summary = run_recording(
+        record, args.runs_dir, limits=Limits.load(args.limits), agent=agent, media=media
+    )
     sys.stdout.write(summary.model_dump_json(indent=2) + "\n")
     return 1 if summary.status in _FAILED else 0

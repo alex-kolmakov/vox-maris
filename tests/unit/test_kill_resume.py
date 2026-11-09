@@ -61,4 +61,4 @@ def test_sigkill_then_resume(tmp_path: Path) -> None:
         if event.session_id == sessions[1] and event.kind is SpanKind.ATTEMPT
     }
     assert not rerun & finished
-    assert len(store.ledger_all()) == 2 + 20
+    assert len(store.ledger_all()) == 2 + 20 + 1 + 20

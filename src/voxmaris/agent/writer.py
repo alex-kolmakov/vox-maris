@@ -1,0 +1,301 @@
+"""Write the narration: draft, code checks, an independent fact check, bounded revisions."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai import Agent, ModelRetry
+from pydantic_ai.exceptions import AgentRunError, UserError
+from pydantic_ai.settings import ModelSettings
+from pydantic_ai.usage import UsageLimits
+
+from voxmaris.agent.guard import GuardedModel
+from voxmaris.agent.profiles import ModelProfile
+from voxmaris.agent.triage import ModelFactory
+from voxmaris.budget import Budget
+from voxmaris.contracts import LedgerEntry, SpanKind
+from voxmaris.errors import AgentStoppedError, BudgetRefusedError
+from voxmaris.limits import Limits
+from voxmaris.runner import idempotency_key
+from voxmaris.store import RunStore
+from voxmaris.storyboard import script_issues, template_script
+from voxmaris.trace import Tracer
+
+PROMPT_VERSION = "5"
+_MAX_ISSUES = 20
+
+WRITER = """\
+You write the spoken narration for a video that guides a listener through one long underwater
+recording. The listener hears the sounds and sees the pictures while you talk.
+
+Your job is to tell them what is worth noticing. Every sentence must add something they could
+not get from the sound and the picture alone: what changed, how this compares with the rest,
+what to listen for, whether it is rare or common. If a sentence adds nothing, leave it out.
+A segment that is one good sentence is better than two weak ones.
+
+By segment:
+- intro: lead with what stands out about this recording as a whole.
+- a section (s1, s2 and so on): what changed when it began, what makes it different, how it
+  develops, and what to listen for in it.
+- a close-up (s1_1 and so on): what this sound is like and what makes it notable, including
+  whether others like it exist and where.
+- outro: the overall shape of the recording, then one sentence on what this analysis cannot
+  say. This is the only place to mention uncertainty.
+
+Rules:
+- Do not explain what a hydrophone is, how the computer works, or how the video is arranged.
+- Do not announce what comes next. Do not name the section number.
+- This is not a story. No scene-setting, drama or metaphors.
+- Never use digits, hertz, clock times, decimals, percentages or scores.
+- When a source is given, lead with it: naming what made a sound is the most useful thing you
+  can say. Say "probably" for likely_sources_here, humpback and shrimp. Say "possibly" for
+  possible_sources_here and vessels. Name nothing else: no other animals, ice, weather or places.
+- Use only the facts given. Never invent how something sounds, or what caused anything.
+- Use varied wording. Do not reuse a phrase from what is already written.
+- Only mention that sounds are sped up where a fact tells you to.
+- Short sentences. Stay within the word budget.
+"""
+
+JUDGE = """\
+You check a spoken script against the facts it was written from. Report only real problems:
+a claim the facts do not support, an invented description of a sound, an invented cause,
+overstated certainty. Plain wording that restates a fact is fine. Do not report style.
+If nothing is wrong, return an empty list of issues.
+"""
+
+
+class Line(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    segment: str
+    text: str = Field(min_length=1)
+
+
+class ScriptDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    lines: list[Line]
+
+    def as_script(self) -> dict[str, str]:
+        return {line.segment: line.text.strip() for line in self.lines}
+
+
+class ClaimIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    segment: str
+    claim: str
+    problem: str
+
+
+class Verdict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    issues: list[ClaimIssue]
+
+
+@dataclass(frozen=True)
+class Writing:
+    make_model: ModelFactory
+    profile: ModelProfile
+    store: RunStore
+    tracer: Tracer
+    budget: Budget
+    limits: Limits
+
+
+@dataclass(frozen=True)
+class ScriptResult:
+    script: dict[str, str]
+    source: str
+    open_issues: tuple[str, ...]
+    revisions: int
+
+
+def _settings(profile: ModelProfile, reasoning: str) -> ModelSettings:
+    return ModelSettings(
+        temperature=profile.temperature,
+        seed=profile.seed,
+        max_tokens=profile.max_tokens,
+        timeout=profile.request_timeout_s,
+        parallel_tool_calls=False,
+        extra_body={"reasoning_effort": reasoning},
+    )
+
+
+def _run(agent: Agent[None, Any], prompt: str, writing: Writing, reasoning: str) -> Any:
+    try:
+        return agent.run_sync(
+            prompt,
+            model_settings=_settings(writing.profile, reasoning),
+            usage_limits=UsageLimits(request_limit=writing.limits.agent_turns + 2),
+        ).output
+    except (AgentRunError, UserError) as exc:
+        raise AgentStoppedError(f"agent failed: {type(exc).__name__}") from exc
+
+
+def _guarded(writing: Writing) -> GuardedModel:
+    return GuardedModel(
+        writing.make_model(), writing.profile, writing.budget, writing.tracer, writing.limits
+    )
+
+
+def _parts(plan: dict[str, Any]) -> list[list[str]]:
+    """One writing job per section, so no single call has to hold the whole script."""
+    groups: dict[str, list[str]] = {}
+    for segment in plan["segments"]:
+        groups.setdefault(segment["id"].split("_")[0], []).append(segment["id"])
+    return list(groups.values())
+
+
+def _part_facts(facts: dict[str, Any], ids: list[str]) -> dict[str, Any]:
+    general: dict[str, Any] = {"recording": facts["recording"]}
+    if "intro" in ids or "outro" in ids:
+        general["overview"] = facts["overview"]
+    if "outro" in ids:
+        general["limits"] = facts["limits"]
+    return {**general, "sections": [s for s in facts["sections"] if s["segment"] in ids]}
+
+
+def _draft_part(
+    plan: dict[str, Any],
+    facts: dict[str, Any],
+    ids: list[str],
+    done: dict[str, str],
+    feedback: list[str],
+    writing: Writing,
+) -> dict[str, str]:
+    known = {segment["id"]: segment for segment in plan["segments"]}
+    checked = {"segments": [known[i] for i in (*done, *ids) if i in known]}
+    agent: Agent[None, ScriptDraft] = Agent(
+        _guarded(writing),
+        output_type=ScriptDraft,
+        instructions=WRITER,
+        retries=writing.limits.script_revisions,
+    )
+
+    @agent.output_validator
+    def validate(draft: ScriptDraft) -> ScriptDraft:
+        written = draft.as_script()
+        extra = sorted(set(written) - set(ids))
+        issues = [f"{sid}: not requested" for sid in extra]
+        issues += [
+            issue
+            for issue in script_issues(
+                {**done, **written}, checked, frozenset(facts["allowed_source_words"])
+            )
+            if issue.split(":")[0] in ids
+        ]
+        if issues:
+            raise ModelRetry("Fix these and return every requested segment:\n" + "\n".join(issues))
+        return draft
+
+    segments = [{"id": i, "kind": known[i]["kind"], "word_budget": known[i]["words"]} for i in ids]
+    prompt = f"SEGMENTS:\n{json.dumps(segments)}\n\nFACTS:\n{json.dumps(_part_facts(facts, ids))}"
+    if done:
+        prompt += f"\n\nALREADY WRITTEN, do not repeat these sentences:\n{json.dumps(done)}"
+    if feedback:
+        prompt += "\n\nA fact check found these problems. Fix them:\n" + "\n".join(feedback)
+    draft: ScriptDraft = _run(agent, prompt, writing, writing.profile.writer_reasoning)
+    return draft.as_script()
+
+
+def _fact_check(script: dict[str, str], facts: dict[str, Any], writing: Writing) -> list[str]:
+    agent: Agent[None, Verdict] = Agent(_guarded(writing), output_type=Verdict, instructions=JUDGE)
+    prompt = f"FACTS:\n{json.dumps(facts)}\n\nSCRIPT:\n{json.dumps(script)}"
+    verdict: Verdict = _run(agent, prompt, writing, writing.profile.judge_reasoning)
+    return [f"{i.segment}: '{i.claim}': {i.problem}" for i in verdict.issues[:_MAX_ISSUES]]
+
+
+def _write_part(
+    plan: dict[str, Any],
+    facts: dict[str, Any],
+    ids: list[str],
+    script: dict[str, str],
+    feedback: list[str],
+    writing: Writing,
+    notes: list[str],
+) -> None:
+    done = {key: value for key, value in script.items() if key not in ids}
+    try:
+        script.update(_draft_part(plan, facts, ids, done, feedback, writing))
+    except AgentStoppedError as exc:
+        notes.append(f"{ids[0]}: {exc}")
+        if not all(i in script for i in ids):
+            fallback = template_script(plan, facts)
+            script.update({i: fallback[i] for i in ids})
+
+
+def _write(plan: dict[str, Any], facts: dict[str, Any], writing: Writing) -> ScriptResult:
+    script: dict[str, str] = {}
+    notes: list[str] = []
+    parts = _parts(plan)
+    for ids in parts:
+        _write_part(plan, facts, ids, script, [], writing, notes)
+    if len(notes) == len(parts):
+        return ScriptResult(template_script(plan, facts), "template", tuple(notes), 0)
+    revisions = 0
+    feedback: list[str] = []
+    for round_number in range(writing.limits.script_revisions + 1):
+        try:
+            feedback = _fact_check(script, facts, writing)
+        except AgentStoppedError as exc:
+            notes.append(f"fact check stopped: {exc}")
+            feedback = []
+            break
+        if not feedback or round_number == writing.limits.script_revisions:
+            break
+        revisions = round_number + 1
+        for ids in parts:
+            relevant = [issue for issue in feedback if issue.split(":")[0] in ids]
+            if relevant:
+                _write_part(plan, facts, ids, script, relevant, writing, notes)
+    source = "agent" if not notes else "mixed"
+    return ScriptResult(script, source, (*notes, *feedback), revisions)
+
+
+def write_script(plan: dict[str, Any], facts: dict[str, Any], writing: Writing) -> ScriptResult:
+    """Always returns a usable script: an agent's if possible, otherwise the template."""
+
+    class _Key(BaseModel):
+        facts: str
+        plan: str
+
+    key = idempotency_key(
+        f"script:{writing.profile.model}",
+        PROMPT_VERSION,
+        _Key(facts=json.dumps(facts, sort_keys=True), plan=json.dumps(plan, sort_keys=True)),
+    )
+    with writing.tracer.span(SpanKind.STEP, "write_script", idempotency_key=key) as span:
+        recorded = writing.store.ledger_get(key)
+        if recorded is not None and recorded.output is not None:
+            span.set(cached=True)
+            out = recorded.output
+            return ScriptResult(
+                out["script"], out["source"], tuple(out["open_issues"]), out["revisions"]
+            )
+        span.set(cached=False)
+        try:
+            result = _write(plan, facts, writing)
+        except (AgentStoppedError, BudgetRefusedError) as exc:
+            return ScriptResult(
+                template_script(plan, facts), "template", (f"writer stopped: {exc}",), 0
+            )
+        writing.store.ledger_put(
+            LedgerEntry(
+                key=key,
+                tool="write_script",
+                tool_version=PROMPT_VERSION,
+                status="done",
+                output={
+                    "script": result.script,
+                    "source": result.source,
+                    "open_issues": list(result.open_issues),
+                    "revisions": result.revisions,
+                },
+            )
+        )
+        return result
