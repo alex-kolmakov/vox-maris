@@ -7,15 +7,15 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from hydrophone_listener.contracts import Record, RunStatus
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.workflow import run_recording
+from voxmaris.contracts import Record, RunStatus
+from voxmaris.limits import Limits
+from voxmaris.workflow import run_recording
 
 _FAILED = {RunStatus.FAILED, RunStatus.STOPPED}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="hydrophone-listener")
+    parser = argparse.ArgumentParser(prog="voxmaris")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run or resume one recording")
     run.add_argument("source", type=Path)

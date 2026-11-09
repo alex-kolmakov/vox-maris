@@ -22,9 +22,9 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from hydrophone_listener.budget import Budget
-from hydrophone_listener.contracts import LedgerEntry, Resource, SpanKind
-from hydrophone_listener.errors import (
+from voxmaris.budget import Budget
+from voxmaris.contracts import LedgerEntry, Resource, SpanKind
+from voxmaris.errors import (
     DeadlineExceededError,
     FixableError,
     PermanentError,
@@ -33,9 +33,9 @@ from hydrophone_listener.errors import (
     TransientError,
     UnexpectedToolError,
 )
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.store import RunStore
-from hydrophone_listener.trace import Span, Tracer
+from voxmaris.limits import Limits
+from voxmaris.store import RunStore
+from voxmaris.trace import Span, Tracer
 
 
 class Isolation(StrEnum):

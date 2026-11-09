@@ -43,7 +43,7 @@ class Limits(BaseModel):
     def load(cls, path: Path | None = None) -> Self:
         """Read limits from `path`, or the packaged defaults."""
         if path is None:
-            text = resources.files("hydrophone_listener").joinpath("limits.yaml").read_text()
+            text = resources.files("voxmaris").joinpath("limits.yaml").read_text()
         else:
             text = path.read_text()
         return cls.model_validate(yaml.safe_load(text))

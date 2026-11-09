@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from hydrophone_listener.contracts import (
+from voxmaris.contracts import (
     SAFE_ID_PATTERN,
     BudgetEntry,
     LedgerEntry,

@@ -7,8 +7,8 @@ import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 
-from hydrophone_listener.contracts import BudgetEntry, Resource
-from hydrophone_listener.errors import BudgetRefusedError
+from voxmaris.contracts import BudgetEntry, Resource
+from voxmaris.errors import BudgetRefusedError
 
 _EPSILON = 1e-9
 

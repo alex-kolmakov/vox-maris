@@ -7,10 +7,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hydrophone_listener.contracts import Verdict
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.tools.inspect_recording import inspect_file
 from tests.audio import noise, write
+from voxmaris.contracts import Verdict
+from voxmaris.limits import Limits
+from voxmaris.tools.inspect_recording import inspect_file
 
 
 def codes(path: Path, limits: Limits) -> tuple[Verdict, set[str]]:

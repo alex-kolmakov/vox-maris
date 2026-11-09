@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from hydrophone_listener.budget import Budget
-from hydrophone_listener.contracts import Resource
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.runner import ToolRunner
-from hydrophone_listener.store import RunStore
-from hydrophone_listener.trace import Tracer
+from voxmaris.budget import Budget
+from voxmaris.contracts import Resource
+from voxmaris.limits import Limits
+from voxmaris.runner import ToolRunner
+from voxmaris.store import RunStore
+from voxmaris.trace import Tracer
 
 
 @pytest.fixture

@@ -4,9 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from hydrophone_listener.budget import Budget
-from hydrophone_listener.contracts import Resource, SpanKind
-from hydrophone_listener.errors import (
+from tests.unit import doubles
+from tests.unit.doubles import Echo, In, Paid, Scripted
+from voxmaris.budget import Budget
+from voxmaris.contracts import Resource, SpanKind
+from voxmaris.errors import (
     BudgetRefusedError,
     DeadlineExceededError,
     FixableError,
@@ -16,12 +18,10 @@ from hydrophone_listener.errors import (
     TransientError,
     UnexpectedToolError,
 )
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.runner import ToolRunner, idempotency_key
-from hydrophone_listener.store import RunStore
-from hydrophone_listener.trace import Tracer, read_events
-from tests.unit import doubles
-from tests.unit.doubles import Echo, In, Paid, Scripted
+from voxmaris.limits import Limits
+from voxmaris.runner import ToolRunner, idempotency_key
+from voxmaris.store import RunStore
+from voxmaris.trace import Tracer, read_events
 
 GPU = Resource.GPU_USD
 

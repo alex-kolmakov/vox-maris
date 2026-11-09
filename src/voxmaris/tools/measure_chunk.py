@@ -8,9 +8,9 @@ import numpy as np
 import soundfile as sf
 from pydantic import BaseModel, ConfigDict, Field
 
-from hydrophone_listener.contracts import SourceRef
-from hydrophone_listener.errors import PermanentError
-from hydrophone_listener.runner import Tool, ToolContext, ToolResult
+from voxmaris.contracts import SourceRef
+from voxmaris.errors import PermanentError
+from voxmaris.runner import Tool, ToolContext, ToolResult
 
 _BLOCK_FRAMES = 1 << 16
 _CLIP_LEVEL = 0.999

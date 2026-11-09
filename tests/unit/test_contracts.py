@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from hydrophone_listener.contracts import FailureClass, Record, Resource
-from hydrophone_listener.errors import (
+from voxmaris.contracts import FailureClass, Record, Resource
+from voxmaris.errors import (
     BudgetRefusedError,
     FixableError,
     PermanentError,
@@ -14,7 +14,7 @@ from hydrophone_listener.errors import (
     TransientError,
     UnexpectedToolError,
 )
-from hydrophone_listener.limits import Limits
+from voxmaris.limits import Limits
 
 
 def test_default_limits_load() -> None:

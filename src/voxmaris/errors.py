@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from hydrophone_listener.contracts import FailureClass
+from voxmaris.contracts import FailureClass
 
 
 class ToolError(Exception):

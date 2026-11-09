@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hydrophone_listener.contracts import SpanKind
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.store import RunStore
-from hydrophone_listener.trace import check_trace, read_events
 from tests.audio import noise, write
+from voxmaris.contracts import SpanKind
+from voxmaris.limits import Limits
+from voxmaris.store import RunStore
+from voxmaris.trace import check_trace, read_events
 
 KILL_AFTER = 4
 
@@ -30,7 +30,7 @@ def test_sigkill_then_resume(tmp_path: Path) -> None:
     limits_path.write_text(yaml.safe_dump(limits.model_dump()))
     runs = tmp_path / "runs"
     command = [
-        sys.executable, "-m", "hydrophone_listener", "run", str(source),
+        sys.executable, "-m", "voxmaris", "run", str(source),
         "--id", "killme", "--runs-dir", str(runs), "--limits", str(limits_path),
     ]  # fmt: skip
 

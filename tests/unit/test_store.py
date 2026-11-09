@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from hydrophone_listener.contracts import BudgetEntry, LedgerEntry, Record, Resource
-from hydrophone_listener.store import RunStore, StoreConflictError, append_line, repair_torn_tail
+from voxmaris.contracts import BudgetEntry, LedgerEntry, Record, Resource
+from voxmaris.store import RunStore, StoreConflictError, append_line, repair_torn_tail
 
 
 @pytest.mark.parametrize("bad", ["../evil", "a/b", "", ".hidden", "x" * 200, "a b"])

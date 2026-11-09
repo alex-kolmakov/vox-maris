@@ -1,5 +1,5 @@
-import hydrophone_listener
+import voxmaris
 
 
 def test_version_is_set() -> None:
-    assert hydrophone_listener.__version__
+    assert voxmaris.__version__

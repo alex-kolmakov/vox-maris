@@ -10,10 +10,10 @@ import soundfile as sf
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 
-from hydrophone_listener.contracts import Finding, SourceRef, Verdict
-from hydrophone_listener.errors import PermanentError
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.runner import Tool, ToolContext, ToolResult
+from voxmaris.contracts import Finding, SourceRef, Verdict
+from voxmaris.errors import PermanentError
+from voxmaris.limits import Limits
+from voxmaris.runner import Tool, ToolContext, ToolResult
 
 LOSSLESS_FORMATS = frozenset({"WAV", "WAVEX", "RF64", "W64", "FLAC", "AIFF", "CAF"})
 LOSSY_FORMATS = frozenset({"MP3", "OGG"})

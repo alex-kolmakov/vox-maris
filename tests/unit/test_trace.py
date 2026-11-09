@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from hydrophone_listener.contracts import Event, SpanKind
-from hydrophone_listener.errors import PermanentError
-from hydrophone_listener.trace import Tracer, check_trace, read_events
+from voxmaris.contracts import Event, SpanKind
+from voxmaris.errors import PermanentError
+from voxmaris.trace import Tracer, check_trace, read_events
 
 
 def tracer_for(path: Path, session: str = "s1") -> Tracer:

@@ -8,9 +8,9 @@ import time
 
 from pydantic import BaseModel, ConfigDict
 
-from hydrophone_listener.contracts import Resource
-from hydrophone_listener.errors import FixableError, PermanentError, TransientError
-from hydrophone_listener.runner import Isolation, Tool, ToolContext, ToolResult
+from voxmaris.contracts import Resource
+from voxmaris.errors import FixableError, PermanentError, TransientError
+from voxmaris.runner import Isolation, Tool, ToolContext, ToolResult
 
 
 class In(BaseModel):

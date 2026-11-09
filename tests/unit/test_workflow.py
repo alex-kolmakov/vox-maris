@@ -6,22 +6,22 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hydrophone_listener.cli import main
-from hydrophone_listener.contracts import Record, RunStatus, SourceRef, SpanKind
-from hydrophone_listener.errors import BudgetRefusedError, PermanentError
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.runner import Isolation, ToolContext, ToolResult
-from hydrophone_listener.store import RunStore, StoreConflictError
-from hydrophone_listener.tools.inspect_recording import (
+from tests.audio import noise, write
+from voxmaris.cli import main
+from voxmaris.contracts import Record, RunStatus, SourceRef, SpanKind
+from voxmaris.errors import BudgetRefusedError, PermanentError
+from voxmaris.limits import Limits
+from voxmaris.runner import Isolation, ToolContext, ToolResult
+from voxmaris.store import RunStore, StoreConflictError
+from voxmaris.tools.inspect_recording import (
     InspectInput,
     InspectRecording,
     InspectReport,
 )
-from hydrophone_listener.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
-from hydrophone_listener.tools.source import FingerprintSource
-from hydrophone_listener.trace import check_trace, read_events
-from hydrophone_listener.workflow import ToolSet, run_recording
-from tests.audio import noise, write
+from voxmaris.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
+from voxmaris.tools.source import FingerprintSource
+from voxmaris.trace import check_trace, read_events
+from voxmaris.workflow import ToolSet, run_recording
 
 RATE = 8000
 

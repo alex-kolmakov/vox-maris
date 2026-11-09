@@ -7,9 +7,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from hydrophone_listener.contracts import SourceRef
-from hydrophone_listener.errors import PermanentError
-from hydrophone_listener.runner import Tool, ToolContext, ToolResult
+from voxmaris.contracts import SourceRef
+from voxmaris.errors import PermanentError
+from voxmaris.runner import Tool, ToolContext, ToolResult
 
 _READ_BYTES = 1 << 22
 

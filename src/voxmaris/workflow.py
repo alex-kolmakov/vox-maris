@@ -9,8 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hydrophone_listener.budget import Budget
-from hydrophone_listener.contracts import (
+from voxmaris.budget import Budget
+from voxmaris.contracts import (
     Finding,
     Record,
     Resource,
@@ -20,18 +20,18 @@ from hydrophone_listener.contracts import (
     SpanKind,
     Verdict,
 )
-from hydrophone_listener.errors import PermanentError, RunStopError
-from hydrophone_listener.limits import Limits
-from hydrophone_listener.runner import Tool, ToolRunner
-from hydrophone_listener.store import RunStore
-from hydrophone_listener.tools.inspect_recording import (
+from voxmaris.errors import PermanentError, RunStopError
+from voxmaris.limits import Limits
+from voxmaris.runner import Tool, ToolRunner
+from voxmaris.store import RunStore
+from voxmaris.tools.inspect_recording import (
     InspectInput,
     InspectRecording,
     InspectReport,
 )
-from hydrophone_listener.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
-from hydrophone_listener.tools.source import FingerprintInput, FingerprintSource
-from hydrophone_listener.trace import Tracer, read_events
+from voxmaris.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
+from voxmaris.tools.source import FingerprintInput, FingerprintSource
+from voxmaris.trace import Tracer, read_events
 
 LEVELS_ARTIFACT = "levels.json"
 

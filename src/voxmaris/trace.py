@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from hydrophone_listener.contracts import LEAF_KINDS, Event, SpanKind
+from voxmaris.contracts import LEAF_KINDS, Event, SpanKind
 
 _COST_FIELDS = ("cost_usd", "gpu_seconds", "input_tokens", "output_tokens")
 _START_FIELDS = frozenset({"attempt", "idempotency_key", "tool_version"})

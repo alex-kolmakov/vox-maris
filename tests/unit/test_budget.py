@@ -4,9 +4,9 @@ import math
 
 import pytest
 
-from hydrophone_listener.budget import Budget
-from hydrophone_listener.contracts import BudgetEntry, Resource
-from hydrophone_listener.errors import BudgetRefusedError, RunStopError
+from voxmaris.budget import Budget
+from voxmaris.contracts import BudgetEntry, Resource
+from voxmaris.errors import BudgetRefusedError, RunStopError
 
 GPU = Resource.GPU_USD
 
