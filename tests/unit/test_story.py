@@ -270,6 +270,23 @@ def test_a_named_sound_is_not_also_shown_as_an_unnamed_call() -> None:
     assert biological.examples[0]["t0"] == outside["t0"]
 
 
+def test_the_longest_unbroken_pitch_varying_sound_comes_first() -> None:
+    smooth = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+    loud_short = row(100, peak=60, length=1.0, contour=smooth)
+    quiet_long = row(300, peak=25, length=5.0, contour=smooth)
+    broken = row(500, peak=25, length=8.0, contour={**smooth, "tonal_frames": 0.4})
+    rows = [loud_short, quiet_long, broken]
+    finds = story.collect_finds([SECTION], stats()[:1], rows, [], rows, {}, [], [[]], [], 600.0)
+    assert finds[0].examples[0]["t0"] == quiet_long["t0"]
+    longer = story.collect_finds(
+        [SECTION], stats()[:1], [quiet_long], [], [quiet_long], {}, [], [[]], [], 600.0
+    )
+    shorter = story.collect_finds(
+        [SECTION], stats()[:1], [loud_short], [], [loud_short], {}, [], [[]], [], 600.0
+    )
+    assert longer[0].score > shorter[0].score
+
+
 def test_facts_carry_no_digits_or_file_names() -> None:
     result = plan()
     facts = build_story_facts(result)

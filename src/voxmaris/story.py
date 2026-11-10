@@ -41,6 +41,8 @@ COMPARISONS = ("pitch_compared", "length_compared")
 MAX_COMPARED_BEATS = 2
 LISTEN_LEAD_S = 1.0
 AUDIBLE_BONUS = 30.0
+LONG_CALL_BONUS_PER_S = 2.0
+LONG_CALL_CAP_S = 10.0
 POSSIBLY_PENALTY = 10.0
 SCORE = {
     "named": 100.0,
@@ -127,6 +129,22 @@ def _between(examples: list[dict[str, Any]]) -> dict[str, str]:
     }
 
 
+def _call_seconds(row: dict[str, Any]) -> float:
+    """How long a smooth, pitch-varying sound holds without a break. Zero for anything else."""
+    if not contour_kind(row):
+        return 0.0
+    return float((row["t1"] - row["t0"]) * row["contour"].get("tonal_frames", 1.0))
+
+
+def _call_first(row: dict[str, Any]) -> tuple[float, float]:
+    """The longest unbroken pitch-varying sound comes first; loudness only breaks ties."""
+    return (_call_seconds(row), row["peak_db"])
+
+
+def _call_bonus(row: dict[str, Any]) -> float:
+    return min(_call_seconds(row), LONG_CALL_CAP_S) * LONG_CALL_BONUS_PER_S
+
+
 def _audible_bonus(row: dict[str, float]) -> float:
     """Low sounds have to be sped up to be heard, which makes them weaker on screen."""
     return AUDIBLE_BONUS if row["f_hi"] >= PRIORITY_AUDIBLE_HZ else 0.0
@@ -168,7 +186,7 @@ def _named_finds(
         ]
         if not inside:
             continue
-        row = max(inside, key=lambda r: r["peak_db"])
+        row = max(inside, key=_call_first)
         finds.append(
             Find(
                 "named",
@@ -176,7 +194,8 @@ def _named_finds(
                 _examples(row, inside),
                 SCORE["named"]
                 - (detector.claim == "possibly") * POSSIBLY_PENALTY
-                + _audible_bonus(row),
+                + _audible_bonus(row)
+                + _call_bonus(row),
                 key,
                 {
                     **_sound_facts(row),
@@ -202,7 +221,7 @@ def _biological_finds(
         and showable(r, pool)
         and not any(a <= r["t0"] and r["t1"] <= b for a, b in named)
     ]
-    calls.sort(key=lambda r: r["peak_db"], reverse=True)
+    calls.sort(key=_call_first, reverse=True)
     if not calls:
         return []
     row = calls[0]
@@ -212,7 +231,7 @@ def _biological_finds(
             "biological",
             f"A {kind}",
             _examples(row, calls),
-            SCORE["biological"] + row["peak_db"] / 10 + _audible_bonus(row),
+            SCORE["biological"] + _call_bonus(row) + _audible_bonus(row),
             "biological_call",
             {
                 **_sound_facts(row),

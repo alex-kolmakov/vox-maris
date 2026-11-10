@@ -48,6 +48,7 @@ BUGS = [
     ("small changes get a part", "story.py", "    if abs(delta) >= MIN_CHANGE_DB:", "    if True:"),
     ("claims about what nobody knows allowed", "storyboard.py", "        for p in BANNED_CLAIMS\n", "        for p in ()\n"),
     ("one sound shown as two finds", "story.py", "        and not any(a <= r[\"t0\"] and r[\"t1\"] <= b for a, b in named)\n", ""),
+    ("loudest call picked over the longest", "story.py", "    calls.sort(key=_call_first, reverse=True)", "    calls.sort(key=lambda r: r[\"peak_db\"], reverse=True)"),
     ("bait allowed in the script", "storyboard.py", 'issues += [f"{sid}: do not promise or bait: {p}" for p in BANNED_BAIT if p in lowered]', "pass"),
     ("long stills not flagged", "tools/render_video.py", "if longest > MAX_STILL_S:", "if False:"),
     ("single confident seconds count as song", "sources.py", "if (index - start) * step_s >= min_run_s:", "if True:"),
