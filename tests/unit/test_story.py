@@ -236,3 +236,9 @@ def test_facts_carry_no_digits_or_file_names() -> None:
         beat_text = str({k: v for k, v in beat.items() if k != "kind"})
         assert ".wav" not in beat_text
     assert np.isfinite(result["total_s"])
+
+
+def test_long_background_events_never_open_the_video() -> None:
+    vessel = find("vessel", 90, "vessel")
+    mystery = find("mystery", 60, "mystery")
+    assert plan([vessel, mystery])["segments"][0]["label"] == "mystery"

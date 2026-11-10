@@ -36,6 +36,7 @@ from voxmaris.storyboard import (
 )
 
 MAX_ACTS = 5
+HOOK_KINDS = ("named", "biological", "mystery")
 HOOK_FACTS = {"pitch", "pitch_compared", "length", "length_compared", "sounds_like"}
 COMPARISONS = ("pitch_compared", "length_compared")
 MAX_COMPARED_BEATS = 2
@@ -467,11 +468,10 @@ def build_story(
     if not finds:
         finds = [_quiet_find(sections, total_s)]
     audible = [
-        f
-        for f in finds
-        if f.kind not in ("change", "ambient") and f.examples[0]["f_hi"] >= PRIORITY_AUDIBLE_HZ
+        f for f in finds if f.kind in HOOK_KINDS and f.examples[0]["f_hi"] >= PRIORITY_AUDIBLE_HZ
     ]
-    hook = max(audible or finds, key=lambda f: f.score)
+    short = [f for f in finds if f.kind in HOOK_KINDS]
+    hook = max(audible or short or finds, key=lambda f: f.score)
     acts = _ordered_acts(finds, hook)
     hook_clip = hook.examples[0]
     teasers = [act.tease for act in acts]

@@ -609,8 +609,10 @@ class Studio:
     def _rise(self, item: dict[str, Any]) -> float:
         clip = item["clip"]
         start, end = item["window"]
+        seconds = clip["t1"] - clip["t0"]
+        audio = self._raw_audio(clip["t0"], seconds)
 
-        def draw(figure: Figure) -> Axes:
+        def curve(figure: Figure) -> Axes:
             ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
             keep = (self.map_times * 3600 >= start - 900) & (self.map_times * 3600 <= end + 900)
             band = (self.map_freqs >= clip["f_lo"]) & (self.map_freqs < clip["f_hi"])
@@ -618,20 +620,27 @@ class Studio:
             minutes = (self.map_times[keep] * 3600 - start) / 60
             ax.plot(minutes, level, color="#ffcf6b", lw=3)
             ax.axvspan(0, (end - start) / 60, color="#ff8a7a", alpha=0.18)
+            ax.axvline((clip["t0"] - start) / 60, color=ACCENT, lw=2.5)
             ax.set_xlabel("minutes")
             ax.set_ylabel("level of low sound (dB)")
             self._ribbon(figure, (start,), (start, end))
             return ax
 
+        def heard(figure: Figure) -> Axes:
+            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            self._picture(ax, {**clip, "f_lo": 10.0, "f_hi": self.top}, low=20.0)
+            ax.set_yscale("log")
+            self._ribbon(figure, (clip["t0"],), (start, end))
+            return ax
+
+        def stages(voice: float) -> list[tuple[float, Any]]:
+            return [(0.0, curve), (0.4 + voice + LEAD_S, heard)]
+
         return self.build(
-            item["id"],
-            item["title"],
-            "",
-            draw,
-            tracks=lambda voice: [
-                (0.4 + voice + LEAD_S, self._raw_audio(clip["t0"], clip["t1"] - clip["t0"]))
-            ],
-        )
+            item["id"], item["title"], "", curve, stages=stages,
+            tracks=lambda voice: [(0.4 + voice + LEAD_S, audio)],
+            wipe=lambda placed, voice: (0.4 + voice + LEAD_S, seconds + 2 * CLIP_VIEW_PAD_S),
+        )  # fmt: skip
 
     def _promise(self, item: dict[str, Any]) -> float:
         def draw(figure: Figure) -> None:
@@ -803,6 +812,7 @@ def _loudness(path: Path, filter_arguments: str = "") -> dict[str, str]:
 
 
 def _finish(paths: list[Path], directory: Path, output: Path) -> None:
+    """Join the segments, normalise loudness, then correct any remaining offset with plain gain."""
     listing = directory / "all.txt"
     listing.write_text("".join(f"file '{p.resolve()}'\n" for p in paths))
     raw = directory / "raw.mp4"
@@ -812,6 +822,7 @@ def _finish(paths: list[Path], directory: Path, output: Path) -> None:
         f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
         f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true"
     )
+    normalised = directory / "normalised.mp4"
     _ffmpeg(
         "-i",
         str(raw),
@@ -819,6 +830,23 @@ def _finish(paths: list[Path], directory: Path, output: Path) -> None:
         "copy",
         "-af",
         second,
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        str(AUDIO_RATE),
+        str(normalised),
+    )
+    gap = TARGET_LUFS - float(_loudness(normalised)["input_i"])
+    correction = f"volume={gap:.2f}dB,alimiter=limit=0.89:level=false"
+    _ffmpeg(
+        "-i",
+        str(normalised),
+        "-c:v",
+        "copy",
+        "-af",
+        correction,
         "-c:a",
         "aac",
         "-b:a",
@@ -870,7 +898,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "3"
+    version = "4"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0
