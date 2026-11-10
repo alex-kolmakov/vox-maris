@@ -9,7 +9,7 @@ import pytest
 
 from voxmaris import story, storyboard
 from voxmaris.sections import Difference, Section, SectionStats
-from voxmaris.story import Find, build_story, build_story_facts, template_script
+from voxmaris.story import Find, add_callbacks, build_story, build_story_facts, template_script
 
 
 def clip(f_lo: float = 500.0, f_hi: float = 900.0) -> dict[str, float]:
@@ -284,3 +284,28 @@ def test_each_property_is_described_once_and_mystery_close_is_honest() -> None:
     assert "opening_sound_was" not in close["facts"]
     script = template_script(result, build_story_facts(result))
     assert "Nobody knows" in script["e_close"]
+
+
+def test_the_callback_is_added_by_code_only_to_the_opening_sound() -> None:
+    result = plan([find("biological", 80, "biological_call"), find("named", 120, "humpback")])
+    facts = build_story_facts(result)
+    assert not any("this_is_the_opening_sound" in beat for beat in facts["beats"].values())
+    script = add_callbacks(template_script(result, facts), result)
+    flagged = [
+        s["id"] for s in result["segments"] if s.get("facts", {}).get("this_is_the_opening_sound")
+    ]
+    assert [sid for sid, text in script.items() if "from the start" in text] == flagged
+    assert add_callbacks(script, result) == script
+
+
+def test_template_reads_as_plain_english() -> None:
+    reveal = {"kind": "reveal"}
+    biological = {"source": "a call that is probably biological", "claim": "probably"}
+    assert story._template_line(reveal, biological).startswith("A call that is probably")
+    dots = story._template_line({"kind": "dots"}, {"similar_sounds_in_the_recording": "hundreds"})
+    assert "hundreds of times" in dots
+    cta = story._template_line({"kind": "cta"}, {"sounds_on_the_page": "thousands"})
+    assert cta.startswith("Thousands of sounds are on the page")
+    assert story._template_line({"kind": "cta"}, {"sounds_on_the_page": "seven"}).startswith(
+        "All seven"
+    )

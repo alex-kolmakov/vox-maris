@@ -43,7 +43,7 @@ from voxmaris.runner import Tool, ToolRunner
 from voxmaris.sections import Section, build_minutes, find_sections, section_stats
 from voxmaris.sources import registry
 from voxmaris.store import RunStore
-from voxmaris.story import build_story, build_story_facts, collect_finds
+from voxmaris.story import add_callbacks, build_story, build_story_facts, collect_finds
 from voxmaris.story import template_script as story_template
 from voxmaris.storyboard import (
     apply_decision,
@@ -249,6 +249,20 @@ def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> Scr
     )
 
 
+def _repair(result: ScriptResult, plan: dict[str, Any], facts: dict[str, Any]) -> ScriptResult:
+    """Replace only the failing lines; use the whole template only if that is not enough."""
+    allowed = frozenset(facts["allowed_source_words"])
+    issues = script_issues(result.script, plan, allowed)
+    if not issues:
+        return result
+    template = story_template(plan, facts)
+    failing = {issue.split(":", 1)[0] for issue in issues}
+    mended = {sid: template[sid] if sid in failing else text for sid, text in result.script.items()}
+    if not script_issues(mended, plan, allowed):
+        return ScriptResult(mended, "agent+template", tuple(issues), result.revisions)
+    return ScriptResult(template, "template", tuple(issues), 0)
+
+
 def _deliberate(deps: _Deps, claims: list[dict[str, Any]]) -> Deliberation:
     if deps.media is not None and deps.media.script_from:
         saved = Path(deps.media.script_from).with_name(DECISION_ARTIFACT)
@@ -379,9 +393,11 @@ def _make_video(  # noqa: PLR0915  (one straight line through the stages)
         outcome.video_error = "the supplied script does not match this recording's plan"
         return
     if result.source == "agent":
-        issues = script_issues(result.script, plan, frozenset(facts["allowed_source_words"]))
-        if issues:
-            result = ScriptResult(story_template(plan, facts), "template", tuple(issues), 0)
+        result = _repair(result, plan, facts)
+    if "hook" in plan:
+        result = ScriptResult(
+            add_callbacks(result.script, plan), result.source, result.open_issues, result.revisions
+        )
     outcome.script_source = result.source
     outcome.script_open_issues = result.open_issues
     outcome.artifacts = (*outcome.artifacts, _write_json(deps, SCRIPT_ARTIFACT, result.script))

@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "14"
+PROMPT_VERSION = "15"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -41,8 +41,7 @@ Write one line for each segment you are given. Each has a job:
 - promise: one or two sentences on what the next minutes hold. Describe one or two of
   you_may_mention_one_or_two in your own words; never the full list.
 - map: the whole recording in one picture. Point out what to notice.
-- reveal: if this_is_the_opening_sound, first say it is the sound from the start. Then what
-  this sound is, how we know, what it is like, compared to something familiar.
+- reveal: what this sound is, how we know, what it is like, compared to something familiar.
 - examples, more: what to notice as several are played.
 - scene: what this background is and what to listen for in it.
 - compare: what to listen for between before and after.
@@ -55,6 +54,7 @@ Write one line for each segment you are given. Each has a job:
 - cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
+- Never call a sound "the sound from the start"; that line is added for you where it is true.
 - Never tell the viewer a sound is interesting or worth tracking; say what to listen for.
 - Every sentence must add something the viewer cannot get from the sound and picture alone.
 - Short spoken sentences. Plain words. Ask the viewer real questions.

@@ -574,7 +574,11 @@ def build_story_facts(plan: dict[str, Any]) -> dict[str, Any]:
     for segment in plan["segments"]:
         if not segment["words"]:
             continue
-        beat = {k: v for k, v in segment.get("facts", {}).items() if not isinstance(v, list)}
+        beat = {
+            k: v
+            for k, v in segment.get("facts", {}).items()
+            if not isinstance(v, list) and k != "this_is_the_opening_sound"
+        }
         if any(k in beat for k in COMPARISONS):
             compared += 1
             if compared > MAX_COMPARED_BEATS:
@@ -597,20 +601,49 @@ def template_script(plan: dict[str, Any], facts: dict[str, Any]) -> dict[str, st
     return script
 
 
+_VAGUE_COUNTS = ("dozens", "hundreds", "thousands", "millions")
+
+
+def _times(count: str) -> str:
+    return f"{count} of times" if count in _VAGUE_COUNTS else f"{count} times"
+
+
+def _how_many_sounds(count: str) -> str:
+    if count in _VAGUE_COUNTS:
+        return f"{count.capitalize()} of sounds are"
+    return f"All {count} sounds are" if count else "All the sounds are"
+
+
+OPENING_CALLBACK = "The sound from the start."
+
+
+def add_callbacks(script: dict[str, str], plan: dict[str, Any]) -> dict[str, str]:
+    """The opening sound's own reveal says so. Done in code: a writer cannot tell alike sounds apart."""
+    out = dict(script)
+    for segment in plan["segments"]:
+        sid = segment["id"]
+        opening = segment.get("facts", {}).get("this_is_the_opening_sound")
+        if opening and sid in out and "from the start" not in out[sid].lower():
+            out[sid] = f"{OPENING_CALLBACK} {out[sid]}"
+    return out
+
+
 def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
     kind = segment["kind"]
-    claim = f"{beat['claim'].capitalize()} " if beat.get("claim") else ""
     source = beat.get("source", "")
+    said = beat.get("claim") and beat["claim"] in source
+    claim = f"{beat['claim'].capitalize()} " if beat.get("claim") and not said else ""
+    if said:
+        source = source[0].upper() + source[1:]
     lines = {
         "hook": f"One sound, {beat.get('pitch_compared', 'somewhere in the water')}, picked from {beat.get('recording_length', 'a long recording')} of listening. What made it?",
         "promise": f"Coming up: {(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}, and more.",
         "map": f"This is the whole recording in one picture: {beat.get('recording_length', '')}, in {beat.get('parts', '')} parts.",
-        "reveal": ("The sound from the start. " if beat.get("this_is_the_opening_sound") else "")
-        + f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
+        "reveal": f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
         "examples": "Here are a few more that sound alike.",
         "scene": f"{claim}{source}: it runs through all of this recording.",
         "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}.",
-        "dots": f"Sounds alike in pitch and length turn up {beat.get('similar_sounds_in_the_recording', 'many')} times.",
+        "dots": f"Sounds alike in pitch and length turn up {_times(beat.get('similar_sounds_in_the_recording', 'many'))}.",
         "game": "Are these the same sound?",
         "game_answer": "They match closely, though that does not prove one source.",
         "rise": f"{claim}{source}, lasting {beat.get('lasts', 'minutes')}.",
@@ -619,6 +652,6 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
             if "opening_sound_was" in beat
             else f"Back to where we started. Nobody knows yet what made that sound. {beat.get('limits', '')}"
         ),
-        "cta": f"All {beat.get('sounds_on_the_page', 'of the')} sounds are on the page. Listen, and mark what you hear.",
+        "cta": f"{_how_many_sounds(beat.get('sounds_on_the_page', ''))} on the page. Listen, and mark what you hear.",
     }
     return lines[kind]
