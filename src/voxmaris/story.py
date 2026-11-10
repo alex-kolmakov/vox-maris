@@ -53,21 +53,14 @@ SCORE = {
 PRIORITY_AUDIBLE_HZ = 250.0
 MAX_DOTS = 400
 MIN_MYSTERY_REPEATS = 6
+MIN_CHANGE_DB = 8.0  # smaller shifts are not visible or audible enough to carry a part
 WORDS = {
-    "hook": 24, "promise": 28, "map": 26, "reveal": 34, "more": 18, "scene": 34, "compare": 34,
+    "hook": 24, "map": 32, "reveal": 34, "more": 18, "scene": 34, "compare": 34,
     "dots": 34, "game": 12, "game_answer": 22, "rise": 32, "close": 36, "cta": 24,
 }  # fmt: skip
-PIANO = (
-    (27.5, "below the lowest note on a piano"),
-    (110.0, "down among the deepest notes on a piano"),
-    (262.0, "around the low notes on a piano"),
-    (523.0, "near the middle of a piano"),
-    (2093.0, "up in the high notes of a piano"),
-    (4186.0, "near the very top of a piano"),
-)
 ACT_TITLES = {
     "ambient": "The sound that never stops",
-    "change": "The moment everything changes",
+    "change": "Before and after",
     "mystery": "Again and again",
     "vessel": "Something passing",
     "biological": "Is something calling?",
@@ -75,7 +68,8 @@ ACT_TITLES = {
 
 
 def pitch_comparison(hz: float) -> str:
-    return next((text for limit, text in PIANO if hz < limit), "higher than any note on a piano")
+    """Plain words only: a musical scale meant little to a listener."""
+    return f"{pitch_word(hz)} in pitch"
 
 
 def length_comparison(seconds: float) -> str:
@@ -112,6 +106,24 @@ def _sound_facts(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "pitch_compared": pitch_comparison(centre),
         "length_compared": length_comparison(length),
+    }
+
+
+SAME_PITCH_RATIO = 2 ** (1 / 4)  # within a quarter octave
+SAME_LENGTH_RATIO = 1.5
+
+
+def _between(examples: list[dict[str, Any]]) -> dict[str, str]:
+    """What a listener can check while the examples play: measured, not imagined."""
+    centres = [_centre(e) for e in examples]
+    lengths = [max(e["t1"] - e["t0"], 1e-3) for e in examples]
+    starts = [e["t0"] for e in examples]
+    pitch_same = max(centres) / max(min(centres), 1e-3) <= SAME_PITCH_RATIO
+    length_same = max(lengths) / min(lengths) <= SAME_LENGTH_RATIO
+    return {
+        "pitch_between_them": "nearly the same each time" if pitch_same else "clearly different",
+        "length_between_them": "nearly the same each time" if length_same else "clearly different",
+        "found_apart_by": span_words(max(starts) - min(starts)),
     }
 
 
@@ -323,6 +335,9 @@ def collect_finds(
         before, after = _by_pitch(stats[i]), _by_pitch(stats[i + 1])
         loudest_change = max(after, key=lambda w: abs(after[w] - before[w]))
         delta = after[loudest_change] - before[loudest_change]
+    else:
+        delta = 0.0
+    if abs(delta) >= MIN_CHANGE_DB:
         finds.append(
             Find(
                 "change",
@@ -346,7 +361,6 @@ def collect_finds(
                 {
                     "when": when_words(sections[i + 1].start_s, total_s),
                     "what_changes": f"{'louder' if delta > 0 else 'quieter'} at {loudest_change} pitches",
-                    "what_changes_size": "a large change" if abs(delta) >= 8 else "a clear change",
                 },
             )
         )
@@ -369,14 +383,19 @@ def _act_segments(
     base = {"act": number}
     next_facts = {"next_part_is_about": next_title} if next_title else {}
     if find.kind in ("named", "biological"):
-        beats: list[dict[str, Any]] = [
+        # The opening already played this clip cold, so its own part skips the silent beat.
+        silent: list[dict[str, Any]] = [
             {
                 "id": f"{prefix}_listen",
                 "kind": "listen",
                 "words": 0,
                 "clip": find.examples[0],
                 "tease": find.tease,
-            },
+            }
+        ]
+        others = find.examples[1:]
+        beats: list[dict[str, Any]] = [
+            *([] if opening else silent),
             {
                 "id": f"{prefix}_reveal",
                 "kind": "reveal",
@@ -385,14 +404,18 @@ def _act_segments(
                 "facts": {**find.facts, **({"this_is_the_opening_sound": True} if opening else {})},
             },
         ]
-        if len(find.examples) > 1:
+        if others:
             beats.append(
                 {
                     "id": f"{prefix}_more",
                     "kind": "examples",
                     "words": WORDS["more"],
-                    "examples": find.examples,
-                    "facts": {"count_played": count_words(len(find.examples)), **next_facts},
+                    "examples": others,
+                    "facts": {
+                        "count_played": count_words(len(others)),
+                        **_between(find.examples),
+                        **next_facts,
+                    },
                 }
             )
         else:
@@ -429,6 +452,7 @@ def _act_segments(
             }
         ]
     else:
+        pair = find.examples[1:] if len(find.examples) > 2 else find.examples
         beats = [
             {
                 "id": f"{prefix}_dots",
@@ -443,14 +467,15 @@ def _act_segments(
                 "id": f"{prefix}_game",
                 "kind": "game",
                 "words": WORDS["game"],
-                "examples": find.examples,
+                "examples": pair,
                 "facts": {"question": "are these the same sound?"},
             },
             {
                 "id": f"{prefix}_answer",
                 "kind": "game_answer",
                 "words": WORDS["game_answer"],
-                "examples": find.examples,
+                "examples": pair,
+                "silent": True,
                 "facts": {
                     "answer": "they match closely in pitch, length and character, which does not prove one source",
                     **next_facts,
@@ -485,25 +510,18 @@ def build_story(
             "label": hook.label,
             "facts": {
                 **{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},
-                **({"nobody_knows_what_made_it": True} if hook.kind == "mystery" else {}),
+                **({"this_tool_could_not_name_it": True} if hook.kind == "mystery" else {}),
                 "recording_length": span_words(total_s),
-            },
-        },
-        {
-            "id": "o_promise",
-            "kind": "promise",
-            "words": WORDS["promise"],
-            "teasers": teasers,
-            "facts": {
-                "how_many_parts": count_words(len(teasers)),
-                "you_may_mention_one_or_two": "; ".join(t.lower() for t in teasers[:-1]),
             },
         },
         {
             "id": "o_map",
             "kind": "map",
             "words": WORDS["map"],
-            "facts": {"recording_length": span_words(total_s), "parts": count_words(len(sections))},
+            "facts": {
+                "recording_length": span_words(total_s),
+                "you_may_mention_one_or_two": "; ".join(t.lower() for t in teasers[:-1]),
+            },
         },
     ]
     chapters = [{"title": "Listen", "segment": "o_hook"}]
@@ -512,7 +530,7 @@ def build_story(
         beats = _act_segments(number, act, following, opening=act is hook)
         chapters.append({"title": act.title, "segment": beats[0]["id"]})
         segments += beats
-    limits = "Most of these sounds have no likely source, and no person has checked them."
+    limits = "This tool could not name most of these sounds."
     segments += [
         {
             "id": "e_close",
@@ -526,7 +544,7 @@ def build_story(
                         "claim": hook.facts.get("claim", ""),
                     }
                     if hook.kind != "mystery" and "source" in hook.facts
-                    else {"nobody_knows_what_made_the_opening_sound": True}
+                    else {"this_tool_could_not_name_the_opening_sound": True}
                 ),
                 **{k: v for k, v in hook.facts.items() if k in ("pitch_compared", "sounds_like")},
                 "limits": limits,
@@ -637,8 +655,7 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
         source = source[0].upper() + source[1:]
     lines = {
         "hook": f"One sound, {beat.get('pitch_compared', 'somewhere in the water')}, picked from {beat.get('recording_length', 'a long recording')} of listening. What made it?",
-        "promise": f"Coming up: {(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}, and more.",
-        "map": f"This is the whole recording in one picture: {beat.get('recording_length', '')}, in {beat.get('parts', '')} parts.",
+        "map": f"This is the whole recording in one picture, {beat.get('recording_length', '')} long. Coming up: {(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}, and more.",
         "reveal": f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
         "examples": "Here are a few more that sound alike.",
         "scene": f"{claim}{source}: it runs through all of this recording.",
@@ -650,7 +667,7 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
         "close": (
             f"Back to where we started: {beat.get('claim', '')} {beat['opening_sound_was']}. {beat.get('limits', '')}"
             if "opening_sound_was" in beat
-            else f"Back to where we started. Nobody knows yet what made that sound. {beat.get('limits', '')}"
+            else f"Back to where we started. This tool could not name that sound. {beat.get('limits', '')}"
         ),
         "cta": f"{_how_many_sounds(beat.get('sounds_on_the_page', ''))} on the page. Listen, and mark what you hear.",
     }

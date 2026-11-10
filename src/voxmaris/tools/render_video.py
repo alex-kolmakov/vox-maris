@@ -299,6 +299,7 @@ class Studio:
         mix = self._bed(total)
         for t, a in placed:
             i = int(t * AUDIO_RATE)
+            mix[i : i + len(a)] = 0.0  # the background would add noise to the recording played
             mix[i : i + len(a)] += a[: max(0, len(mix) - i)]
         if voice_len:
             i = int(starts * AUDIO_RATE)
@@ -457,10 +458,15 @@ class Studio:
         def stages(voice: float) -> list[tuple[float, Any]]:
             return [(0.0, picture(None)), *[(t, picture(i)) for i, t in enumerate(starts(voice))]]
 
+        if item.get(
+            "silent"
+        ):  # already heard in the beat before; the picture stays, the sound does not
+            return self.build(item["id"], item["title"], "", picture(None))
+        label = f"{len(examples)} more like it" if len(examples) > 1 else "one more like it"
         return self.build(
             item["id"],
             item["title"],
-            f"{len(examples)} examples",
+            label,
             picture(None),
             tracks=tracks,
             stages=stages,
@@ -681,21 +687,6 @@ class Studio:
             wipe=lambda placed, voice: (0.4 + voice + LEAD_S, seconds + 2 * CLIP_VIEW_PAD_S),
         )  # fmt: skip
 
-    def _promise(self, item: dict[str, Any]) -> float:
-        def draw(figure: Figure) -> None:
-            for index, line in enumerate(item["teasers"]):
-                figure.text(
-                    0.1,
-                    0.76 - index * 0.105,
-                    f"{index + 1}",
-                    fontsize=44,
-                    weight="bold",
-                    color=COLOURS[index % len(COLOURS)],
-                )
-                figure.text(0.16, 0.76 - index * 0.105, line, fontsize=40)
-
-        return self.build(item["id"], "In this recording", "", draw)
-
     def _map_beat(self, item: dict[str, Any]) -> float:
         def draw(figure: Figure) -> Axes:
             ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
@@ -706,16 +697,8 @@ class Studio:
         return self.build(item["id"], self.inp.title, "the whole recording in one picture", draw)
 
     def _close(self, item: dict[str, Any]) -> float:
-        clip = item["clip"]
-        audio = self._clip_audio(clip)
-        return self.build(
-            item["id"],
-            "Listen again",
-            "",
-            self._clip_figure(clip),
-            tracks=lambda voice: [(0.4, audio)],
-            voice_at=lambda placed: 0.4 + len(audio) / AUDIO_RATE + GAP_AFTER_CLIP_S,
-        )
+        # The opening clip has been heard twice by now; a third time reads as padding.
+        return self.build(item["id"], "Where we started", "", self._clip_figure(item["clip"]))
 
     def _cta(self, item: dict[str, Any]) -> float:
         counts = self.plan["counts"]
@@ -743,7 +726,7 @@ class Studio:
 
     def render(self) -> tuple[list[Path], float, list[tuple[str, float]]]:
         handlers = {
-            "hook": self._hook, "promise": self._promise, "map": self._map_beat, "listen": self._listen,
+            "hook": self._hook, "map": self._map_beat, "listen": self._listen,
             "reveal": self._reveal, "examples": self._examples, "scene": self._scene,
             "compare": self._compare, "dots": self._dots, "game": self._game,
             "game_answer": self._game_answer, "rise": self._rise, "close": self._close, "cta": self._cta,
@@ -937,7 +920,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "7"
+    version = "8"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0

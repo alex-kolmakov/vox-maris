@@ -656,3 +656,15 @@ def test_bait_is_rejected() -> None:
     script = clean(plan)
     script["s1"] = "What comes next will surprise you completely here."
     assert any("bait" in i for i in storyboard.script_issues(script, plan))
+
+
+def test_a_filler_phrase_in_three_segments_is_reported() -> None:
+    plan, _ = plan_and_facts()
+    script = clean(plan)
+    spoken = [sid for sid in script if script[sid]]
+    assert len(spoken) >= 3
+    for sid in spoken[:2]:
+        script[sid] += " Listen for how each one sits."
+    assert not any("overused" in i for i in storyboard.script_issues(script, plan))
+    script[spoken[2]] += " Listen for how each one sits."
+    assert any("overused" in i for i in storyboard.script_issues(script, plan))

@@ -39,8 +39,14 @@ BANNED_HYPE = {
 MAX_UNCERTAINTY_MENTIONS = 2
 MAX_OPENER_REPEATS = 2
 BANNED_BAIT = (
-    "will surprise", "surprise you", "will make you", "won't believe", "you will not believe",
+    "everything changes", "changes everything", "will surprise", "surprise you", "will make you",
+    "won't believe", "you will not believe",
     "lean in", "stay until", "wait until", "the answer comes",
+)  # fmt: skip
+# Someone at the recording site may well know; the tool only knows what it could not name.
+BANNED_CLAIMS = (
+    "no person", "no human", "nobody knows", "no one knows", "nobody has", "no one has",
+    "has ever", "never been",
 )  # fmt: skip
 BANNED_FILLER = (
     "underwater microphone", "most typical", "typical stretch", "one of the clearest",
@@ -53,7 +59,7 @@ BANNED_OUTSIDE_OUTRO = (
 )  # fmt: skip
 SPED_UP = "sped up"
 REPEAT_WORDS = 4
-REPEAT_SEGMENTS = 5
+REPEAT_SEGMENTS = 3
 REG = registry().detectors
 RULES = registry().selection
 BIOLOGICAL_ID = "biological_call"
@@ -856,7 +862,7 @@ def build_facts(
         },
         "limits": (
             ("Apart from what is named, none" if any(names or []) else "None")
-            + " of these sounds has been identified and no person has checked them. Sounds "
+            + " of these sounds was named by this tool. Sounds "
             "played together are alike in pitch and length, which does not prove a shared source."
         ),
         "sections": sections,
@@ -881,6 +887,11 @@ def _wording_issues(sid: str, text: str, words: list[str], allowed: frozenset[st
             issues.append(f"{sid}: {label} not allowed: {', '.join(found)}")
     issues += [f"{sid}: filler, remove: {p}" for p in BANNED_FILLER if p in lowered]
     issues += [f"{sid}: do not promise or bait: {p}" for p in BANNED_BAIT if p in lowered]
+    issues += [
+        f"{sid}: you cannot know what other people know; say what this tool could not name: {p}"
+        for p in BANNED_CLAIMS
+        if p in lowered
+    ]
     hype = sorted(BANNED_HYPE.intersection(words))
     if hype:
         issues.append(f"{sid}: hype, remove: {', '.join(hype)}")
@@ -957,7 +968,7 @@ def _grounding_issues(sid: str, text: str, plan: dict[str, Any]) -> list[str]:
             f"{sid}: this is not the opening sound; do not call it the sound from the start"
         )
     teasers = segment.get("facts", {}).get("you_may_mention_one_or_two", "")
-    if segment["kind"] == "promise" and teasers:
+    if segment["kind"] == "map" and teasers:
         wanted = {w for w in _WORD.findall(teasers.lower()) if len(w) >= _WORD_MIN_SHARED}
         if wanted and not wanted & {w.lower() for w in _WORD.findall(text)}:
             issues.append(f"{sid}: describe one or two of the coming parts: {teasers}")

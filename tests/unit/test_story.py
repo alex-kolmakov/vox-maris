@@ -61,7 +61,8 @@ def kinds(result: dict[str, Any]) -> list[str]:
 
 def test_opens_cold_on_the_best_sound_and_ends_at_the_page() -> None:
     result = plan()
-    assert kinds(result)[:3] == ["hook", "promise", "map"]
+    assert kinds(result)[:2] == ["hook", "map"]
+    assert "promise" not in kinds(result)
     assert kinds(result)[-2:] == ["close", "cta"]
     assert result["segments"][0]["clip"] == result["segments"][-2]["clip"]
     assert result["page_url"]
@@ -79,8 +80,7 @@ def test_the_opening_and_the_promise_never_give_the_answer_away() -> None:
     assert hook["title"] == "A high call"
     assert "source" not in hook["facts"]
     assert "humpback" not in str(result["segments"][1])
-    listen = next(s for s in result["segments"] if s["kind"] == "listen")
-    assert listen["tease"] == "A high call"
+    assert "listen" not in kinds(result)
 
 
 def test_familiar_comparisons_are_used_sparingly() -> None:
@@ -105,9 +105,35 @@ def test_the_listening_game_only_uses_sounds_that_repeat() -> None:
 
 
 def test_a_silent_beat_lets_the_sound_speak_before_the_name() -> None:
-    result = plan([find("named", 100, "humpback"), find("change", 20, "change")])
-    listen = next(s for s in result["segments"] if s["kind"] == "listen")
-    assert listen["words"] == 0
+    result = plan([find("named", 100, "humpback"), find("biological", 90, "biological_call")])
+    listens = [s for s in result["segments"] if s["kind"] == "listen"]
+    assert [s["words"] for s in listens] == [0]
+    assert listens[0]["label"] == "biological_call"
+
+
+def test_no_clip_is_played_more_than_twice() -> None:
+    result = plan()
+    plays: dict[tuple[str, float], int] = {}  # fixture finds share clips, so count per sound
+    for segment in result["segments"]:
+        if segment.get("silent") or segment["kind"] == "close":
+            continue
+        for clip in [
+            *segment.get("examples", []),
+            *([segment["clip"]] if "clip" in segment else []),
+        ]:
+            key = (segment["label"], clip["t0"])
+            plays[key] = plays.get(key, 0) + 1
+    assert max(plays.values()) <= 2
+    answer = next(s for s in result["segments"] if s["kind"] == "game_answer")
+    assert answer["silent"] is True
+
+
+def test_small_changes_get_no_part_and_no_title_is_dramatic() -> None:
+    assert "everything" not in " ".join(story.ACT_TITLES.values()).lower()
+    result = plan([find("biological", 80, "biological_call")])
+    script = template_script(result, build_story_facts(result))
+    script["o_map"] += " Then everything changes."
+    assert any("bait" in i for i in storyboard.script_issues(script, result))
 
 
 def test_hook_prefers_something_audible_over_slowed_low_sounds() -> None:
@@ -139,16 +165,11 @@ def test_chapters_start_at_the_beginning_and_there_are_enough() -> None:
 
 @pytest.mark.parametrize(
     ("hz", "word"),
-    [
-        (20, "below the lowest"),
-        (200, "low notes"),
-        (400, "middle"),
-        (1500, "high notes"),
-        (9000, "higher than any"),
-    ],
+    [(20, "very low"), (200, "low"), (1500, "middle"), (9000, "very high")],
 )
-def test_pitch_is_compared_with_something_familiar(hz: float, word: str) -> None:
-    assert word in story.pitch_comparison(hz)
+def test_pitch_is_said_in_plain_words(hz: float, word: str) -> None:
+    assert story.pitch_comparison(hz) == f"{word} in pitch"
+    assert "piano" not in story.pitch_comparison(hz)
 
 
 def test_lengths_are_compared_with_something_familiar() -> None:
@@ -246,9 +267,9 @@ def test_long_background_events_never_open_the_video() -> None:
 
 def test_an_unidentified_opening_never_promises_an_answer() -> None:
     result = plan([find("mystery", 60, "mystery"), find("change", 20, "change")])
-    assert result["segments"][0]["facts"]["nobody_knows_what_made_it"] is True
+    assert result["segments"][0]["facts"]["this_tool_could_not_name_it"] is True
     named = plan([find("named", 120, "humpback"), find("change", 20, "change")])
-    assert "nobody_knows_what_made_it" not in named["segments"][0]["facts"]
+    assert "this_tool_could_not_name_it" not in named["segments"][0]["facts"]
     reveals = [s for s in named["segments"] if s["kind"] == "reveal"]
     assert reveals[-1]["facts"]["this_is_the_opening_sound"] is True
     promise = named["segments"][1]["facts"]["you_may_mention_one_or_two"]
@@ -264,14 +285,14 @@ def test_sound_words_and_callbacks_must_be_grounded() -> None:
     issues = storyboard.script_issues(script, result)
     assert any("not the opening sound" in i for i in issues)
     assert any("'rumble'" in i for i in issues)
-    script["o_promise"] = "Thousands of sounds are hiding in here."
+    script["o_map"] = "Thousands of sounds are hiding in here."
     assert any("coming parts" in i for i in storyboard.script_issues(script, result))
 
 
 def test_the_total_count_is_said_once() -> None:
     result = plan([find("biological", 80, "biological_call"), find("named", 120, "humpback")])
     script = template_script(result, build_story_facts(result))
-    script["o_promise"] = "Coming up: a trill, and thousands of sounds live inside."
+    script["o_map"] = "Coming up: a trill, and thousands of sounds live inside."
     script["e_cta"] = "Thousands of sounds are on the page. Listen, and mark what you hear."
     assert any("only once" in i for i in storyboard.script_issues(script, result))
 
@@ -283,7 +304,10 @@ def test_each_property_is_described_once_and_mystery_close_is_honest() -> None:
     close = next(s for s in result["segments"] if s["kind"] == "close")
     assert "opening_sound_was" not in close["facts"]
     script = template_script(result, build_story_facts(result))
-    assert "Nobody knows" in script["e_close"]
+    assert "could not name" in script["e_close"]
+    assert not storyboard.script_issues(script, result)
+    script["e_close"] += " No person has checked them."
+    assert any("other people know" in i for i in storyboard.script_issues(script, result))
 
 
 def test_the_callback_is_added_by_code_only_to_the_opening_sound() -> None:
@@ -309,3 +333,19 @@ def test_template_reads_as_plain_english() -> None:
     assert story._template_line({"kind": "cta"}, {"sounds_on_the_page": "seven"}).startswith(
         "All seven"
     )
+
+
+def test_examples_carry_measured_differences_for_the_writer() -> None:
+    alike = [clip(), {**clip(), "t0": 90.0, "t1": 92.0}]
+    facts = story._between(alike)
+    assert (
+        facts["pitch_between_them"] == facts["length_between_them"] == "nearly the same each time"
+    )
+    assert not any(ch.isdigit() for ch in facts["found_apart_by"])
+
+    unlike = [clip(), {**clip(2000.0, 4000.0), "t0": 90.0, "t1": 99.0}]
+    facts = story._between(unlike)
+    assert facts["pitch_between_them"] == facts["length_between_them"] == "clearly different"
+
+    examples = [s for s in plan()["segments"] if s["kind"] == "examples"]
+    assert examples and all("pitch_between_them" in s["facts"] for s in examples)

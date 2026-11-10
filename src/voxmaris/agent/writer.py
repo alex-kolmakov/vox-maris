@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "15"
+PROMPT_VERSION = "17"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -37,12 +37,12 @@ Make them want to know what comes next. Never lie or exaggerate to do it.
 Write one line for each segment you are given. Each has a job:
 - hook: the viewer has just heard a sound, cold. In one or two short sentences, make them curious
   about it. Do not name what made it, and do not say whether it is known. If
-  nobody_knows_what_made_it, never suggest an answer is coming. Do not introduce the video.
-- promise: one or two sentences on what the next minutes hold. Describe one or two of
-  you_may_mention_one_or_two in your own words; never the full list.
-- map: the whole recording in one picture. Point out what to notice.
+  this_tool_could_not_name_it, never suggest an answer is coming. Do not introduce the video.
+- map: the whole recording in one picture. Say that in a few words, then what the next minutes
+  hold: describe one or two of you_may_mention_one_or_two in your own words; never the full list.
 - reveal: what this sound is, how we know, what it is like, compared to something familiar.
-- examples, more: what to notice as several are played.
+- examples, more: other sounds like the one just named are played. Say what to notice, using
+  pitch_between_them, length_between_them and found_apart_by.
 - scene: what this background is and what to listen for in it.
 - compare: what to listen for between before and after.
 - dots: how often this sound returns, and why that is interesting.
@@ -50,7 +50,7 @@ Write one line for each segment you are given. Each has a job:
 - game_answer: what they should have noticed.
 - rise: what happens over these minutes.
 - close: bring back the opening sound, described only with the facts given. Say once, in one
-  sentence, what is still unknown.
+  sentence, what this tool could not name.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
@@ -64,6 +64,8 @@ Rules:
   Name nothing else: no other animals, ice, weather or places.
 - Use only the facts. Do not invent how something sounds or what caused it.
 - Never use hype: shocking, incredible, terrifying, eerie, secret, strangest.
+- Never say what people do or do not know ("nobody knows", "no person has checked"). You only
+  know what this tool could or could not name.
 - Never bait: no "will surprise you", no promises the video does not keep.
 - Vary how lines start. Never reuse a phrase already written.
 - Stay within the word budget.

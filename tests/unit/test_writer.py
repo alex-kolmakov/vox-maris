@@ -36,7 +36,7 @@ def plan_facts() -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 PLAN, FACTS = plan_facts()
-PARTS = [["o_hook", "o_promise", "o_map"], ["a1_scene"], ["e_close", "e_cta"]]
+PARTS = [["o_hook", "o_map"], ["a1_scene"], ["e_close", "e_cta"]]
 LETTERS = "abcdefgh"
 
 
