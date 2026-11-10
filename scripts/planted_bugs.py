@@ -40,6 +40,7 @@ BUGS = [
     ("uncertainty allowed everywhere", "storyboard.py", "if uncertainty > MAX_UNCERTAINTY_MENTIONS:", "if False:"),
     ("hook gives the answer away", "story.py", "**{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},", "**hook.facts,"),
     ("pulsing bursts called trills", "storyboard.py", 'or contour.get("level_jump_db", 0.0) > RULES.contour_max_level_jump_db', "or False"),
+    ("sound words not grounded", "storyboard.py", "        if w not in evidence\n", "        if False\n"),
     ("bait allowed in the script", "storyboard.py", 'issues += [f"{sid}: do not promise or bait: {p}" for p in BANNED_BAIT if p in lowered]', "pass"),
     ("long stills not flagged", "tools/render_video.py", "if longest > MAX_STILL_S:", "if False:"),
     ("single confident seconds count as song", "sources.py", "if (index - start) * step_s >= min_run_s:", "if True:"),

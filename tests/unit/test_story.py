@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from voxmaris import story
+from voxmaris import story, storyboard
 from voxmaris.sections import Difference, Section, SectionStats
 from voxmaris.story import Find, build_story, build_story_facts, template_script
 
@@ -248,8 +248,21 @@ def test_an_unidentified_opening_never_promises_an_answer() -> None:
     result = plan([find("mystery", 60, "mystery"), find("change", 20, "change")])
     assert result["segments"][0]["facts"]["nobody_knows_what_made_it"] is True
     named = plan([find("named", 120, "humpback"), find("change", 20, "change")])
-    assert named["segments"][0]["facts"]["nobody_knows_what_made_it"] is False
+    assert "nobody_knows_what_made_it" not in named["segments"][0]["facts"]
     reveals = [s for s in named["segments"] if s["kind"] == "reveal"]
     assert reveals[-1]["facts"]["this_is_the_opening_sound"] is True
     promise = named["segments"][1]["facts"]["you_may_mention_one_or_two"]
-    assert named["segments"][0]["title"] not in promise
+    assert named["segments"][0]["title"].lower() not in promise
+
+
+def test_sound_words_and_callbacks_must_be_grounded() -> None:
+    result = plan([find("biological", 80, "biological_call"), find("named", 120, "humpback")])
+    script = template_script(result, build_story_facts(result))
+    assert not [i for i in storyboard.script_issues(script, result) if "facts" in i or "start" in i]
+    first = next(s["id"] for s in result["segments"] if s["kind"] == "reveal")
+    script[first] = "That is the sound from the start, a low rumble."
+    issues = storyboard.script_issues(script, result)
+    assert any("not the opening sound" in i for i in issues)
+    assert any("'rumble'" in i for i in issues)
+    script["o_promise"] = "Thousands of sounds are hiding in here."
+    assert any("coming parts" in i for i in storyboard.script_issues(script, result))

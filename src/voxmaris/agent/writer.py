@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "11"
+PROMPT_VERSION = "12"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 

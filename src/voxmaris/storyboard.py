@@ -923,6 +923,46 @@ def _sentence_issues(sid: str, text: str, sentences: dict[str, str]) -> list[str
     return issues
 
 
+SOUND_WORDS = frozenset((
+    "trill", "whistle", "pulse", "click", "moan", "boom", "knock", "grunt", "chirp", "snap",
+    "crackle", "rumble", "hum", "song", "sweep", "croak", "buzz", "thump", "rattle",
+))  # fmt: skip
+CALLBACK_PHRASES = (
+    "from the start", "the opening sound", "from the beginning", "heard first", "at the start",
+    "we started", "back to the first",
+)  # fmt: skip
+_WORD_MIN_SHARED = 5
+
+
+def _grounding_issues(sid: str, text: str, plan: dict[str, Any]) -> list[str]:
+    """Story scripts only: describe a sound only with words from its own act's facts."""
+    segments = {seg["id"]: seg for seg in plan["segments"]}
+    segment = segments[sid]
+    act = segment.get("act")
+    related = [s for s in plan["segments"] if s is segment or (act and s.get("act") == act)]
+    evidence = " ".join(str({k: v for k, v in s.items() if k != "clip"}) for s in related).lower()
+    lowered = text.lower()
+    words = {w.lower().rstrip("s") for w in _WORD.findall(text)}
+    issues = [
+        f"{sid}: '{w}' is not in the facts for this part; describe it only with the facts"
+        for w in sorted(words & SOUND_WORDS)
+        if w not in evidence
+    ]
+    callback_allowed = segment["kind"] == "close" or segment.get("facts", {}).get(
+        "this_is_the_opening_sound"
+    )
+    if not callback_allowed and any(p in lowered for p in CALLBACK_PHRASES):
+        issues.append(
+            f"{sid}: this is not the opening sound; do not call it the sound from the start"
+        )
+    teasers = segment.get("facts", {}).get("you_may_mention_one_or_two", "")
+    if segment["kind"] == "promise" and teasers:
+        wanted = {w for w in _WORD.findall(teasers.lower()) if len(w) >= _WORD_MIN_SHARED}
+        if wanted and not wanted & {w.lower() for w in _WORD.findall(text)}:
+            issues.append(f"{sid}: describe one or two of the coming parts: {teasers}")
+    return issues
+
+
 def script_issues(
     script: dict[str, str], plan: dict[str, Any], allowed_words: frozenset[str] = frozenset()
 ) -> list[str]:
@@ -943,6 +983,8 @@ def script_issues(
         issues += _hedge_issues(sid, words, text)
         issues += _phrase_issues(sid, words, phrases)
         issues += _sentence_issues(sid, text, sentences)
+        if "hook" in plan:
+            issues += _grounding_issues(sid, text, plan)
         uncertainty += any(p in text.lower() for p in BANNED_OUTSIDE_OUTRO)
         if uncertainty > MAX_UNCERTAINTY_MENTIONS:
             issues.append(f"{sid}: too many mentions that sounds are unidentified; say it less")

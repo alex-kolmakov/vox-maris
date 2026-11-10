@@ -487,9 +487,8 @@ def build_story(
             "label": hook.label,
             "facts": {
                 **{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},
-                "nobody_knows_what_made_it": hook.kind == "mystery",
+                **({"nobody_knows_what_made_it": True} if hook.kind == "mystery" else {}),
                 "recording_length": span_words(total_s),
-                "total_sounds_found": count_words(clear_count + percussive_count),
             },
         },
         {
@@ -499,7 +498,7 @@ def build_story(
             "teasers": teasers,
             "facts": {
                 "how_many_parts": count_words(len(teasers)),
-                "you_may_mention_one_or_two": teasers[:-1],
+                "you_may_mention_one_or_two": "; ".join(t.lower() for t in teasers[:-1]),
             },
         },
         {
@@ -603,7 +602,7 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
     source = beat.get("source", "")
     lines = {
         "hook": f"One sound, {beat.get('pitch_compared', 'somewhere in the water')}, picked from {beat.get('recording_length', 'a long recording')} of listening. What made it?",
-        "promise": f"There are {beat.get('how_many_parts', 'a few')} things hidden in this recording.",
+        "promise": f"Coming up: {(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}, and more.",
         "map": f"This is the whole recording in one picture: {beat.get('recording_length', '')}, in {beat.get('parts', '')} parts.",
         "reveal": ("The sound from the start. " if beat.get("this_is_the_opening_sound") else "")
         + f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
