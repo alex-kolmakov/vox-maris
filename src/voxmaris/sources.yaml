@@ -10,8 +10,6 @@ selection:
   show_min_tonal_frames: 0.5
   show_alone_min_s: 0.8
   show_group_size: 3
-  # Below the low range no measure matched the marks, so only the loudest few may lead.
-  low_lead_count: 5
   # Smooth sounds that move in pitch are probably biological, and are shown first.
   # Pulsing bursts wobble in level from frame to frame; whistles and trills hold steady.
   contour_max_level_jump_db: 1.0

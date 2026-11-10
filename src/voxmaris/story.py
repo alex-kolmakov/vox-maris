@@ -15,6 +15,7 @@ import numpy as np
 from voxmaris.sections import Section, SectionStats
 from voxmaris.storyboard import (
     BIOLOGICAL,
+    COLUMN_S,
     REG,
     RULES,
     SHRIMP,
@@ -56,7 +57,6 @@ SCORE = {
 PRIORITY_AUDIBLE_HZ = 250.0
 MAX_DOTS = 400
 MIN_MYSTERY_REPEATS = 6
-LOW_SCALE = "LF"
 VESSEL_CLIP_S = 8.0  # a boat is recognised in seconds; the whole pass is not worth the time
 MIN_CHANGE_DB = 8.0  # smaller shifts are not visible or audible enough to carry a part
 WORDS = {
@@ -168,8 +168,10 @@ def _teaser(row: dict[str, Any], noun: str) -> str:
     return f"A {words} {noun}"
 
 
-def _examples(row: dict[str, Any], clear: list[dict[str, Any]]) -> list[dict[str, float]]:
-    near = [o for o in _similar_in(row, clear) if abs(o["t0"] - row["t0"]) >= 30.0]
+def _examples(
+    row: dict[str, Any], clear: list[dict[str, Any]], apart_s: float = 30.0
+) -> list[dict[str, float]]:
+    near = [o for o in _similar_in(row, clear) if abs(o["t0"] - row["t0"]) >= apart_s]
     near.sort(key=lambda o: o["peak_db"], reverse=True)
     return [_box(row), *[_box(o) for o in near[:2]]]
 
@@ -224,7 +226,7 @@ def _biological_finds(clear: list[dict[str, Any]], named: list[tuple[float, floa
     calls = [
         r
         for r in graded
-        if show_grade(r) == "alone" or len(_examples(r, graded)) >= RULES.show_group_size
+        if show_grade(r) == "alone" or len(_similar_in(r, graded)) + 1 >= RULES.show_group_size
     ]
     calls.sort(key=_call_first, reverse=True)
     if not calls:
@@ -235,7 +237,8 @@ def _biological_finds(clear: list[dict[str, Any]], named: list[tuple[float, floa
         Find(
             "biological",
             f"A {kind}",
-            _examples(row, graded),
+            # A group is heard as a group: its members may sit seconds apart.
+            _examples(row, graded, 30.0 if show_grade(row) == "alone" else 0.0),
             SCORE["biological"] + _call_bonus(row) + _audible_bonus(row),
             "biological_call",
             {
@@ -243,21 +246,13 @@ def _biological_finds(clear: list[dict[str, Any]], named: list[tuple[float, floa
                 "sounds_like": f"a {kind}: smooth, and moving in pitch",
                 "source": BIOLOGICAL,
                 "claim": "probably",
-                "others_like_it": count_words(len(calls) - 1),
+                "others_like_it": count_words(len(_similar_in(row, graded))),
             },
             [(r["t0"], _centre(r)) for r in calls[:MAX_DOTS]],
             teaser=_teaser(row, "sliding call" if kind == "whistle" else "trilling call"),
             dot_count=len(calls),
         )
     ]
-
-
-def _may_lead(row: dict[str, Any], clear: list[dict[str, Any]]) -> bool:
-    """Low sounds are hard to tell from the sea around them: only the loudest few may lead."""
-    if row.get("scale") != LOW_SCALE:
-        return True
-    low = sorted((r["peak_db"] for r in clear if r.get("scale") == LOW_SCALE), reverse=True)
-    return bool(row["peak_db"] >= low[: RULES.low_lead_count][-1]) if low else True
 
 
 def _mystery_finds(
@@ -269,7 +264,6 @@ def _mystery_finds(
     ]
     if shrimp_everywhere:
         short = [r for r in short if r["f_lo"] < (REG[SHRIMP_ID].min_closeup_hz or 0.0)]
-    short = [r for r in short if _may_lead(r, clear)]
     if not short:
         return []
     row = max(short, key=lambda r: (repeat_count(r, pool), r["peak_db"]))
@@ -346,6 +340,9 @@ def collect_finds(
         )
     if VESSEL in flat and passages:
         start, end, loudest = max(passages, key=lambda p: p[1] - p[0])
+        # `loudest` is where the loudest column starts; play around its middle, inside the pass.
+        middle = loudest + COLUMN_S / 2
+        t0 = max(start, min(middle - VESSEL_CLIP_S / 2, end - VESSEL_CLIP_S))
         band = REG[VESSEL_ID].band_hz or (20.0, 1000.0)
         finds.append(
             Find(
@@ -353,8 +350,8 @@ def collect_finds(
                 ACT_TITLES["vessel"],
                 [
                     {
-                        "t0": max(start, loudest - VESSEL_CLIP_S / 2),
-                        "t1": loudest + VESSEL_CLIP_S / 2,
+                        "t0": t0,
+                        "t1": t0 + VESSEL_CLIP_S,
                         "f_lo": band[0],
                         "f_hi": band[1],
                     }

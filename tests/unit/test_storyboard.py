@@ -522,6 +522,7 @@ def contoured(
             "range_octaves": spread,
             "reversals": turns,
             "tonal_db": tonal,
+            "tonal_frames": 1.0,
         },
     }
 

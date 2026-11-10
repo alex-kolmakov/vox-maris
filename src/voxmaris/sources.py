@@ -41,7 +41,6 @@ class Selection(BaseModel):
     show_min_tonal_frames: float
     show_alone_min_s: float
     show_group_size: int
-    low_lead_count: int
     contour_max_level_jump_db: float
     contour_scale: str
     whistle_min_range_octaves: float

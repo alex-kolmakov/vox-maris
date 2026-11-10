@@ -220,7 +220,7 @@ def show_grade(row: dict[str, Any]) -> str | None:
     if (
         not contour
         or row.get("scale") != RULES.contour_scale
-        or contour.get("tonal_frames", 1.0) < RULES.show_min_tonal_frames
+        or contour.get("tonal_frames", 0.0) < RULES.show_min_tonal_frames
     ):
         return None
     return "alone" if row["t1"] - row["t0"] >= RULES.show_alone_min_s else "group"

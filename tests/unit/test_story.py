@@ -214,7 +214,14 @@ def test_finds_cover_the_big_change_between_sections() -> None:
 
 def test_smooth_sounds_become_biological_finds() -> None:
     call = row(
-        100, contour={"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+        100,
+        contour={
+            "rough_share": 0.0,
+            "range_octaves": 0.8,
+            "reversals": 1,
+            "tonal_db": 25.0,
+            "tonal_frames": 1.0,
+        },
     )
     finds = story.collect_finds([SECTION], stats()[:1], [call], [], [call], {}, [], [[]], [], 600.0)
     assert finds[0].kind == "biological"
@@ -251,7 +258,13 @@ def test_named_only_when_the_claim_survived() -> None:
 
 
 def test_a_named_sound_is_not_also_shown_as_an_unnamed_call() -> None:
-    smooth = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+    smooth = {
+        "rough_share": 0.0,
+        "range_octaves": 0.8,
+        "reversals": 1,
+        "tonal_db": 25.0,
+        "tonal_frames": 1.0,
+    }
     inside, outside = row(110, contour=smooth), row(300, contour=smooth)
     runs = {"humpback": [(100.0, 150.0)]}
     names = [["humpback whale song"]]
@@ -271,7 +284,13 @@ def test_a_named_sound_is_not_also_shown_as_an_unnamed_call() -> None:
 
 
 def test_the_longest_unbroken_pitch_varying_sound_comes_first() -> None:
-    smooth = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+    smooth = {
+        "rough_share": 0.0,
+        "range_octaves": 0.8,
+        "reversals": 1,
+        "tonal_db": 25.0,
+        "tonal_frames": 1.0,
+    }
     loud_short = row(100, peak=60, length=1.0, contour=smooth)
     quiet_long = row(300, peak=25, length=5.0, contour=smooth)
     broken = row(500, peak=25, length=8.0, contour={**smooth, "tonal_frames": 0.4})
@@ -303,34 +322,37 @@ def _finds(rows: list[dict[str, Any]], **kw: Any) -> list[Find]:
 
 
 def test_a_short_call_is_shown_only_with_others_like_it() -> None:
-    smooth = {"rough_share": 0.4, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
-    alone = row(100, length=0.5, contour=smooth)
-    assert _finds([alone]) == []
-    group = [row(t, length=0.5, contour=smooth) for t in (100, 200, 300)]
-    found = _finds(group)
+    smooth = {"rough_share": 0.4, "range_octaves": 0.8, "reversals": 1, "tonal_frames": 1.0}
+    assert _finds([row(100, length=0.5, contour=smooth)]) == []
+    assert _finds([row(t, length=0.5, contour=smooth) for t in (100, 102)]) == []
+    # Seconds apart is the usual case for a burst of short calls.
+    found = _finds([row(t, length=0.5, contour=smooth) for t in (100, 102, 104, 300)])
     assert found[0].kind == "biological"
     assert len(found[0].examples) == 3
-    long_one = row(400, length=0.8, contour=smooth)
-    assert _finds([long_one])[0].kind == "biological"
+    assert found[0].facts["others_like_it"] == "a few"
+    assert _finds([row(400, length=0.8, contour=smooth)])[0].kind == "biological"
 
 
-def test_only_the_loudest_low_sounds_may_lead() -> None:
-    low: dict[str, Any] = {"lo": 40, "hi": 80, "length": 0.3, "scale": "LF"}
-    loud = [row(100 + 20 * i, peak=50 + i, **low) for i in range(5)]
-    faint = row(400, peak=20, confirmed_repeats=30, **low)
-    assert _finds([*loud, faint]) == []
-    assert _finds([*loud[:4], faint])[0].kind == "mystery"
-    high = row(400, peak=20, length=0.3, confirmed_repeats=30)
-    assert _finds([*loud, high])[0].kind == "mystery"
+def test_others_like_it_counts_only_similar_calls() -> None:
+    smooth = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_frames": 1.0}
+    lead = row(100, length=5.0, contour=smooth)
+    unlike = [row(200 + 50 * i, lo=4000, hi=6000, contour=smooth) for i in range(4)]
+    assert _finds([lead, *unlike])[0].facts["others_like_it"] == "none"
 
 
 def test_a_boat_is_played_for_a_few_seconds_not_the_whole_pass() -> None:
-    found = _finds([], passages=[(0.0, 500.0, 300.0)], names=[storyboard.VESSEL])
-    boats = [f for f in found if f.kind == "vessel"]
-    assert len(boats) == 1
-    played = boats[0].examples[0]
-    assert played["t1"] - played["t0"] == story.VESSEL_CLIP_S
-    assert played["t0"] < 300.0 < played["t1"]
+    def played(passage: tuple[float, float, float]) -> dict[str, float]:
+        found = _finds([], passages=[passage], names=[storyboard.VESSEL])
+        boats = [f for f in found if f.kind == "vessel"]
+        assert len(boats) == 1
+        return boats[0].examples[0]
+
+    middle = played((0.0, 500.0, 300.0))
+    assert (middle["t0"], middle["t1"]) == (301.0, 309.0)  # the loudest column is 300 to 310
+    first = played((100.0, 500.0, 100.0))
+    assert (first["t0"], first["t1"]) == (101.0, 109.0)
+    last = played((0.0, 500.0, 495.0))
+    assert (last["t0"], last["t1"]) == (492.0, 500.0)
 
 
 def test_facts_carry_no_digits_or_file_names() -> None:
