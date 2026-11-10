@@ -250,6 +250,26 @@ def test_named_only_when_the_claim_survived() -> None:
     assert named[0].kind == "named"
 
 
+def test_a_named_sound_is_not_also_shown_as_an_unnamed_call() -> None:
+    smooth = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+    inside, outside = row(110, contour=smooth), row(300, contour=smooth)
+    runs = {"humpback": [(100.0, 150.0)]}
+    names = [["humpback whale song"]]
+
+    def kinds_for(rows: list[dict[str, Any]]) -> list[str]:
+        finds = story.collect_finds(
+            [SECTION], stats()[:1], rows, [], rows, runs, [], names, [], 600.0
+        )
+        return sorted(f.kind for f in finds)
+
+    assert kinds_for([inside]) == ["named"]
+    found = story.collect_finds(
+        [SECTION], stats()[:1], [inside, outside], [], [inside, outside], runs, [], names, [], 600.0
+    )
+    biological = next(f for f in found if f.kind == "biological")
+    assert biological.examples[0]["t0"] == outside["t0"]
+
+
 def test_facts_carry_no_digits_or_file_names() -> None:
     result = plan()
     facts = build_story_facts(result)

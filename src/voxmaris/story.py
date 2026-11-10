@@ -191,8 +191,17 @@ def _named_finds(
     return finds
 
 
-def _biological_finds(clear: list[dict[str, Any]], pool: list[dict[str, Any]]) -> list[Find]:
-    calls = [r for r in clear if contour_kind(r) and showable(r, pool)]
+def _biological_finds(
+    clear: list[dict[str, Any]], pool: list[dict[str, Any]], named: list[tuple[float, float]]
+) -> list[Find]:
+    # A call inside a stretch that already has a name is that named sound, not a second find.
+    calls = [
+        r
+        for r in clear
+        if contour_kind(r)
+        and showable(r, pool)
+        and not any(a <= r["t0"] and r["t1"] <= b for a, b in named)
+    ]
     calls.sort(key=lambda r: r["peak_db"], reverse=True)
     if not calls:
         return []
@@ -272,9 +281,12 @@ def collect_finds(
     pool = [*every, *percussive]
     flat = [n for here in names for n in here]
     shrimp_everywhere = flat.count(SHRIMP) * 2 >= len(sections)
+    spoken_runs = {k: v for k, v in runs.items() if REG[k].spoken in flat}
+    named = _named_finds(every, clear, spoken_runs)
+    claimed = [span for find in named for span in spoken_runs[find.label]]
     finds = [
-        *_named_finds(every, clear, {k: v for k, v in runs.items() if REG[k].spoken in flat}),
-        *_biological_finds(clear, pool),
+        *named,
+        *_biological_finds(clear, pool, claimed),
         *_mystery_finds(clear, percussive, pool, shrimp_everywhere),
     ]
     crackle = [c["crackle"] for c in found if c.get("crackle")]
