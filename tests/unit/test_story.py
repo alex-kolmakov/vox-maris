@@ -266,3 +266,11 @@ def test_sound_words_and_callbacks_must_be_grounded() -> None:
     assert any("'rumble'" in i for i in issues)
     script["o_promise"] = "Thousands of sounds are hiding in here."
     assert any("coming parts" in i for i in storyboard.script_issues(script, result))
+
+
+def test_the_total_count_is_said_once() -> None:
+    result = plan([find("biological", 80, "biological_call"), find("named", 120, "humpback")])
+    script = template_script(result, build_story_facts(result))
+    script["o_promise"] = "Coming up: a trill, and thousands of sounds live inside."
+    script["e_cta"] = "Thousands of sounds are on the page. Listen, and mark what you hear."
+    assert any("only once" in i for i in storyboard.script_issues(script, result))

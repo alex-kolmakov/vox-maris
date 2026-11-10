@@ -932,6 +932,7 @@ CALLBACK_PHRASES = (
     "we started", "back to the first",
 )  # fmt: skip
 _WORD_MIN_SHARED = 5
+_TOTAL_COUNT = re.compile(r"\b(?:dozens|hundreds|thousands|millions) of sounds\b")
 
 
 def _grounding_issues(sid: str, text: str, plan: dict[str, Any]) -> list[str]:
@@ -973,6 +974,7 @@ def script_issues(
     sentences: dict[str, str] = {}
     phrases: dict[tuple[str, ...], set[str]] = {}
     sped_up_seen = False
+    total_said = 0
     uncertainty = 0
     openers: dict[str, int] = {}
     for sid, text in script.items():
@@ -992,6 +994,9 @@ def script_issues(
         openers[opener] = openers.get(opener, 0) + 1
         if len(words) > 3 and openers[opener] > MAX_OPENER_REPEATS:
             issues.append(f"{sid}: starts the same way as other lines: {opener}")
+        total_said += len(_TOTAL_COUNT.findall(text.lower()))
+        if total_said > 1 and _TOTAL_COUNT.search(text.lower()):
+            issues.append(f"{sid}: the total number of sounds is already said; say it only once")
         if SPED_UP in text.lower():
             if sped_up_seen:
                 issues.append(f"{sid}: say only once in the whole script that sounds are sped up")
