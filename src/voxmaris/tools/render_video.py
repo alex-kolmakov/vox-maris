@@ -111,9 +111,10 @@ def _fade(z: Audio, seconds: float) -> Audio:
 
 
 GAME_ENVELOPE_BINS = 400
+WIPE_DIM = 0.7  # the picture shows faintly while the narrator talks, then lights up as it plays
 
 
-def _caption_parts(text: str, limit: int = 75) -> list[str]:
+def _caption_parts(text: str, limit: int = 65) -> list[str]:
     parts = [""]
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
         if parts[-1] and len(parts[-1]) + len(sentence) > limit:
@@ -359,7 +360,7 @@ class Studio:
                 "-f",
                 "lavfi",
                 "-i",
-                f"color=c={colour}:s={int(width) + 40}x{int(height) + 4}:d={total}",
+                f"color=c={colour}@{WIPE_DIM}:s={int(width) + 40}x{int(height) + 4}:d={total},format=rgba",
             ]
             moving = f"x='{x0:.1f}+{width:.1f}*min(max((t-{delay:.3f})/{max(sweep, 0.01):.3f}\\,0)\\,1)':y={y0 - 2:.1f}"
             graph = [
@@ -936,7 +937,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "6"
+    version = "7"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0
