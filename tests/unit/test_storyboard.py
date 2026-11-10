@@ -649,3 +649,10 @@ def test_pulsing_bursts_are_not_whistles() -> None:
     pulsing = {**steady, "contour": {**steady["contour"], "level_jump_db": 1.6}}
     assert storyboard.contour_kind(steady) == "whistle"
     assert storyboard.contour_kind(pulsing) is None
+
+
+def test_bait_is_rejected() -> None:
+    plan, _ = plan_and_facts()
+    script = clean(plan)
+    script["s1"] = "What comes next will surprise you completely here."
+    assert any("bait" in i for i in storyboard.script_issues(script, plan))

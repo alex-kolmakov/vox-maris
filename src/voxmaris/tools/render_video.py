@@ -330,7 +330,9 @@ class Studio:
             figure.savefig(path, dpi=100)
             images.append(path)
             durations.append(all_spans[index])
-            self.stills.append(all_spans[index])
+            animated = wipe is not None and index == len(schedule) - 1
+            if not animated and not sid.startswith("e_cta"):
+                self.stills.append(all_spans[index])
             box = axes.get_position() if axes is not None else None
             plt.close(figure)
         listing = self.frames_dir / f"{sid}.txt"
@@ -413,31 +415,51 @@ class Studio:
 
     def _examples(self, item: dict[str, Any]) -> float:
         examples = item["examples"]
+        sounds = [self._clip_audio(clip) for clip in examples]
 
-        def draw(figure: Figure) -> Axes:
-            width = 0.9 / len(examples)
-            last: Axes | None = None
-            for index, clip in enumerate(examples):
-                ax = figure.add_axes((0.06 + index * width, 0.17, width - 0.015, 0.68))
-                self._picture(ax, clip)
-                if index:
-                    ax.set_ylabel("")
-                    ax.set_yticklabels([])
-                last = ax
-            self._ribbon(figure, tuple(e["t0"] for e in examples))
-            assert last is not None  # noqa: S101
-            return last
+        def picture(lit: int | None) -> Any:
+            def draw(figure: Figure) -> Axes:
+                width = 0.9 / len(examples)
+                last: Axes | None = None
+                for index, clip in enumerate(examples):
+                    ax = figure.add_axes((0.06 + index * width, 0.17, width - 0.015, 0.68))
+                    self._picture(ax, clip)
+                    if index:
+                        ax.set_ylabel("")
+                        ax.set_yticklabels([])
+                    if lit is not None and index != lit:
+                        ax.add_patch(
+                            Rectangle(
+                                (0, 0), 1, 1, transform=ax.transAxes, color=BACKGROUND, alpha=0.65
+                            )
+                        )
+                    last = ax
+                self._ribbon(figure, tuple(e["t0"] for e in examples))
+                assert last is not None  # noqa: S101
+                return last
 
-        def tracks(voice: float) -> list[tuple[float, Audio]]:
+            return draw
+
+        def starts(voice: float) -> list[float]:
             at, out = 0.4 + voice + LEAD_S, []
-            for clip in examples:
-                audio = self._clip_audio(clip)
-                out.append((at, audio))
+            for audio in sounds:
+                out.append(at)
                 at += len(audio) / AUDIO_RATE + 0.8
             return out
 
+        def tracks(voice: float) -> list[tuple[float, Audio]]:
+            return list(zip(starts(voice), sounds, strict=True))
+
+        def stages(voice: float) -> list[tuple[float, Any]]:
+            return [(0.0, picture(None)), *[(t, picture(i)) for i, t in enumerate(starts(voice))]]
+
         return self.build(
-            item["id"], item["title"], f"{len(examples)} examples", draw, tracks=tracks
+            item["id"],
+            item["title"],
+            f"{len(examples)} examples",
+            picture(None),
+            tracks=tracks,
+            stages=stages,
         )
 
     def _scene(self, item: dict[str, Any]) -> float:
@@ -466,6 +488,7 @@ class Studio:
         return self.build(
             item["id"], item["title"], "", draw, voice_at=0.4,
             tracks=lambda voice: [(0.4 + voice + LEAD_S, self._raw_audio(clip["t0"], seconds))],
+            wipe=lambda placed, voice: (0.4 + voice + LEAD_S, seconds + 2 * CLIP_VIEW_PAD_S),
         )  # fmt: skip
 
     def _compare(self, item: dict[str, Any]) -> float:
@@ -898,7 +921,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "4"
+    version = "5"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0

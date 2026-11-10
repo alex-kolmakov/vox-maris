@@ -242,3 +242,10 @@ def test_long_background_events_never_open_the_video() -> None:
     vessel = find("vessel", 90, "vessel")
     mystery = find("mystery", 60, "mystery")
     assert plan([vessel, mystery])["segments"][0]["label"] == "mystery"
+
+
+def test_an_unidentified_opening_never_promises_an_answer() -> None:
+    result = plan([find("mystery", 60, "mystery"), find("change", 20, "change")])
+    assert result["segments"][0]["facts"]["what_made_it_is_known"] is False
+    named = plan([find("named", 120, "humpback")])
+    assert named["segments"][0]["facts"]["what_made_it_is_known"] is True

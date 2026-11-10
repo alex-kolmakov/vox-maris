@@ -38,6 +38,10 @@ BANNED_HYPE = {
 }  # fmt: skip
 MAX_UNCERTAINTY_MENTIONS = 2
 MAX_OPENER_REPEATS = 2
+BANNED_BAIT = (
+    "will surprise", "surprise you", "will make you", "won't believe", "you will not believe",
+    "lean in", "stay until", "wait until", "the answer comes",
+)  # fmt: skip
 BANNED_FILLER = (
     "underwater microphone", "most typical", "typical stretch", "one of the clearest",
     "most distinct", "you will hear", "you'll hear", "here is its", "stands out because",
@@ -876,6 +880,7 @@ def _wording_issues(sid: str, text: str, words: list[str], allowed: frozenset[st
         if found:
             issues.append(f"{sid}: {label} not allowed: {', '.join(found)}")
     issues += [f"{sid}: filler, remove: {p}" for p in BANNED_FILLER if p in lowered]
+    issues += [f"{sid}: do not promise or bait: {p}" for p in BANNED_BAIT if p in lowered]
     hype = sorted(BANNED_HYPE.intersection(words))
     if hype:
         issues.append(f"{sid}: hype, remove: {', '.join(hype)}")

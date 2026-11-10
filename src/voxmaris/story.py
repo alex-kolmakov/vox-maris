@@ -485,7 +485,7 @@ def build_story(
             "label": hook.label,
             "facts": {
                 **{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},
-                "the_answer_comes_at_the_end": True,
+                "what_made_it_is_known": hook.kind in ("named", "biological"),
                 "recording_length": span_words(total_s),
                 "total_sounds_found": count_words(clear_count + percussive_count),
             },
