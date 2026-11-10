@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "10"
+PROMPT_VERSION = "11"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -36,12 +36,13 @@ Make them want to know what comes next. Never lie or exaggerate to do it.
 
 Write one line for each segment you are given. Each has a job:
 - hook: the viewer has just heard a sound, cold. In one or two short sentences, make them curious
-  about it. Do not name what made it. If what_made_it_is_known is false, nobody knows: never
-  suggest an answer is coming. Do not introduce the video.
-- promise: one or two sentences on why the next minutes are worth it. Do not read out the list
-  shown on screen.
+  about it. Do not name what made it, and do not say whether it is known. If
+  nobody_knows_what_made_it, never suggest an answer is coming. Do not introduce the video.
+- promise: one or two sentences on what the next minutes hold. Describe one or two of
+  you_may_mention_one_or_two in your own words; never the full list.
 - map: the whole recording in one picture. Point out what to notice.
-- reveal: what this sound is, how we know, what it is like, compared to something familiar.
+- reveal: if this_is_the_opening_sound, first say it is the sound from the start. Then what
+  this sound is, how we know, what it is like, compared to something familiar.
 - examples, more: what to notice as several are played.
 - scene: what this background is and what to listen for in it.
 - compare: what to listen for between before and after.
@@ -49,10 +50,12 @@ Write one line for each segment you are given. Each has a job:
 - game: a short invitation to compare the two sounds. Then the viewer listens and thinks.
 - game_answer: what they should have noticed.
 - rise: what happens over these minutes.
-- close: bring back the opening sound and say what is still unknown.
+- close: bring back the opening sound, described only with the facts given, and say what is
+  still unknown.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
+- Never tell the viewer a sound is interesting or worth tracking; say what to listen for.
 - Every sentence must add something the viewer cannot get from the sound and picture alone.
 - Short spoken sentences. Plain words. Ask the viewer real questions.
 - End an act by pointing to what comes next when next_part_is_about is given.

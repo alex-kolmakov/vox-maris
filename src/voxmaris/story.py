@@ -364,7 +364,9 @@ def _ordered_acts(finds: list[Find], hook: Find) -> list[Find]:
     return [chosen[0], *chosen[:0:-1], hook]
 
 
-def _act_segments(number: int, find: Find, next_title: str | None) -> list[dict[str, Any]]:
+def _act_segments(
+    number: int, find: Find, next_title: str | None, opening: bool = False
+) -> list[dict[str, Any]]:
     prefix = f"a{number}"
     base = {"act": number}
     next_facts = {"next_part_is_about": next_title} if next_title else {}
@@ -382,7 +384,7 @@ def _act_segments(number: int, find: Find, next_title: str | None) -> list[dict[
                 "kind": "reveal",
                 "words": WORDS["reveal"],
                 "clip": find.examples[0],
-                "facts": find.facts,
+                "facts": {**find.facts, **({"this_is_the_opening_sound": True} if opening else {})},
             },
         ]
         if len(find.examples) > 1:
@@ -485,7 +487,7 @@ def build_story(
             "label": hook.label,
             "facts": {
                 **{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},
-                "what_made_it_is_known": hook.kind in ("named", "biological"),
+                "nobody_knows_what_made_it": hook.kind == "mystery",
                 "recording_length": span_words(total_s),
                 "total_sounds_found": count_words(clear_count + percussive_count),
             },
@@ -495,7 +497,10 @@ def build_story(
             "kind": "promise",
             "words": WORDS["promise"],
             "teasers": teasers,
-            "facts": {"how_many_parts": count_words(len(teasers)), "do_not_read_the_list": True},
+            "facts": {
+                "how_many_parts": count_words(len(teasers)),
+                "you_may_mention_one_or_two": teasers[:-1],
+            },
         },
         {
             "id": "o_map",
@@ -507,7 +512,7 @@ def build_story(
     chapters = [{"title": "Listen", "segment": "o_hook"}]
     for number, act in enumerate(acts, start=1):
         following = acts[number].tease if number < len(acts) else None
-        beats = _act_segments(number, act, following)
+        beats = _act_segments(number, act, following, opening=act is hook)
         chapters.append({"title": act.title, "segment": beats[0]["id"]})
         segments += beats
     limits = (
@@ -523,6 +528,7 @@ def build_story(
             "facts": {
                 "opening_sound_was": hook.facts.get("source", hook.tease),
                 "claim": hook.facts.get("claim", ""),
+                **{k: v for k, v in hook.facts.items() if k in ("pitch_compared", "sounds_like")},
                 "limits": limits,
             },
         },
@@ -599,7 +605,8 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
         "hook": f"One sound, {beat.get('pitch_compared', 'somewhere in the water')}, picked from {beat.get('recording_length', 'a long recording')} of listening. What made it?",
         "promise": f"There are {beat.get('how_many_parts', 'a few')} things hidden in this recording.",
         "map": f"This is the whole recording in one picture: {beat.get('recording_length', '')}, in {beat.get('parts', '')} parts.",
-        "reveal": f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
+        "reveal": ("The sound from the start. " if beat.get("this_is_the_opening_sound") else "")
+        + f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
         "examples": "Here are a few more that sound alike.",
         "scene": f"{claim}{source}: it runs through all of this recording.",
         "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}.",

@@ -246,6 +246,10 @@ def test_long_background_events_never_open_the_video() -> None:
 
 def test_an_unidentified_opening_never_promises_an_answer() -> None:
     result = plan([find("mystery", 60, "mystery"), find("change", 20, "change")])
-    assert result["segments"][0]["facts"]["what_made_it_is_known"] is False
-    named = plan([find("named", 120, "humpback")])
-    assert named["segments"][0]["facts"]["what_made_it_is_known"] is True
+    assert result["segments"][0]["facts"]["nobody_knows_what_made_it"] is True
+    named = plan([find("named", 120, "humpback"), find("change", 20, "change")])
+    assert named["segments"][0]["facts"]["nobody_knows_what_made_it"] is False
+    reveals = [s for s in named["segments"] if s["kind"] == "reveal"]
+    assert reveals[-1]["facts"]["this_is_the_opening_sound"] is True
+    promise = named["segments"][1]["facts"]["you_may_mention_one_or_two"]
+    assert named["segments"][0]["title"] not in promise
