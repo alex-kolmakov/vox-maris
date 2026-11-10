@@ -72,7 +72,7 @@ def chunk_name(index: int) -> str:
 
 class FindSounds(Tool[FindInput, FindOutput]):
     name = "find_sounds"
-    version = "3"
+    version = "5"
     input_model = FindInput
     output_model = FindOutput
     timeout_s = 900.0

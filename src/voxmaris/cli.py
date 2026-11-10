@@ -70,6 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             python=args.media_python,
             worker=str(WORKERS / "narrate.py"),
             whales_worker=str(WORKERS / "whales.py"),
+            similar_worker=str(WORKERS / "similar.py"),
             voice=args.voice,
             title=args.title or args.id,
             script_from=args.script_from or "",

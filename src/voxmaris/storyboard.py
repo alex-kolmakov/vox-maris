@@ -45,6 +45,9 @@ SPED_UP = "sped up"
 REPEAT_WORDS = 4
 REPEAT_SEGMENTS = 5
 REG = registry().detectors
+RULES = registry().selection
+BIOLOGICAL_ID = "biological_call"
+BIOLOGICAL = REG[BIOLOGICAL_ID].spoken
 SHRIMP_ID, HUMPBACK_ID, VESSEL_ID = "snapping_shrimp", "humpback", "vessel"
 SHRIMP, HUMPBACK, VESSEL = REG[SHRIMP_ID].spoken, REG[HUMPBACK_ID].spoken, REG[VESSEL_ID].spoken
 SOURCE_WORDS = {d.spoken: set(d.words) for d in REG.values()}
@@ -195,42 +198,121 @@ def _box(row: dict[str, Any]) -> dict[str, float]:
     return {k: float(row[k]) for k in ("t0", "t1", "f_lo", "f_hi")}
 
 
-def pick_closeups(
-    section: Section, clear: list[dict[str, Any]], percussive: list[dict[str, Any]],
-    every: list[dict[str, Any]], shrimp: bool = False,
-) -> list[dict[str, Any]]:  # fmt: skip
-    """Up to three per section: the clearest distinct sounds, then a group of short bursts."""
-    inside = lambda row: section.start_s <= row["t0"] < section.end_s  # noqa: E731
-    candidates = sorted(filter(inside, clear), key=lambda s: s["peak_db"], reverse=True)
-    picked: list[dict[str, Any]] = []
-    reasons: list[str] = []
-    for row in candidates:
-        if len(picked) == MAX_CLOSEUPS - 1:
-            break
-        if _is_distinct(row, picked):
-            picked.append(row)
-            reasons.append("one of the clearest, most distinct sounds in this section")
-    if not picked:
-        loud = [s for s in filter(inside, every) if 0.4 <= s["t1"] - s["t0"] <= 30]
-        for row in sorted(loud, key=lambda s: s["peak_db"], reverse=True)[:1]:
-            picked.append(row)
-            reasons.append("the loudest sound here, though it did not pass the clear-sound test")
-    plans = [
-        {
-            "label": "sound",
-            "examples": [_box(e) for e in _similar_examples(row, list(filter(inside, clear)))],
-            "why": why,
-            "prominence": _prominence(row["peak_db"]),
-            "character": _character(row),
-            **_commonness(row, every, section),
-        }
-        for row, why in zip(picked, reasons, strict=True)
-    ]
+def contour_kind(row: dict[str, Any]) -> str | None:
+    """Whistle or trill, from how smoothly and how far the pitch moves. A subjective rule."""
+    contour = row.get("contour")
+    if (
+        not contour
+        or row.get("scale") != RULES.contour_scale
+        or contour["rough_share"] > RULES.contour_max_rough_share
+        or contour["tonal_db"] < RULES.contour_min_tonal_db
+    ):
+        return None
+    if (
+        contour["reversals"] >= RULES.trill_min_reversals
+        and contour["range_octaves"] >= RULES.trill_min_range_octaves
+    ):
+        return "trill"
+    return "whistle" if contour["range_octaves"] >= RULES.whistle_min_range_octaves else None
+
+
+def confident_repeats(row: dict[str, Any], pool: list[dict[str, Any]]) -> int:
+    """How many other sounds tightly match in pitch and length, spaced apart in time."""
+    length = max(row["t1"] - row["t0"], 0.02)
+    matches = sorted(
+        other["t0"]
+        for other in pool
+        if other is not row
+        and abs(np.log2(_centre(other) / _centre(row))) <= RULES.repeat_pitch_octaves
+        and abs(np.log2(max(other["t1"] - other["t0"], 0.02) / length))
+        <= np.log2(RULES.repeat_length_ratio)
+        and abs(other["t0"] - row["t0"]) >= RULES.repeat_min_gap_s
+    )
+    count, last = 0, float("-inf")
+    for when in matches:
+        if when - last >= RULES.repeat_min_gap_s:
+            count += 1
+            last = when
+    return count
+
+
+def showable(row: dict[str, Any], pool: list[dict[str, Any]]) -> bool:
+    """Short one-off sounds are not shown unless they clearly recur."""
+    if row["t1"] - row["t0"] >= RULES.short_sound_s:
+        return True
+    return repeat_count(row, pool) >= RULES.short_min_repeats
+
+
+def repeat_count(row: dict[str, Any], pool: list[dict[str, Any]]) -> int:
+    """The model's count when it has checked this sound, otherwise the looser pitch-length count."""
+    confirmed = row.get("confirmed_repeats")
+    return int(confirmed) if confirmed is not None else confident_repeats(row, pool)
+
+
+def repeat_candidates(
+    sections: list[Section],
+    clear: list[dict[str, Any]],
+    percussive: list[dict[str, Any]],
+    every: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The short sounds worth checking, and the rows to compare each one against."""
+    pool = [*every, *percussive]
+    anchors: list[dict[str, Any]] = []
+    for section in sections:
+        for route, rank in ((clear, "peak_db"), (percussive, "score")):
+            short = [
+                r
+                for r in route
+                if section.start_s <= r["t0"] < section.end_s
+                and r["t1"] - r["t0"] < RULES.short_sound_s
+            ]
+            short.sort(key=lambda r: r[rank], reverse=True)
+            anchors += short[: RULES.repeat_candidates_per_section]
+    boxes: list[dict[str, Any]] = []
+    index: dict[tuple[float, float, float], int] = {}
+
+    def position(row: dict[str, Any]) -> int:
+        key = (round(row["t0"], 3), round(row["f_lo"], 1), round(row["f_hi"], 1))
+        if key not in index:
+            index[key] = len(boxes)
+            boxes.append(_box(row))
+        return index[key]
+
+    groups: list[dict[str, Any]] = []
+    for anchor in anchors:
+        length = max(anchor["t1"] - anchor["t0"], 0.02)
+        alike = sorted(
+            (
+                other
+                for other in pool
+                if other is not anchor
+                and abs(np.log2(_centre(other) / _centre(anchor))) <= RULES.repeat_pitch_octaves
+                and abs(np.log2(max(other["t1"] - other["t0"], 0.02) / length))
+                <= np.log2(RULES.repeat_length_ratio)
+                and abs(other["t0"] - anchor["t0"]) >= RULES.repeat_min_gap_s
+            ),
+            key=lambda r: r["peak_db"],
+            reverse=True,
+        )[: RULES.repeat_pool_per_candidate]
+        groups.append({"anchor": position(anchor), "others": [position(o) for o in alike]})
+    return anchors, boxes, groups
+
+
+def _same_moment(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    a, b = first["examples"][0], second["examples"][0]
+    return bool(a["t0"] < b["t1"] and b["t0"] < a["t1"])
+
+
+def _burst_closeup(
+    section: Section, percussive: list[dict[str, Any]], pool: list[dict[str, Any]], shrimp: bool
+) -> dict[str, Any] | None:
     bursts_all = percussive
+    inside = lambda row: section.start_s <= row["t0"] < section.end_s  # noqa: E731
     bursts = sorted(filter(inside, percussive), key=lambda s: s["score"], reverse=True)
     if shrimp:
         floor = REG[SHRIMP_ID].min_closeup_hz or 0.0
         bursts = [b for b in bursts if b["f_lo"] >= floor]
+    bursts = [b for b in bursts if showable(b, pool)]
     if bursts:
         same_band = [b for b in bursts if abs(b["band"] - bursts[0]["band"]) <= 1]
         chosen: list[dict[str, Any]] = []
@@ -239,18 +321,68 @@ def pick_closeups(
                 chosen.append(burst)
             if len(chosen) == MAX_EXAMPLES:
                 break
-        plans.append(
-            {
-                "label": SHRIMP_ID if shrimp else "click",
-                "examples": [_box(c) for c in chosen],
-                "why": "a clear snap from a section full of them"
-                if shrimp
-                else "the most prominent short burst in this section",
-                "prominence": _prominence(bursts[0]["peak_db"]),
-                "character": None,
-                **_commonness(bursts[0], bursts_all, section),
-            }
-        )
+        return {
+            "label": SHRIMP_ID if shrimp else "click",
+            "repeats": repeat_count(bursts[0], pool),
+            "examples": [_box(c) for c in chosen],
+            "why": "a clear snap from a section full of them"
+            if shrimp
+            else "the most prominent short burst in this section",
+            "prominence": _prominence(bursts[0]["peak_db"]),
+            "character": None,
+            **_commonness(bursts[0], bursts_all, section),
+        }
+    return None
+
+
+def pick_closeups(
+    section: Section, clear: list[dict[str, Any]], percussive: list[dict[str, Any]],
+    every: list[dict[str, Any]], shrimp: bool = False,
+) -> list[dict[str, Any]]:  # fmt: skip
+    """Up to three per section: the clearest distinct sounds, then a group of short bursts."""
+    inside = lambda row: section.start_s <= row["t0"] < section.end_s  # noqa: E731
+    pool = [*every, *percussive]
+    candidates = [
+        row
+        for row in sorted(filter(inside, clear), key=lambda s: s["peak_db"], reverse=True)
+        if showable(row, pool)
+    ]
+    picked: list[dict[str, Any]] = []
+    reasons: list[str] = []
+    for row in candidates:
+        if len(picked) == RULES.biological_closeups_per_section:
+            break
+        if contour_kind(row) and _is_distinct(row, picked):
+            picked.append(row)
+            reasons.append(f"a smooth {contour_kind(row)}, moving in pitch")
+    for row in candidates:
+        if len(picked) == MAX_CLOSEUPS - 1:
+            break
+        if row not in picked and _is_distinct(row, picked):
+            picked.append(row)
+            reasons.append("one of the clearest, most distinct sounds in this section")
+    if not picked:
+        loud = [
+            s for s in filter(inside, every) if 0.4 <= s["t1"] - s["t0"] <= 30 and showable(s, pool)
+        ]
+        for row in sorted(loud, key=lambda s: s["peak_db"], reverse=True)[:1]:
+            picked.append(row)
+            reasons.append("the loudest sound here, though it did not pass the clear-sound test")
+    plans: list[dict[str, Any]] = [
+        {
+            "label": BIOLOGICAL_ID if contour_kind(row) else "sound",
+            "contour": contour_kind(row),
+            "examples": [_box(e) for e in _similar_examples(row, list(filter(inside, clear)))],
+            "why": why,
+            "prominence": _prominence(row["peak_db"]),
+            "character": _character(row),
+            **_commonness(row, every, section),
+        }
+        for row, why in zip(picked, reasons, strict=True)
+    ]
+    burst_plan = _burst_closeup(section, percussive, pool, shrimp)
+    if burst_plan:
+        plans.append(burst_plan)
     return plans[:MAX_CLOSEUPS]
 
 
@@ -287,7 +419,13 @@ def build_plan(
             )
             if item and (allowed is None or REG[item["label"]].spoken in allowed)
         ]
-        chosen = [*known, *[p for p in picks if p["label"] != SHRIMP_ID]][:MAX_CLOSEUPS]
+        biological = [
+            p
+            for p in picks
+            if p["label"] == BIOLOGICAL_ID and not any(_same_moment(p, item) for item in known)
+        ]
+        rest = [p for p in picks if p["label"] not in {SHRIMP_ID, BIOLOGICAL_ID}]
+        chosen = [*biological, *known, *rest][:MAX_CLOSEUPS]
         for k, closeup in enumerate(chosen, start=1):
             segments.append(
                 {
@@ -509,6 +647,12 @@ def attribute(
         ]
         if any(a < section.end_s and b > section.start_s for a, b, _ in passages or []):
             here.append(VESSEL)
+        if any(
+            section.start_s <= row["t0"] < section.end_s and row.get("clear") and contour_kind(row)
+            for chunk in found
+            for row in chunk.get("sounds", [])
+        ):
+            here.append(BIOLOGICAL)
         names.append(here)
     return names
 
@@ -587,6 +731,10 @@ def _closeup_fact(item: dict[str, Any], say_sped_up: bool) -> dict[str, Any]:
         fact["where_they_are"] = item["where_they_are"]
     if item.get("character"):
         fact["shape"] = item["character"]
+    if item.get("contour"):
+        fact["sounds_like"] = f"a {item['contour']}: smooth, and moving in pitch"
+    if item.get("repeats"):
+        fact["repeats_through_the_recording"] = count_words(int(item["repeats"]))
     if item["label"] in REG:
         fact["how_we_know"] = REG[item["label"]].how_we_know
         fact["claim"] = REG[item["label"]].claim

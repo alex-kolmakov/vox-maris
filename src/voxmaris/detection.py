@@ -46,6 +46,12 @@ BAND_MAX_S = 3.0
 BAND_GAP_S = 0.05
 BAND_KEEP_PER_CHUNK = 300
 BAND_CONSIDER_PER_CHUNK = 2000
+CONTOUR_RESOLUTION = 0.03
+CONTOUR_MAX_WINDOW_S = 0.05
+CONTOUR_MIN_FRAMES = 12
+CONTOUR_JUMP_OCTAVES = 1 / 6
+CONTOUR_SMOOTH_S = 0.03
+CONTOUR_TURN_OCTAVES = 0.05
 CRACKLE_MIN_RATE = 8000
 CRACKLE_WINDOW_S = 10.0
 CRACKLE_WINDOWS = 10
@@ -307,6 +313,56 @@ def measures(
     }
 
 
+def _interpolated_ridge(
+    power: NDArray[np.float64], freqs: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Peak pitch per frame in octaves, refined between bins so slow glides read as smooth."""
+    peaks = power.argmax(axis=0)
+    inner = np.clip(peaks, 1, power.shape[0] - 2)
+    frames = np.arange(power.shape[1])
+    left = np.log(power[inner - 1, frames] + _EPS)
+    centre = np.log(power[inner, frames] + _EPS)
+    right = np.log(power[inner + 1, frames] + _EPS)
+    denominator = left - 2 * centre + right
+    offset = np.where(denominator != 0, 0.5 * (left - right) / denominator, 0.0)
+    position = inner + np.clip(offset, -0.5, 0.5)
+    return np.log2(np.interp(position, np.arange(len(freqs)), freqs))
+
+
+def pitch_contour(
+    x: Audio, rate: float, t0: float, t1: float, lo: float, hi: float
+) -> dict[str, float] | None:
+    """Follow the strongest pitch: does it hold a clean line, and how does it move?"""
+    wanted = rate / (CONTOUR_RESOLUTION * max(np.sqrt(lo * hi), 50.0))
+    nfft = int(np.clip(_power_of_two(wanted), 256, _power_of_two(rate * CONTOUR_MAX_WINDOW_S)))
+    piece = x[max(0, int(t0 * rate)) : int(t1 * rate)]
+    if len(piece) < 2 * nfft:
+        return None
+    hop = max(1, nfft // 8)
+    f, _, power = signal.spectrogram(piece, rate, nperseg=nfft, noverlap=nfft - hop)
+    band = (f >= lo) & (f <= hi)
+    if band.sum() < 3 or power.shape[1] < CONTOUR_MIN_FRAMES:
+        return None
+    inside = power[band]
+    ridge = _interpolated_ridge(inside, f[band])
+    prominence = 10 * np.log10(inside.max(axis=0) / (np.median(inside, axis=0) + _EPS) + _EPS)
+    steps = np.abs(np.diff(ridge))
+    seconds_per_frame = hop / rate
+    smoothed = ndimage.uniform_filter1d(
+        ndimage.median_filter(ridge, size=5, mode="nearest"),
+        size=max(3, round(CONTOUR_SMOOTH_S / seconds_per_frame)),
+        mode="nearest",
+    )
+    highs = signal.find_peaks(smoothed, prominence=CONTOUR_TURN_OCTAVES)[0]
+    lows = signal.find_peaks(-smoothed, prominence=CONTOUR_TURN_OCTAVES)[0]
+    return {
+        "range_octaves": float(np.percentile(smoothed, 95) - np.percentile(smoothed, 5)),
+        "rough_share": float(np.mean(steps > CONTOUR_JUMP_OCTAVES)),
+        "tonal_db": float(np.median(prominence)),
+        "reversals": float(len(highs) + len(lows)),
+    }
+
+
 def clear_verdict(  # noqa: PLR0911  (one exit per named reason)
     x: Audio, rate: float, sound: Patch, overlaps: int, scale: Scale
 ) -> str | None:
@@ -488,6 +544,7 @@ def analyse_chunk(
         row: dict[str, Any] = {**asdict(sound), "clear": reason is None, "drop_reason": reason}
         if reason is None:
             row["measures"] = measures(x, rate, sound.t0, sound.t1, sound.f_lo, sound.f_hi)
+            row["contour"] = pitch_contour(x, rate, sound.t0, sound.t1, sound.f_lo, sound.f_hi)
         results.append(row)
     percussive = find_percussive(x, rate, floors)
     funnel["percussive"] = len(percussive)

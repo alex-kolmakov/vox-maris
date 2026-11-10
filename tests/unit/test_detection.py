@@ -211,3 +211,53 @@ def test_crackle_stats_tell_clicks_from_noise() -> None:
 
 def test_crackle_needs_enough_bandwidth() -> None:
     assert detection.crackle_stats(background(30, 4000), 4000) is None
+
+
+def _contour(samples: detection.Audio, rate: int) -> dict[str, float]:
+    result = detection.pitch_contour(samples, rate, 0.0, len(samples) / rate, 300.0, 4000.0)
+    assert result is not None
+    return result
+
+
+def sweep(rate: int, seconds: float, start: float, end: float) -> detection.Audio:
+    t = np.arange(int(seconds * rate)) / rate
+    return np.sin(2 * np.pi * (start * t + (end - start) * t**2 / (2 * seconds)))
+
+
+def trill(
+    rate: int, seconds: float, centre: float, depth: float, per_second: float
+) -> detection.Audio:
+    t = np.arange(int(seconds * rate)) / rate
+    phase = (
+        2
+        * np.pi
+        * (centre * t - depth / (2 * np.pi * per_second) * np.cos(2 * np.pi * per_second * t))
+    )
+    return np.sin(phase)
+
+
+def test_a_whistle_is_smooth_and_moves_far() -> None:
+    result = _contour(sweep(16000, 1.5, 800, 2400), 16000)
+    assert result["range_octaves"] > 1.0
+    assert result["rough_share"] < 0.1
+
+
+def test_a_trill_turns_back_and_forth() -> None:
+    result = _contour(trill(16000, 1.5, 1500, 300, 6), 16000)
+    assert result["reversals"] >= 3
+    assert result["rough_share"] < 0.1
+
+
+def test_a_steady_tone_does_not_move() -> None:
+    result = _contour(tone(16000, 1.5, 1500.0, level=1.0), 16000)
+    assert result["range_octaves"] < 0.05
+
+
+def test_noise_has_a_jumpy_contour() -> None:
+    assert _contour(background(1.5, 16000), 16000)["rough_share"] > 0.3
+
+
+def test_too_short_a_sound_has_no_contour() -> None:
+    assert (
+        detection.pitch_contour(tone(16000, 0.02, 1000.0), 16000, 0.0, 0.02, 300.0, 4000.0) is None
+    )

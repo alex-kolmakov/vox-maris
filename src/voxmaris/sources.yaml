@@ -2,6 +2,25 @@
 # `make eval-sources`; changing one means rerunning that gate. "probably" and "possibly" are the
 # only wordings allowed.
 version: 1
+# Subjective choices about what is worth showing. These decide focus, not truth.
+selection:
+  # Smooth sounds that move in pitch are probably biological, and are shown first.
+  contour_max_rough_share: 0.1
+  contour_min_tonal_db: 12.0
+  contour_scale: MAIN
+  whistle_min_range_octaves: 0.15
+  trill_min_range_octaves: 0.1
+  trill_min_reversals: 3
+  biological_closeups_per_section: 2
+  # A sound shorter than this is shown only if it clearly repeats through the recording.
+  short_sound_s: 1.0
+  short_min_repeats: 6
+  repeat_pitch_octaves: 0.125
+  repeat_length_ratio: 1.25
+  repeat_min_gap_s: 5.0
+  repeat_similarity: 0.75
+  repeat_candidates_per_section: 20
+  repeat_pool_per_candidate: 120
 detectors:
   snapping_shrimp:
     spoken: the crackle of snapping shrimp
@@ -66,3 +85,10 @@ detectors:
     rise_db: 6.0
     min_seconds: 300.0
     floor_seconds: 3600.0
+  biological_call:
+    spoken: a call that is probably biological
+    screen: Probably biological
+    claim: probably
+    words: [biological]
+    min_rate: 1000
+    how_we_know: it is smooth and moves in pitch, the way whistles and trills do

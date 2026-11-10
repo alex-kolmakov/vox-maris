@@ -35,10 +35,31 @@ class Detector(BaseModel):
     floor_seconds: float | None = None
 
 
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    contour_max_rough_share: float
+    contour_min_tonal_db: float
+    contour_scale: str
+    whistle_min_range_octaves: float
+    trill_min_range_octaves: float
+    trill_min_reversals: int
+    biological_closeups_per_section: int
+    short_sound_s: float
+    short_min_repeats: int
+    repeat_pitch_octaves: float
+    repeat_length_ratio: float
+    repeat_min_gap_s: float
+    repeat_similarity: float
+    repeat_candidates_per_section: int
+    repeat_pool_per_candidate: int
+
+
 class Registry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     version: Literal[1]
+    selection: Selection
     detectors: dict[str, Detector] = Field(min_length=1)
 
 

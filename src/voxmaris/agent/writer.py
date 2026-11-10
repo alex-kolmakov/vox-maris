@@ -24,7 +24,7 @@ from voxmaris.store import RunStore
 from voxmaris.storyboard import script_issues, template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "6"
+PROMPT_VERSION = "7"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -57,6 +57,8 @@ Rules:
 - Use only the facts given. Never invent how something sounds, or what caused anything.
 - Use varied wording. Do not reuse a phrase from what is already written.
 - Only mention that sounds are sped up where a fact tells you to.
+- A whistle or trill is the most interesting thing in the recording: describe how its pitch
+  moves, using sounds_like, and say it is probably biological.
 - Say a source that is heard_throughout once, in the intro or outro, not in each section.
 - Short sentences. Stay within the word budget.
 """

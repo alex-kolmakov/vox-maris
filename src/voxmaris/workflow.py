@@ -40,7 +40,7 @@ from voxmaris.limits import Limits
 from voxmaris.provenance import file_sha
 from voxmaris.report import rank_sounds, selection_table
 from voxmaris.runner import Tool, ToolRunner
-from voxmaris.sections import build_minutes, find_sections, section_stats
+from voxmaris.sections import Section, build_minutes, find_sections, section_stats
 from voxmaris.sources import registry
 from voxmaris.store import RunStore
 from voxmaris.storyboard import (
@@ -52,6 +52,7 @@ from voxmaris.storyboard import (
     confirm_runs,
     find_vessel_passages,
     list_claims,
+    repeat_candidates,
     script_issues,
     template_script,
 )
@@ -72,6 +73,7 @@ from voxmaris.tools.inspect_recording import (
 from voxmaris.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
 from voxmaris.tools.narrate import Narrate, NarrateInput, NarrateOutput
 from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
+from voxmaris.tools.repeats import CountRepeats, RepeatCounts, RepeatsInput
 from voxmaris.tools.source import FingerprintInput, FingerprintSource
 from voxmaris.tools.whales import FindWhales, WhaleRuns, WhalesInput
 from voxmaris.trace import Tracer, read_events
@@ -99,6 +101,7 @@ class ToolSet:
     narrate: Tool[NarrateInput, NarrateOutput] = field(default_factory=Narrate)
     render: Tool[RenderInput, VideoReport] = field(default_factory=RenderVideo)
     whales: Tool[WhalesInput, WhaleRuns] = field(default_factory=FindWhales)
+    repeats: Tool[RepeatsInput, RepeatCounts] = field(default_factory=CountRepeats)
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,7 @@ class MediaConfig:
     voice: str
     title: str
     whales_worker: str = ""
+    similar_worker: str = ""
     script_from: str = ""
     manifest: dict[str, Any] = field(default_factory=dict)
 
@@ -285,6 +289,38 @@ def _whale_runs(
         return {}
 
 
+def _confirm_repeats(
+    deps: _Deps,
+    media: MediaConfig,
+    source: SourceRef,
+    sections: list[Section],
+    clear: list[dict[str, Any]],
+    percussive: list[dict[str, Any]],
+    every: list[dict[str, Any]],
+) -> None:
+    """Mark short sounds with how many others a model finds alike. No answer means not shown."""
+    anchors, boxes, groups = repeat_candidates(sections, clear, percussive, every)
+    if not anchors:
+        return
+    inp = RepeatsInput(
+        source=source,
+        boxes=boxes,
+        groups=groups,
+        bar=registry().selection.repeat_similarity,
+        python=media.python,
+        worker=media.similar_worker,
+    )
+    try:
+        with deps.tracer.span(SpanKind.STEP, "count_repeats"):
+            counts = deps.runner.call(deps.tools.repeats, inp).counts
+    except RunStopError:
+        raise
+    except PermanentError:
+        counts = [0] * len(anchors)
+    for row, count in zip(anchors, counts, strict=True):
+        row["confirmed_repeats"] = count
+
+
 def _make_video(
     deps: _Deps,
     found: list[dict[str, Any]],
@@ -306,6 +342,7 @@ def _make_video(
     every = [row for chunk in found for row in chunk["sounds"]]
     runs = confirm_runs(_whale_runs(deps, source, report, media), every)
     passages = find_vessel_passages(found)
+    _confirm_repeats(deps, media, source, sections, clear, percussive, every)
     names = attribute(sections, found, runs, passages)
     decision = _deliberate(deps, list_claims(sections, names, report.duration_s))
     names = apply_decision(names, decision.drop)

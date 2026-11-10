@@ -129,10 +129,13 @@ def test_long_sounds_stand_alone() -> None:
 
 
 def test_bursts_get_their_own_closeup_of_similar_examples() -> None:
-    bursts = [burst(10, 50), burst(100, 40), burst(200, 30, band=9)]
+    bursts = [burst(10.0 + 90 * i, 50 - i) for i in range(6)] + [
+        burst(560, 30, band=9),
+        burst(590, 29),
+    ]
     picks = storyboard.pick_closeups(SECTION, [], bursts, [])
     assert picks[-1]["label"] == "click"
-    assert [e["t0"] for e in picks[-1]["examples"]] == [10, 100]
+    assert [e["t0"] for e in picks[-1]["examples"]][:2] == [10, 100]
 
 
 def test_fallback_uses_the_loudest_sound_and_says_so() -> None:
@@ -408,8 +411,11 @@ def test_vessel_must_be_hedged_in_the_script() -> None:
 
 
 def test_shrimp_sections_show_high_snaps_labelled() -> None:
-    low, high = {**burst(10, 50, band=1), "f_lo": 300.0}, {**burst(90, 20, band=9), "f_lo": 3000.0}
-    picks = storyboard.pick_closeups(SECTION, [], [low, high], [], shrimp=True)
+    low = {**burst(10, 50, band=1), "f_lo": 300.0}
+    high = [
+        {**burst(90.0 + 70 * i, 20 - i, band=9), "f_lo": 3000.0, "f_hi": 3600.0} for i in range(7)
+    ]
+    picks = storyboard.pick_closeups(SECTION, [], [low, *high], [], shrimp=True)
     assert picks[-1]["label"] == "snapping_shrimp"
     assert picks[-1]["examples"][0]["t0"] == 90
 
@@ -504,3 +510,128 @@ def test_template_hedges_named_sounds() -> None:
     facts = storyboard.build_facts(plan, 0, 0, None, [[storyboard.VESSEL]])
     script = storyboard.template_script(plan, facts)
     assert script["s1_1"].startswith("Possibly a passing vessel")
+
+
+def contoured(
+    t0: float, rough: float, spread: float, turns: float = 0, tonal: float = 25.0, **kw: Any
+) -> dict[str, Any]:
+    return {
+        **sound(t0, **kw),
+        "clear": True,
+        "contour": {
+            "rough_share": rough,
+            "range_octaves": spread,
+            "reversals": turns,
+            "tonal_db": tonal,
+        },
+    }
+
+
+def test_smooth_moving_sounds_are_whistles_or_trills() -> None:
+    assert storyboard.contour_kind(contoured(0, 0.01, 0.8)) == "whistle"
+    assert storyboard.contour_kind(contoured(0, 0.01, 0.3, 5)) == "trill"
+    assert storyboard.contour_kind(contoured(0, 0.4, 0.8)) is None
+    assert storyboard.contour_kind(contoured(0, 0.01, 0.02)) is None
+    assert storyboard.contour_kind(sound(0)) is None
+    assert storyboard.contour_kind(contoured(0, 0.01, 0.8, tonal=3.0)) is None
+    low = {**contoured(0, 0.01, 0.8), "scale": "LF"}
+    assert storyboard.contour_kind(low) is None
+
+
+def test_biological_sounds_are_picked_before_louder_ones() -> None:
+    loud = sound(10, peak=60, length=2.0)
+    quiet = contoured(200, 0.01, 0.8, peak=25, lo=2000, hi=3000, length=2.0)
+    picks = storyboard.pick_closeups(SECTION, [loud, quiet], [], [loud, quiet])
+    assert picks[0]["label"] == storyboard.BIOLOGICAL_ID
+    assert picks[0]["contour"] == "whistle"
+
+
+def test_biological_comes_before_named_sources_in_the_plan() -> None:
+    quiet = contoured(200, 0.01, 0.8, peak=25, lo=2000, hi=3000, length=2.0)
+    names = [[storyboard.VESSEL, storyboard.BIOLOGICAL]]
+    plan = storyboard.build_plan(
+        [SECTION], [quiet], [], [quiet], 600.0, {}, ((100.0, 500.0, 300.0),), names
+    )
+    labels = [s["label"] for s in plan["segments"] if s["kind"] == "closeup"]
+    assert labels[:2] == [storyboard.BIOLOGICAL_ID, "vessel"]
+
+
+def test_biological_sounds_are_claimed_for_their_section() -> None:
+    found = [{"start_s": 0.0, "crackle": None, "sounds": [contoured(100, 0.01, 0.8)]}]
+    assert storyboard.BIOLOGICAL in storyboard.attribute([SECTION], found, {})[0]
+
+
+def short(t0: float, lo: float = 500, hi: float = 700) -> dict[str, Any]:
+    return sound(t0, lo=lo, hi=hi, length=0.3)
+
+
+def test_a_one_off_short_sound_is_not_showable() -> None:
+    row = short(10)
+    assert not storyboard.showable(row, [row])
+
+
+def test_long_sounds_need_no_repeats() -> None:
+    row = sound(10, length=1.5)
+    assert storyboard.showable(row, [row])
+
+
+def test_short_sounds_show_once_confidently_repeated() -> None:
+    row = short(10)
+    pool = [row, *[short(10 + 20 * i) for i in range(1, 7)]]
+    assert storyboard.confident_repeats(row, pool) == 6
+    assert storyboard.showable(row, pool)
+
+
+def test_five_repeats_is_not_enough() -> None:
+    row = short(10)
+    pool = [row, *[short(10 + 20 * i) for i in range(1, 6)]]
+    assert not storyboard.showable(row, pool)
+
+
+def test_repeats_must_match_in_pitch_and_be_separate_in_time() -> None:
+    row = short(10)
+    wrong_pitch = [short(10 + 20 * i, lo=2000, hi=2600) for i in range(1, 9)]
+    burst_of_echoes = [short(11 + 0.5 * i) for i in range(1, 9)]
+    assert storyboard.confident_repeats(row, [row, *wrong_pitch]) == 0
+    assert storyboard.confident_repeats(row, [row, *burst_of_echoes]) <= 1
+
+
+def test_repeated_bursts_are_shown_and_one_offs_are_not() -> None:
+    bursts = [{**burst(10.0 + 20 * i, 50 - i), "t1": 10.3 + 20 * i, "band": 3} for i in range(8)]
+    assert storyboard.pick_closeups(SECTION, [], bursts, [])[-1]["label"] == "click"
+    assert storyboard.pick_closeups(SECTION, [], bursts[:2], []) == []
+
+
+def test_a_model_count_overrides_the_looser_match() -> None:
+    row = {**short(10), "confirmed_repeats": 2}
+    pool = [row, *[short(10 + 20 * i) for i in range(1, 9)]]
+    assert not storyboard.showable(row, pool)
+    assert storyboard.showable({**row, "confirmed_repeats": 7}, pool)
+
+
+def test_candidates_compare_only_like_with_like() -> None:
+    anchor, twin, other = short(10), short(40), short(70, lo=3000, hi=3500)
+    anchors, boxes, groups = storyboard.repeat_candidates(
+        [SECTION], [anchor], [], [anchor, twin, other]
+    )
+    assert anchors == [anchor]
+    assert len(groups) == 1
+    assert len(groups[0]["others"]) == 1
+    assert boxes[groups[0]["others"][0]]["t0"] == 40
+
+
+def test_named_and_biological_never_show_the_same_moment_twice() -> None:
+    song = contoured(110, 0.01, 0.8, peak=30, length=2.0, lo=500, hi=900)
+    plan = storyboard.build_plan(
+        [SECTION], [song], [], [song], 600.0, {"humpback": [(100.0, 150.0)]}
+    )
+    labels = [s["label"] for s in plan["segments"] if s["kind"] == "closeup"]
+    assert labels.count("humpback") == 1
+    assert storyboard.BIOLOGICAL_ID not in labels
+
+
+def test_short_clear_sounds_are_checked_even_when_bursts_are_plentiful() -> None:
+    clear_short = short(10)
+    bursts = [{**burst(20.0 + i, 90 - i), "t1": 20.05 + i} for i in range(40)]
+    anchors, _, _ = storyboard.repeat_candidates([SECTION], [clear_short], bursts, [clear_short])
+    assert clear_short in anchors
