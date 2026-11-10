@@ -36,7 +36,12 @@ from voxmaris.storyboard import (
 )
 
 MAX_ACTS = 5
+HOOK_FACTS = {"pitch", "pitch_compared", "length", "length_compared", "sounds_like"}
+COMPARISONS = ("pitch_compared", "length_compared")
+MAX_COMPARED_BEATS = 2
 LISTEN_LEAD_S = 1.0
+AUDIBLE_BONUS = 30.0
+POSSIBLY_PENALTY = 10.0
 SCORE = {
     "named": 100.0,
     "biological": 80.0,
@@ -90,7 +95,14 @@ class Find:
     score: float
     label: str
     facts: dict[str, Any] = field(default_factory=dict)
-    dots: list[float] = field(default_factory=list)
+    dots: list[tuple[float, float]] = field(default_factory=list)
+    teaser: str = ""
+    dot_count: int = 0
+
+    @property
+    def tease(self) -> str:
+        """What the viewer is promised before the answer: never the name itself."""
+        return self.teaser or self.title
 
 
 def _sound_facts(row: dict[str, Any]) -> dict[str, Any]:
@@ -105,11 +117,23 @@ def _sound_facts(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _audible_bonus(row: dict[str, float]) -> float:
-    return 15.0 if row["f_hi"] >= PRIORITY_AUDIBLE_HZ else 0.0
+    """Low sounds have to be sped up to be heard, which makes them weaker on screen."""
+    return AUDIBLE_BONUS if row["f_hi"] >= PRIORITY_AUDIBLE_HZ else 0.0
 
 
-def _similar_times(row: dict[str, Any], pool: list[dict[str, Any]]) -> list[float]:
-    return sorted(r["t0"] for r in _similar_in(row, pool))[:MAX_DOTS]
+def _similar_points(
+    row: dict[str, Any], pool: list[dict[str, Any]]
+) -> tuple[list[tuple[float, float]], int]:
+    alike = sorted(_similar_in(row, pool), key=lambda r: r["t0"])
+    step = max(1, len(alike) // MAX_DOTS)
+    return [(r["t0"], _centre(r)) for r in alike[::step]], len(alike)
+
+
+def _teaser(row: dict[str, Any], noun: str) -> str:
+    centre, length = _centre(row), row["t1"] - row["t0"]
+    size = "short" if length < 1.0 else "long" if length > 4.0 else ""
+    words = ", ".join(w for w in (pitch_word(centre), size) if w)
+    return f"A {words} {noun}"
 
 
 def _examples(row: dict[str, Any], clear: list[dict[str, Any]]) -> list[dict[str, float]]:
@@ -139,7 +163,9 @@ def _named_finds(
                 "named",
                 detector.spoken.capitalize(),
                 _examples(row, inside),
-                SCORE["named"] + (detector.claim == "probably") * 20 + _audible_bonus(row),
+                SCORE["named"]
+                - (detector.claim == "possibly") * POSSIBLY_PENALTY
+                + _audible_bonus(row),
                 key,
                 {
                     **_sound_facts(row),
@@ -148,6 +174,7 @@ def _named_finds(
                     "how_we_know": detector.how_we_know,
                     "stretches_found": count_words(len(items)),
                 },
+                teaser=_teaser(row, "call" if detector.claim == "probably" else "pulse"),
             )
         )
     return finds
@@ -174,7 +201,9 @@ def _biological_finds(clear: list[dict[str, Any]], pool: list[dict[str, Any]]) -
                 "claim": "probably",
                 "others_like_it": count_words(len(calls) - 1),
             },
-            [r["t0"] for r in calls[:MAX_DOTS]],
+            [(r["t0"], _centre(r)) for r in calls[:MAX_DOTS]],
+            teaser=_teaser(row, "sliding call" if kind == "whistle" else "trilling call"),
+            dot_count=len(calls),
         )
     ]
 
@@ -191,7 +220,7 @@ def _mystery_finds(
     if not short:
         return []
     row = max(short, key=lambda r: (repeat_count(r, pool), r["peak_db"]))
-    times = _similar_times(row, pool)
+    points, total = _similar_points(row, pool)
     return [
         Find(
             "mystery",
@@ -207,10 +236,11 @@ def _mystery_finds(
             "mystery",
             {
                 **_sound_facts(row),
-                "times_it_repeats": count_words(repeat_count(row, pool)),
+                "similar_sounds_in_the_recording": count_words(total),
                 "where": "scattered through the whole recording",
             },
-            times,
+            points,
+            dot_count=total,
         )
     ]
 
@@ -339,7 +369,13 @@ def _act_segments(number: int, find: Find, next_title: str | None) -> list[dict[
     next_facts = {"next_part_is_about": next_title} if next_title else {}
     if find.kind in ("named", "biological"):
         beats: list[dict[str, Any]] = [
-            {"id": f"{prefix}_listen", "kind": "listen", "words": 0, "clip": find.examples[0]},
+            {
+                "id": f"{prefix}_listen",
+                "kind": "listen",
+                "words": 0,
+                "clip": find.examples[0],
+                "tease": find.tease,
+            },
             {
                 "id": f"{prefix}_reveal",
                 "kind": "reveal",
@@ -399,6 +435,7 @@ def _act_segments(number: int, find: Find, next_title: str | None) -> list[dict[
                 "words": WORDS["dots"],
                 "clip": find.examples[0],
                 "dots": find.dots,
+                "dot_count": find.dot_count,
                 "facts": find.facts,
             },
             {
@@ -437,17 +474,18 @@ def build_story(
     hook = max(audible or finds, key=lambda f: f.score)
     acts = _ordered_acts(finds, hook)
     hook_clip = hook.examples[0]
-    teasers = [act.title for act in acts]
+    teasers = [act.tease for act in acts]
     segments: list[dict[str, Any]] = [
         {
             "id": "o_hook",
             "kind": "hook",
             "words": WORDS["hook"],
             "clip": hook_clip,
-            "title": hook.title,
+            "title": hook.tease,
             "label": hook.label,
             "facts": {
-                **hook.facts,
+                **{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},
+                "the_answer_comes_at_the_end": True,
                 "recording_length": span_words(total_s),
                 "total_sounds_found": count_words(clear_count + percussive_count),
             },
@@ -457,7 +495,7 @@ def build_story(
             "kind": "promise",
             "words": WORDS["promise"],
             "teasers": teasers,
-            "facts": {"parts_ahead": teasers},
+            "facts": {"how_many_parts": count_words(len(teasers)), "do_not_read_the_list": True},
         },
         {
             "id": "o_map",
@@ -468,7 +506,7 @@ def build_story(
     ]
     chapters = [{"title": "Listen", "segment": "o_hook"}]
     for number, act in enumerate(acts, start=1):
-        following = acts[number].title if number < len(acts) else None
+        following = acts[number].tease if number < len(acts) else None
         beats = _act_segments(number, act, following)
         chapters.append({"title": act.title, "segment": beats[0]["id"]})
         segments += beats
@@ -482,7 +520,11 @@ def build_story(
             "kind": "close",
             "words": WORDS["close"],
             "clip": hook_clip,
-            "facts": {"opening_sound": hook.title, "limits": limits},
+            "facts": {
+                "opening_sound_was": hook.facts.get("source", hook.tease),
+                "claim": hook.facts.get("claim", ""),
+                "limits": limits,
+            },
         },
         {
             "id": "e_cta",
@@ -521,18 +563,17 @@ def _quiet_find(sections: list[Section], total_s: float) -> Find:
 
 def build_story_facts(plan: dict[str, Any]) -> dict[str, Any]:
     """What the writer may say, beat by beat, in words only."""
-    words_of = {
-        s["id"]: {
-            "kind": s["kind"],
-            **{
-                k: v
-                for k, v in s.get("facts", {}).items()
-                if not isinstance(v, list) or k == "parts_ahead"
-            },
-        }
-        for s in plan["segments"]
-        if s["words"]
-    }
+    words_of: dict[str, dict[str, Any]] = {}
+    compared = 0
+    for segment in plan["segments"]:
+        if not segment["words"]:
+            continue
+        beat = {k: v for k, v in segment.get("facts", {}).items() if not isinstance(v, list)}
+        if any(k in beat for k in COMPARISONS):
+            compared += 1
+            if compared > MAX_COMPARED_BEATS:
+                beat = {k: v for k, v in beat.items() if k not in COMPARISONS}
+        words_of[segment["id"]] = {"kind": segment["kind"], **beat}
     allowed = sorted(
         {w for s in plan["segments"] if s.get("label") in REG for w in REG[s["label"]].words}
     )
@@ -555,18 +596,18 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
     claim = f"{beat['claim'].capitalize()} " if beat.get("claim") else ""
     source = beat.get("source", "")
     lines = {
-        "hook": f"{claim}{source or 'a sound'}, {beat.get('pitch_compared', 'somewhere in the water')}. Picked from {beat.get('recording_length', 'a long recording')} of listening.",
-        "promise": "Here is what is hidden in this recording.",
+        "hook": f"One sound, {beat.get('pitch_compared', 'somewhere in the water')}, picked from {beat.get('recording_length', 'a long recording')} of listening. What made it?",
+        "promise": f"There are {beat.get('how_many_parts', 'a few')} things hidden in this recording.",
         "map": f"This is the whole recording in one picture: {beat.get('recording_length', '')}, in {beat.get('parts', '')} parts.",
         "reveal": f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
         "examples": "Here are a few more that sound alike.",
         "scene": f"{claim}{source}: it runs through all of this recording.",
         "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}.",
-        "dots": f"This short sound comes back {beat.get('times_it_repeats', 'many')} times.",
+        "dots": f"Sounds alike in pitch and length turn up {beat.get('similar_sounds_in_the_recording', 'many')} times.",
         "game": "Are these the same sound?",
         "game_answer": "They match closely, though that does not prove one source.",
         "rise": f"{claim}{source}, lasting {beat.get('lasts', 'minutes')}.",
-        "close": f"Back to where we started: {beat.get('opening_sound', 'that sound')}. {beat.get('limits', '')}",
+        "close": f"Back to where we started: {beat.get('claim', '')} {beat.get('opening_sound_was', 'that sound')}. {beat.get('limits', '')}",
         "cta": f"All {beat.get('sounds_on_the_page', 'of the')} sounds are on the page. Listen, and mark what you hear.",
     }
     return lines[kind]

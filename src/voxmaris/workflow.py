@@ -162,6 +162,7 @@ class _Outcome:
     narration_lowest_recall: float | None = None
     claims: tuple[str, ...] = ()
     claims_dropped: tuple[str, ...] = ()
+    video_warnings: tuple[str, ...] = ()
 
 
 def admit(path: Path, limits: Limits) -> tuple[Finding | None, FingerprintInput | None]:
@@ -444,6 +445,7 @@ def _make_video(  # noqa: PLR0915  (one straight line through the stages)
         ).encode(),
     )
     outcome.video_seconds = video.duration_s
+    outcome.video_warnings = tuple(video.warnings)
     outcome.artifacts = (*outcome.artifacts, outcome.video)
 
 
@@ -672,6 +674,7 @@ def run_recording(
         narration_lowest_recall=outcome.narration_lowest_recall,
         claims=outcome.claims,
         claims_dropped=outcome.claims_dropped,
+        video_warnings=outcome.video_warnings,
     )
     store.write_summary(summary)
     return summary

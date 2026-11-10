@@ -158,3 +158,4 @@ class RunSummary(Strict):
     narration_lowest_recall: float | None = None
     claims: tuple[str, ...] = ()
     claims_dropped: tuple[str, ...] = ()
+    video_warnings: tuple[str, ...] = ()

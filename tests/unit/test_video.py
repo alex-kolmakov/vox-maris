@@ -162,3 +162,18 @@ def test_fin_needs_several_pulses_an_hour() -> None:
     assert "fin_whale" not in model_runs({"multispecies:Bp": few}, 3600.0)
     many = ([0.95, 0.1] * 10) + [0.1] * 700
     assert len(model_runs({"multispecies:Bp": many}, 3600.0)["fin_whale"]) == 10
+
+
+class _Editor:
+    def __init__(self, stills: list[float]) -> None:
+        self.stills = stills
+        self.voice_seconds = 60.0
+        self.words = 140
+
+
+def test_the_editor_flags_long_stills_and_bad_chapters() -> None:
+    warnings = render_video.review(_Editor([3.0, 22.0]), 120.0, [("a", 0.0), ("b", 5.0)])  # type: ignore[arg-type]
+    assert any("still picture" in w for w in warnings)
+    assert any("chapters" in w for w in warnings)
+    good = [("a", 0.0), ("b", 40.0), ("c", 80.0)]
+    assert render_video.review(_Editor([4.0]), 120.0, good) == []  # type: ignore[arg-type]

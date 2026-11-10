@@ -78,6 +78,7 @@ class VideoReport(BaseModel):
     segments: int
     metadata: str = ""
     thumbnail: str = ""
+    warnings: list[str] = []
 
 
 def _ffmpeg(*arguments: str) -> None:
@@ -136,6 +137,9 @@ class Studio:
         self.frames_dir = artifacts / "video"
         shutil.rmtree(self.frames_dir, ignore_errors=True)
         self.frames_dir.mkdir()
+        self.stills: list[float] = []
+        self.voice_seconds = 0.0
+        self.words = 0
         self.plan = json.loads((artifacts / inp.plan).read_text())
         self.script: dict[str, str] = json.loads((artifacts / inp.script).read_text())
         self.sections = self.plan["sections"]
@@ -231,11 +235,11 @@ class Studio:
         end = min(self.total, clip["t1"] + CLIP_VIEW_PAD_S * speed)
         x = self.read(start, end - start)
         y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
-        window = 512 if is_low else _window(rate, 0.043 if f_hi < 1500 else 0.0107)
-        f, t, power = signal.spectrogram(y, rate, nperseg=window, noverlap=int(window * 0.9))
+        window = 1024 if is_low else _window(rate, 0.043 if f_hi < 1500 else 0.0107)
+        f, t, power = signal.spectrogram(y, rate, nperseg=window, noverlap=int(window * 0.95))
         keep = (f >= f_lo) & (f <= f_hi)
         db = 10 * np.log10(power[keep] + 1e-20)
-        ax.pcolormesh(t, f[keep], db - np.percentile(db, 30), shading="auto", cmap="magma", vmin=0, vmax=float(np.percentile(db - np.percentile(db, 30), 99.8)), rasterized=True)  # fmt: skip
+        ax.pcolormesh(t, f[keep], db - np.percentile(db, 30), shading="gouraud", cmap="magma", vmin=0, vmax=float(np.percentile(db - np.percentile(db, 30), 99.8)), rasterized=True)  # fmt: skip
         ax.set_xlim(0, end - start)
         ax.set_ylim(f_lo, f_hi)
         ax.set_ylabel("pitch (Hz)")
@@ -271,7 +275,7 @@ class Studio:
 
     def build(
         self, sid: str, title: str, subtitle: str, draw: Any, tracks: Any = None,
-        voice_at: Any = 0.4, after: float = 0.8, wipe: Any = None,
+        voice_at: Any = 0.4, after: float = 0.8, wipe: Any = None, stages: Any = None,
     ) -> float:  # fmt: skip
         """One segment: picture, voice, sounds. `tracks` and `voice_at` may depend on timing."""
         audio_seg = self.inp.narration.segments.get(sid)
@@ -280,6 +284,8 @@ class Studio:
             voice, voice_rate = sf.read(self.artifacts / audio_seg.file, dtype="float64")
             speech = _to_rate(voice, int(voice_rate))
         voice_len = len(speech) / AUDIO_RATE
+        self.voice_seconds += voice_len
+        self.words += len(self.script.get(sid, "").split()) if audio_seg is not None else 0
         placed = tracks(voice_len) if callable(tracks) else (tracks or [])
         starts = voice_at(placed) if callable(voice_at) else voice_at
         ends = [starts + voice_len + after] if voice_len else [after]
@@ -304,14 +310,26 @@ class Studio:
         all_spans = ([lead] if lead else []) + list(spans)
         if not voice_len:
             all_spans = [total]
+        if stages is not None:
+            timeline = stages(voice_len)
+            spoken = self.script.get(sid, "")
+            schedule, all_spans, draws = [], [], []
+            for index, (start, stage_draw) in enumerate(timeline):
+                end = timeline[index + 1][0] if index + 1 < len(timeline) else total
+                schedule.append(spoken if start < starts + voice_len else "")
+                all_spans.append(max(end - start, 0.04))
+                draws.append(stage_draw)
+        else:
+            draws = [draw] * len(schedule)
         box = None
         for index, caption in enumerate(schedule):
             figure = self._frame(title, subtitle, caption)
-            axes = draw(figure)
+            axes = draws[index](figure)
             path = self.frames_dir / f"{sid}_{index}.png"
             figure.savefig(path, dpi=100)
             images.append(path)
             durations.append(all_spans[index])
+            self.stills.append(all_spans[index])
             box = axes.get_position() if axes is not None else None
             plt.close(figure)
         listing = self.frames_dir / f"{sid}.txt"
@@ -374,7 +392,7 @@ class Studio:
         seconds = len(audio) / AUDIO_RATE
         return self.build(
             item["id"],
-            item["title"],
+            item.get("tease", item["title"]),
             "listen",
             self._clip_figure(clip),
             tracks=[(0.5, audio)],
@@ -481,25 +499,26 @@ class Studio:
         return self.build(item["id"], item["title"], "", draw, tracks=tracks)
 
     def _dots(self, item: dict[str, Any]) -> float:
-        times = item["dots"]
+        points = item["dots"]
+        count = item.get("dot_count", len(points))
         clip = item["clip"]
 
         def draw(figure: Figure) -> Axes:
             ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
             self._map(ax)
             ax.scatter(
-                [t / 3600 for t in times],
-                [max(clip["f_lo"], 11.0)] * len(times),
-                s=26,
+                [t / 3600 for t, _ in points],
+                [hz for _, hz in points],
+                s=34,
                 color="#ffe066",
                 zorder=5,
                 edgecolors="black",
-                linewidths=0.4,
+                linewidths=0.5,
             )
             ax.text(
                 0.97,
                 0.9,
-                f"{len(times)} times",
+                f"{count:,} alike",
                 transform=ax.transAxes,
                 ha="right",
                 fontsize=44,
@@ -507,49 +526,64 @@ class Studio:
                 color="white",
                 bbox={"facecolor": "black", "alpha": 0.55, "pad": 8},
             )
-            self._ribbon(figure, tuple(times[:60]))
+            self._ribbon(figure, tuple(t for t, _ in points[:60]))
             return ax
 
         return self.build(
             item["id"],
             item["title"],
-            "",
+            "each dot is a sound alike in pitch and length",
             draw,
             tracks=lambda voice: [(0.4 + voice + LEAD_S, self._clip_audio(clip))],
         )
 
     def _game(self, item: dict[str, Any]) -> float:
         first, second = item["examples"][0], item["examples"][-1]
+        a_audio, b_audio = self._clip_audio(first), self._clip_audio(second)
 
-        def draw(figure: Figure) -> None:
-            figure.text(
-                0.27,
-                0.5,
-                "A",
-                fontsize=170,
-                ha="center",
-                va="center",
-                weight="bold",
-                color="#ffcf6b",
-            )
-            figure.text(
-                0.73,
-                0.5,
-                "B",
-                fontsize=170,
-                ha="center",
-                va="center",
-                weight="bold",
-                color="#7be495",
-            )
-            figure.text(0.5, 0.25, "Same sound?", fontsize=46, ha="center", weight="bold")
+        def card(lit: str | None, question: bool) -> Any:
+            def draw(figure: Figure) -> None:
+                for letter, x, colour in (("A", 0.27, "#ffcf6b"), ("B", 0.73, "#7be495")):
+                    on = lit in (None, letter)
+                    figure.text(
+                        x,
+                        0.52,
+                        letter,
+                        fontsize=200 if lit == letter else 150,
+                        ha="center",
+                        va="center",
+                        weight="bold",
+                        color=colour,
+                        alpha=1.0 if on else 0.25,
+                    )
+                if question:
+                    figure.text(0.5, 0.26, "Same sound?", fontsize=52, ha="center", weight="bold")
+
+            return draw
 
         def tracks(voice: float) -> list[tuple[float, Audio]]:
             at = 0.4 + voice + LEAD_S
-            a, b = self._clip_audio(first), self._clip_audio(second)
-            return [(at, a), (at + len(a) / AUDIO_RATE + 1.0, b)]
+            return [(at, a_audio), (at + len(a_audio) / AUDIO_RATE + 1.0, b_audio)]
 
-        return self.build(item["id"], item["title"], "", draw, tracks=tracks, after=GAME_THINK_S)
+        def stages(voice: float) -> list[tuple[float, Any]]:
+            at = 0.4 + voice + LEAD_S
+            b_at = at + len(a_audio) / AUDIO_RATE + 1.0
+            return [
+                (0.0, card(None, True)),
+                (at, card("A", False)),
+                (b_at, card("B", False)),
+                (b_at + len(b_audio) / AUDIO_RATE, card(None, True)),
+            ]
+
+        return self.build(
+            item["id"],
+            item["title"],
+            "",
+            card(None, True),
+            tracks=tracks,
+            after=GAME_THINK_S,
+            stages=stages,
+        )
 
     def _game_answer(self, item: dict[str, Any]) -> float:
         return self._examples({**item, "examples": [item["examples"][0], item["examples"][-1]]})
@@ -677,9 +711,42 @@ class Studio:
         plt.close(figure)
 
 
+MAX_STILL_S = 15.0
+MIN_VOICE_SHARE = 0.35
+MAX_VOICE_SHARE = 0.75
+WORDS_PER_MINUTE = (110.0, 175.0)
+MIN_CHAPTER_S = 10.0
+
+
+def review(studio: Studio, total: float, chapters: list[tuple[str, float]]) -> list[str]:
+    """What a careful editor would flag. Warnings, not failures: the video is still made."""
+    warnings: list[str] = []
+    longest = max(studio.stills, default=0.0)
+    if longest > MAX_STILL_S:
+        warnings.append(f"a still picture holds for {longest:.0f} s")
+    share = studio.voice_seconds / max(total, 1.0)
+    if not MIN_VOICE_SHARE <= share <= MAX_VOICE_SHARE:
+        warnings.append(f"narration covers {share:.0%} of the video")
+    pace = studio.words / max(studio.voice_seconds / 60, 1e-6)
+    if not WORDS_PER_MINUTE[0] <= pace <= WORDS_PER_MINUTE[1]:
+        warnings.append(f"narration pace is {pace:.0f} words a minute")
+    starts = [start for _, start in chapters]
+    gaps = np.diff([*starts, total])
+    if len(chapters) < 3 or starts[0] != 0.0 or (gaps < MIN_CHAPTER_S).any():
+        warnings.append("chapters would not be accepted by YouTube")
+    return warnings
+
+
 def _timestamp(seconds: float) -> str:
     whole = int(seconds)
     return f"{whole // 60}:{whole % 60:02d}"
+
+
+def _hours(seconds: float) -> str:
+    hours = seconds / 3600
+    if hours >= 1.5:
+        return f"{round(hours)} hours"
+    return "An hour" if hours >= 0.75 else f"{max(1, round(seconds / 60))} minutes"
 
 
 def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path) -> None:
@@ -689,7 +756,7 @@ def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path
     url = studio.inp.page_url or "(link to come)"
     lines = [f"{_timestamp(start)} {title}" for title, start in chapters]
     description = (
-        f"{plan['hook']}, and {total:,} other sounds picked out automatically from a hydrophone recording.\n\n"
+        f"{total:,} sounds picked out automatically from {_hours(plan['total_s']).lower()} of a hydrophone recording.\n\n"
         f"Listen to every sound and mark what you think it is: {url}\n\n"
         + "\n".join(lines)
         + "\n\nSources are named only where a detector has measured evidence. Most sounds are still unidentified."
@@ -697,7 +764,7 @@ def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path
     path.write_text(
         json.dumps(
             {
-                "title": f"What is making this sound? {plan['hook']} and {total:,} more",
+                "title": f"What made this sound? {_hours(plan['total_s'])} under water, {total:,} sounds",
                 "description": description,
                 "chapters": lines,
             },
@@ -785,7 +852,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "2"
+    version = "3"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0
@@ -800,6 +867,13 @@ class RenderVideo(Tool[RenderInput, VideoReport]):
         write_metadata(studio, chapters, ctx.artifacts_dir / METADATA_NAME)
         studio.thumbnail(ctx.artifacts_dir / THUMBNAIL_NAME)
         report = check_video(output, expected, len(paths), VIDEO_NAME)
+        warnings = review(studio, expected, chapters)
         return ToolResult(
-            report.model_copy(update={"metadata": METADATA_NAME, "thumbnail": THUMBNAIL_NAME})
+            report.model_copy(
+                update={
+                    "metadata": METADATA_NAME,
+                    "thumbnail": THUMBNAIL_NAME,
+                    "warnings": warnings,
+                }
+            )
         )

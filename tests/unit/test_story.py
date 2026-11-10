@@ -17,7 +17,7 @@ def clip(f_lo: float = 500.0, f_hi: float = 900.0) -> dict[str, float]:
 
 
 def find(kind: str, score: float, label: str, **facts: Any) -> Find:
-    dots = [10.0, 20.0, 30.0]
+    dots = [(10.0, 500.0), (20.0, 520.0), (30.0, 480.0)]
     examples = [clip(), {**clip(), "t0": 90.0, "t1": 92.0}]
     if kind == "vessel":
         facts["window"] = [0.0, 300.0]
@@ -69,6 +69,24 @@ def test_opens_cold_on_the_best_sound_and_ends_at_the_page() -> None:
 
 def test_the_best_find_is_saved_for_last() -> None:
     assert plan()["acts"][-1] == "named title"
+
+
+def test_the_opening_and_the_promise_never_give_the_answer_away() -> None:
+    named = find("named", 120, "humpback", source="humpback whale song")
+    named.teaser = "A high call"
+    result = plan([named, find("change", 20, "change")])
+    hook = result["segments"][0]
+    assert hook["title"] == "A high call"
+    assert "source" not in hook["facts"]
+    assert "humpback" not in str(result["segments"][1])
+    listen = next(s for s in result["segments"] if s["kind"] == "listen")
+    assert listen["tease"] == "A high call"
+
+
+def test_familiar_comparisons_are_used_sparingly() -> None:
+    result = plan()
+    compared = [b for b in build_story_facts(result)["beats"].values() if "pitch_compared" in b]
+    assert len(compared) <= story.MAX_COMPARED_BEATS
 
 
 def test_the_second_best_comes_right_after_the_opening() -> None:

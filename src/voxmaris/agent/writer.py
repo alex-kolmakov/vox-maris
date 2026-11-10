@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "8"
+PROMPT_VERSION = "9"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -36,8 +36,9 @@ Make them want to know what comes next. Never lie or exaggerate to do it.
 
 Write one line for each segment you are given. Each has a job:
 - hook: the viewer has just heard a sound, cold. In one or two short sentences, make them curious
-  about it, using what is known. Do not introduce the video.
-- promise: tell them what is coming, in one sentence each at most. Make it worth staying for.
+  about it. Do not name what made it: that answer comes at the end. Do not introduce the video.
+- promise: one or two sentences on why the next minutes are worth it. Do not read out the list
+  shown on screen.
 - map: the whole recording in one picture. Point out what to notice.
 - reveal: what this sound is, how we know, what it is like, compared to something familiar.
 - examples, more: what to notice as several are played.
