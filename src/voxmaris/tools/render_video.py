@@ -110,7 +110,10 @@ def _fade(z: Audio, seconds: float) -> Audio:
     return z
 
 
-def _caption_parts(text: str, limit: int = 90) -> list[str]:
+GAME_ENVELOPE_BINS = 400
+
+
+def _caption_parts(text: str, limit: int = 75) -> list[str]:
     parts = [""]
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
         if parts[-1] and len(parts[-1]) + len(sentence) > limit:
@@ -582,13 +585,25 @@ class Studio:
         first, second = item["examples"][0], item["examples"][-1]
         a_audio, b_audio = self._clip_audio(first), self._clip_audio(second)
 
+        def envelope(audio: Audio) -> np.ndarray:
+            bins = max(1, len(audio) // GAME_ENVELOPE_BINS)
+            level = np.abs(audio[: bins * GAME_ENVELOPE_BINS]).reshape(-1, bins).max(1)
+            return level / max(float(level.max()), 1e-9)
+
+        shapes = {"A": envelope(a_audio), "B": envelope(b_audio)}
+
         def card(lit: str | None, question: bool) -> Any:
             def draw(figure: Figure) -> None:
                 for letter, x, colour in (("A", 0.27, "#ffcf6b"), ("B", 0.73, "#7be495")):
                     on = lit in (None, letter)
+                    ax = figure.add_axes((x - 0.2, 0.14, 0.4, 0.2))
+                    shape = shapes[letter]
+                    ax.fill_between(np.arange(len(shape)), -shape, shape, color=colour, lw=0,
+                                    alpha=0.9 if lit == letter else 0.3)  # fmt: skip
+                    ax.set_axis_off()
                     figure.text(
                         x,
-                        0.52,
+                        0.56,
                         letter,
                         fontsize=200 if lit == letter else 150,
                         ha="center",
@@ -598,7 +613,7 @@ class Studio:
                         alpha=1.0 if on else 0.25,
                     )
                 if question:
-                    figure.text(0.5, 0.26, "Same sound?", fontsize=52, ha="center", weight="bold")
+                    figure.text(0.5, 0.8, "Same sound?", fontsize=52, ha="center", weight="bold")
 
             return draw
 
@@ -921,7 +936,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "5"
+    version = "6"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0
