@@ -212,6 +212,7 @@ def contour_kind(row: dict[str, Any]) -> str | None:
         or row.get("scale") != RULES.contour_scale
         or contour["rough_share"] > RULES.contour_max_rough_share
         or contour["tonal_db"] < RULES.contour_min_tonal_db
+        or contour.get("level_jump_db", 0.0) > RULES.contour_max_level_jump_db
     ):
         return None
     if (

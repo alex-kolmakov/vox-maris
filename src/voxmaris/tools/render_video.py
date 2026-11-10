@@ -18,6 +18,7 @@ import numpy as np
 import soundfile as sf
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 from scipy import signal
@@ -109,7 +110,7 @@ def _fade(z: Audio, seconds: float) -> Audio:
     return z
 
 
-def _caption_parts(text: str, limit: int = 150) -> list[str]:
+def _caption_parts(text: str, limit: int = 90) -> list[str]:
     parts = [""]
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
         if parts[-1] and len(parts[-1]) + len(sentence) > limit:
@@ -469,34 +470,51 @@ class Studio:
 
     def _compare(self, item: dict[str, Any]) -> float:
         before, after = item["clips"]
+        first = self._raw_audio(before["t0"], before["t1"] - before["t0"])
+        second = self._raw_audio(after["t0"], after["t1"] - after["t0"])
 
-        def draw(figure: Figure) -> Axes:
-            ax1 = figure.add_axes((0.06, 0.17, 0.44, 0.68))
-            ax2 = figure.add_axes((0.52, 0.17, 0.44, 0.68))
-            for ax, clip, label in ((ax1, before, "BEFORE"), (ax2, after, "AFTER")):
-                self._picture(ax, {**clip, "f_lo": 10.0, "f_hi": self.top}, low=30.0)
-                ax.set_yscale("log")
-                ax.text(
-                    0.03,
-                    0.93,
-                    label,
-                    transform=ax.transAxes,
-                    fontsize=30,
-                    weight="bold",
-                    color="white",
-                    bbox={"facecolor": "black", "alpha": 0.55, "pad": 6},
-                )
-            ax2.set_ylabel("")
-            self._ribbon(figure, (before["t0"], after["t0"]))
-            return ax2
+        def picture(lit: str | None) -> Any:
+            def draw(figure: Figure) -> Axes:
+                ax1 = figure.add_axes((0.06, 0.17, 0.44, 0.68))
+                ax2 = figure.add_axes((0.52, 0.17, 0.44, 0.68))
+                for ax, clip, label in ((ax1, before, "BEFORE"), (ax2, after, "AFTER")):
+                    self._picture(ax, {**clip, "f_lo": 10.0, "f_hi": self.top}, low=30.0)
+                    ax.set_yscale("log")
+                    on = lit in (None, label)
+                    ax.text(
+                        0.03,
+                        0.93,
+                        label,
+                        transform=ax.transAxes,
+                        fontsize=34 if lit == label else 28,
+                        weight="bold",
+                        color="white" if on else "#5c6b7d",
+                        bbox={"facecolor": "black", "alpha": 0.55, "pad": 6},
+                    )
+                    if lit and not on:
+                        ax.add_patch(
+                            Rectangle(
+                                (0, 0), 1, 1, transform=ax.transAxes, color=BACKGROUND, alpha=0.6
+                            )
+                        )
+                ax2.set_ylabel("")
+                self._ribbon(figure, (before["t0"], after["t0"]))
+                return ax2
+
+            return draw
 
         def tracks(voice: float) -> list[tuple[float, Audio]]:
             at = 0.4 + voice + LEAD_S
-            first = self._raw_audio(before["t0"], before["t1"] - before["t0"])
-            second = self._raw_audio(after["t0"], after["t1"] - after["t0"])
             return [(at, first), (at + len(first) / AUDIO_RATE + 0.6, second)]
 
-        return self.build(item["id"], item["title"], "", draw, tracks=tracks)
+        def stages(voice: float) -> list[tuple[float, Any]]:
+            at = 0.4 + voice + LEAD_S
+            later = at + len(first) / AUDIO_RATE + 0.6
+            return [(0.0, picture(None)), (at, picture("BEFORE")), (later, picture("AFTER"))]
+
+        return self.build(
+            item["id"], item["title"], "", picture(None), tracks=tracks, stages=stages
+        )
 
     def _dots(self, item: dict[str, Any]) -> float:
         points = item["dots"]

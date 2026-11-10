@@ -42,7 +42,7 @@ class NarrateOutput(BaseModel):
 
 class Narrate(Tool[NarrateInput, NarrateOutput]):
     name = "narrate"
-    version = "1"
+    version = "2"
     input_model = NarrateInput
     output_model = NarrateOutput
     timeout_s = 3600.0

@@ -40,6 +40,7 @@ class Selection(BaseModel):
 
     contour_max_rough_share: float
     contour_min_tonal_db: float
+    contour_max_level_jump_db: float
     contour_scale: str
     whistle_min_range_octaves: float
     trill_min_range_octaves: float

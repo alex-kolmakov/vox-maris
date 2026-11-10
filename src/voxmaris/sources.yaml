@@ -7,6 +7,8 @@ selection:
   # Smooth sounds that move in pitch are probably biological, and are shown first.
   contour_max_rough_share: 0.1
   contour_min_tonal_db: 12.0
+  # Pulsing bursts wobble in level from frame to frame; whistles and trills hold steady.
+  contour_max_level_jump_db: 1.0
   contour_scale: MAIN
   whistle_min_range_octaves: 0.15
   trill_min_range_octaves: 0.1

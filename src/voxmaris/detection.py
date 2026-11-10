@@ -48,6 +48,8 @@ BAND_KEEP_PER_CHUNK = 300
 BAND_CONSIDER_PER_CHUNK = 2000
 CONTOUR_RESOLUTION = 0.03
 CONTOUR_MAX_WINDOW_S = 0.05
+CONTOUR_RIDGE_BINS = 2
+CONTOUR_TONAL_FRAME_DB = 10.0
 CONTOUR_MIN_FRAMES = 12
 CONTOUR_JUMP_OCTAVES = 1 / 6
 CONTOUR_SMOOTH_S = 0.03
@@ -345,6 +347,10 @@ def pitch_contour(
         return None
     inside = power[band]
     ridge = _interpolated_ridge(inside, f[band])
+    peak_bin = inside.argmax(axis=0)
+    rows = np.arange(inside.shape[0])[:, None]
+    near = np.abs(rows - peak_bin[None, :]) <= CONTOUR_RIDGE_BINS
+    ridge_share = (inside * near).sum(axis=0) / (inside.sum(axis=0) + _EPS)
     prominence = 10 * np.log10(inside.max(axis=0) / (np.median(inside, axis=0) + _EPS) + _EPS)
     steps = np.abs(np.diff(ridge))
     seconds_per_frame = hop / rate
@@ -359,6 +365,11 @@ def pitch_contour(
         "range_octaves": float(np.percentile(smoothed, 95) - np.percentile(smoothed, 5)),
         "rough_share": float(np.mean(steps > CONTOUR_JUMP_OCTAVES)),
         "tonal_db": float(np.median(prominence)),
+        "ridge_share": float(np.median(ridge_share)),
+        "level_jump_db": float(
+            np.median(np.abs(np.diff(10 * np.log10(inside.max(axis=0) + _EPS))))
+        ),
+        "tonal_frames": float(np.mean(prominence >= CONTOUR_TONAL_FRAME_DB)),
         "reversals": float(len(highs) + len(lows)),
     }
 

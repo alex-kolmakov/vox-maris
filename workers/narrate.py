@@ -19,6 +19,7 @@ SEED = 7
 RATE = 24000
 GOOD_RECALL = 0.85
 SLOWER_EACH_TRY = 0.05
+BASE_SPEED = 0.92
 WORD = re.compile(r"[a-z']+")
 
 
@@ -41,7 +42,7 @@ def main():
     for segment, text in request["texts"].items():
         best = None
         for attempt in range(request["regenerations"] + 1):
-            speed = 1.0 - SLOWER_EACH_TRY * attempt
+            speed = BASE_SPEED - SLOWER_EACH_TRY * attempt
             torch.manual_seed(SEED + attempt)
             audio = np.concatenate(
                 [r.audio.numpy() for r in pipeline(text, voice=voice, speed=speed)]

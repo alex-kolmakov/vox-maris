@@ -248,6 +248,10 @@ def test_a_trill_turns_back_and_forth() -> None:
     assert result["rough_share"] < 0.1
 
 
+def test_a_whistle_holds_a_steady_level() -> None:
+    assert _contour(sweep(16000, 1.5, 800, 2400), 16000)["level_jump_db"] < 1.0
+
+
 def test_a_steady_tone_does_not_move() -> None:
     result = _contour(tone(16000, 1.5, 1500.0, level=1.0), 16000)
     assert result["range_octaves"] < 0.05

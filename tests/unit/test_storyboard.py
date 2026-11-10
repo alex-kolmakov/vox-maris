@@ -642,3 +642,10 @@ def test_uncertainty_may_only_be_mentioned_twice() -> None:
     for sid in list(script)[:3]:
         script[sid] = f"Whatever made this one {sid[-1]}x is not known at all."
     assert any("too many mentions" in i for i in storyboard.script_issues(script, plan))
+
+
+def test_pulsing_bursts_are_not_whistles() -> None:
+    steady = contoured(0, 0.01, 0.8)
+    pulsing = {**steady, "contour": {**steady["contour"], "level_jump_db": 1.6}}
+    assert storyboard.contour_kind(steady) == "whistle"
+    assert storyboard.contour_kind(pulsing) is None

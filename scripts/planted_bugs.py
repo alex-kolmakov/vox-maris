@@ -39,6 +39,7 @@ BUGS = [
     ("filler allowed in script", "storyboard.py", 'issues += [f"{sid}: filler, remove: {p}" for p in BANNED_FILLER if p in lowered]', "pass"),
     ("uncertainty allowed everywhere", "storyboard.py", "if uncertainty > MAX_UNCERTAINTY_MENTIONS:", "if False:"),
     ("hook gives the answer away", "story.py", "**{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},", "**hook.facts,"),
+    ("pulsing bursts called trills", "storyboard.py", 'or contour.get("level_jump_db", 0.0) > RULES.contour_max_level_jump_db', "or False"),
     ("long stills not flagged", "tools/render_video.py", "if longest > MAX_STILL_S:", "if False:"),
     ("single confident seconds count as song", "sources.py", "if (index - start) * step_s >= min_run_s:", "if True:"),
     ("weak crackle named as shrimp", "storyboard.py", ">= (shrimp.crackle_rate or 0.0)", ">= 0.0"),
