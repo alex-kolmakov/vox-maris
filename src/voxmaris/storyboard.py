@@ -214,14 +214,24 @@ def _box(row: dict[str, Any]) -> dict[str, float]:
     return {k: float(row[k]) for k in ("t0", "t1", "f_lo", "f_hi")}
 
 
-def contour_kind(row: dict[str, Any]) -> str | None:
-    """Whistle or trill, from how smoothly and how far the pitch moves. A subjective rule."""
+def show_grade(row: dict[str, Any]) -> str | None:
+    """Worth showing "alone", only in a "group" of similar sounds, or not at all (None)."""
     contour = row.get("contour")
     if (
         not contour
         or row.get("scale") != RULES.contour_scale
-        or contour["rough_share"] > RULES.contour_max_rough_share
-        or contour["tonal_db"] < RULES.contour_min_tonal_db
+        or contour.get("tonal_frames", 1.0) < RULES.show_min_tonal_frames
+    ):
+        return None
+    return "alone" if row["t1"] - row["t0"] >= RULES.show_alone_min_s else "group"
+
+
+def contour_kind(row: dict[str, Any]) -> str | None:
+    """Whistle or trill, from how far the pitch moves in a sound worth showing."""
+    contour = row.get("contour")
+    if (
+        not contour
+        or show_grade(row) is None
         or contour.get("level_jump_db", 0.0) > RULES.contour_max_level_jump_db
     ):
         return None

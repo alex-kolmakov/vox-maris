@@ -529,12 +529,28 @@ def contoured(
 def test_smooth_moving_sounds_are_whistles_or_trills() -> None:
     assert storyboard.contour_kind(contoured(0, 0.01, 0.8)) == "whistle"
     assert storyboard.contour_kind(contoured(0, 0.01, 0.3, 5)) == "trill"
-    assert storyboard.contour_kind(contoured(0, 0.4, 0.8)) is None
+    assert storyboard.contour_kind(contoured(0, 0.4, 0.8)) == "whistle"  # roughness no longer gates
     assert storyboard.contour_kind(contoured(0, 0.01, 0.02)) is None
     assert storyboard.contour_kind(sound(0)) is None
-    assert storyboard.contour_kind(contoured(0, 0.01, 0.8, tonal=3.0)) is None
     low = {**contoured(0, 0.01, 0.8), "scale": "LF"}
     assert storyboard.contour_kind(low) is None
+
+
+def test_a_sound_is_graded_by_how_much_of_it_is_clear_tone_and_how_long_it_lasts() -> None:
+    def graded(share: float, length: float) -> str | None:
+        base = contoured(0, 0.4, 0.8, length=length)
+        return storyboard.show_grade(
+            {**base, "contour": {**base["contour"], "tonal_frames": share}}
+        )
+
+    assert graded(0.5, 0.8) == "alone"
+    assert graded(0.5, 0.7) == "group"
+    assert graded(0.45, 5.0) is None
+    assert storyboard.show_grade({**contoured(0, 0.01, 0.8), "scale": "LF"}) is None
+    assert storyboard.show_grade(sound(0)) is None
+    broken = contoured(0, 0.01, 0.8)
+    broken["contour"]["tonal_frames"] = 0.3
+    assert storyboard.contour_kind(broken) is None
 
 
 def test_biological_sounds_are_picked_before_louder_ones() -> None:

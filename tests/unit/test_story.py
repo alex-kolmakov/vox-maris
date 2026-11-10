@@ -287,6 +287,52 @@ def test_the_longest_unbroken_pitch_varying_sound_comes_first() -> None:
     assert longer[0].score > shorter[0].score
 
 
+def _finds(rows: list[dict[str, Any]], **kw: Any) -> list[Find]:
+    return story.collect_finds(
+        [SECTION],
+        stats()[:1],
+        rows,
+        [],
+        rows,
+        {},
+        kw.get("passages", []),
+        [kw.get("names", [])],
+        [],
+        600.0,
+    )
+
+
+def test_a_short_call_is_shown_only_with_others_like_it() -> None:
+    smooth = {"rough_share": 0.4, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+    alone = row(100, length=0.5, contour=smooth)
+    assert _finds([alone]) == []
+    group = [row(t, length=0.5, contour=smooth) for t in (100, 200, 300)]
+    found = _finds(group)
+    assert found[0].kind == "biological"
+    assert len(found[0].examples) == 3
+    long_one = row(400, length=0.8, contour=smooth)
+    assert _finds([long_one])[0].kind == "biological"
+
+
+def test_only_the_loudest_low_sounds_may_lead() -> None:
+    low: dict[str, Any] = {"lo": 40, "hi": 80, "length": 0.3, "scale": "LF"}
+    loud = [row(100 + 20 * i, peak=50 + i, **low) for i in range(5)]
+    faint = row(400, peak=20, confirmed_repeats=30, **low)
+    assert _finds([*loud, faint]) == []
+    assert _finds([*loud[:4], faint])[0].kind == "mystery"
+    high = row(400, peak=20, length=0.3, confirmed_repeats=30)
+    assert _finds([*loud, high])[0].kind == "mystery"
+
+
+def test_a_boat_is_played_for_a_few_seconds_not_the_whole_pass() -> None:
+    found = _finds([], passages=[(0.0, 500.0, 300.0)], names=[storyboard.VESSEL])
+    boats = [f for f in found if f.kind == "vessel"]
+    assert len(boats) == 1
+    played = boats[0].examples[0]
+    assert played["t1"] - played["t0"] == story.VESSEL_CLIP_S
+    assert played["t0"] < 300.0 < played["t1"]
+
+
 def test_facts_carry_no_digits_or_file_names() -> None:
     result = plan()
     facts = build_story_facts(result)

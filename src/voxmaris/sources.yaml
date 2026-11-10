@@ -4,9 +4,15 @@
 version: 1
 # Subjective choices about what is worth showing. These decide focus, not truth.
 selection:
+  # Fitted to hand-marked clips: a sound above the low range is worth showing when a clear tone
+  # holds through at least this share of it. Long enough, it is shown alone; shorter, only with
+  # others like it.
+  show_min_tonal_frames: 0.5
+  show_alone_min_s: 0.8
+  show_group_size: 3
+  # Below the low range no measure matched the marks, so only the loudest few may lead.
+  low_lead_count: 5
   # Smooth sounds that move in pitch are probably biological, and are shown first.
-  contour_max_rough_share: 0.1
-  contour_min_tonal_db: 12.0
   # Pulsing bursts wobble in level from frame to frame; whistles and trills hold steady.
   contour_max_level_jump_db: 1.0
   contour_scale: MAIN

@@ -38,8 +38,10 @@ class Detector(BaseModel):
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    contour_max_rough_share: float
-    contour_min_tonal_db: float
+    show_min_tonal_frames: float
+    show_alone_min_s: float
+    show_group_size: int
+    low_lead_count: int
     contour_max_level_jump_db: float
     contour_scale: str
     whistle_min_range_octaves: float

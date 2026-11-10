@@ -16,6 +16,7 @@ from voxmaris.sections import Section, SectionStats
 from voxmaris.storyboard import (
     BIOLOGICAL,
     REG,
+    RULES,
     SHRIMP,
     SHRIMP_ID,
     VESSEL,
@@ -29,7 +30,7 @@ from voxmaris.storyboard import (
     count_words,
     pitch_word,
     repeat_count,
-    showable,
+    show_grade,
     span_words,
     when_words,
 )
@@ -55,6 +56,8 @@ SCORE = {
 PRIORITY_AUDIBLE_HZ = 250.0
 MAX_DOTS = 400
 MIN_MYSTERY_REPEATS = 6
+LOW_SCALE = "LF"
+VESSEL_CLIP_S = 8.0  # a boat is recognised in seconds; the whole pass is not worth the time
 MIN_CHANGE_DB = 8.0  # smaller shifts are not visible or audible enough to carry a part
 WORDS = {
     "hook": 24, "map": 32, "reveal": 34, "more": 18, "scene": 34, "compare": 34,
@@ -210,16 +213,18 @@ def _named_finds(
     return finds
 
 
-def _biological_finds(
-    clear: list[dict[str, Any]], pool: list[dict[str, Any]], named: list[tuple[float, float]]
-) -> list[Find]:
+def _biological_finds(clear: list[dict[str, Any]], named: list[tuple[float, float]]) -> list[Find]:
     # A call inside a stretch that already has a name is that named sound, not a second find.
-    calls = [
+    graded = [
         r
         for r in clear
-        if contour_kind(r)
-        and showable(r, pool)
-        and not any(a <= r["t0"] and r["t1"] <= b for a, b in named)
+        if contour_kind(r) and not any(a <= r["t0"] and r["t1"] <= b for a, b in named)
+    ]
+    # A sound too short to carry a moment alone may still lead when enough like it play with it.
+    calls = [
+        r
+        for r in graded
+        if show_grade(r) == "alone" or len(_examples(r, graded)) >= RULES.show_group_size
     ]
     calls.sort(key=_call_first, reverse=True)
     if not calls:
@@ -230,7 +235,7 @@ def _biological_finds(
         Find(
             "biological",
             f"A {kind}",
-            _examples(row, calls),
+            _examples(row, graded),
             SCORE["biological"] + _call_bonus(row) + _audible_bonus(row),
             "biological_call",
             {
@@ -247,6 +252,14 @@ def _biological_finds(
     ]
 
 
+def _may_lead(row: dict[str, Any], clear: list[dict[str, Any]]) -> bool:
+    """Low sounds are hard to tell from the sea around them: only the loudest few may lead."""
+    if row.get("scale") != LOW_SCALE:
+        return True
+    low = sorted((r["peak_db"] for r in clear if r.get("scale") == LOW_SCALE), reverse=True)
+    return bool(row["peak_db"] >= low[: RULES.low_lead_count][-1]) if low else True
+
+
 def _mystery_finds(
     clear: list[dict[str, Any]], percussive: list[dict[str, Any]], pool: list[dict[str, Any]],
     shrimp_everywhere: bool,
@@ -256,6 +269,7 @@ def _mystery_finds(
     ]
     if shrimp_everywhere:
         short = [r for r in short if r["f_lo"] < (REG[SHRIMP_ID].min_closeup_hz or 0.0)]
+    short = [r for r in short if _may_lead(r, clear)]
     if not short:
         return []
     row = max(short, key=lambda r: (repeat_count(r, pool), r["peak_db"]))
@@ -305,7 +319,7 @@ def collect_finds(
     claimed = [span for find in named for span in spoken_runs[find.label]]
     finds = [
         *named,
-        *_biological_finds(clear, pool, claimed),
+        *_biological_finds(clear, claimed),
         *_mystery_finds(clear, percussive, pool, shrimp_everywhere),
     ]
     crackle = [c["crackle"] for c in found if c.get("crackle")]
@@ -339,8 +353,8 @@ def collect_finds(
                 ACT_TITLES["vessel"],
                 [
                     {
-                        "t0": max(start, loudest - 10.0),
-                        "t1": loudest + 10.0,
+                        "t0": max(start, loudest - VESSEL_CLIP_S / 2),
+                        "t1": loudest + VESSEL_CLIP_S / 2,
                         "f_lo": band[0],
                         "f_hi": band[1],
                     }
