@@ -27,7 +27,6 @@ from voxmaris.storyboard import (
     _similar_in,
     contour_kind,
     count_words,
-    length_word,
     pitch_word,
     repeat_count,
     showable,
@@ -37,7 +36,7 @@ from voxmaris.storyboard import (
 
 MAX_ACTS = 5
 HOOK_KINDS = ("named", "biological", "mystery")
-HOOK_FACTS = {"pitch", "pitch_compared", "length", "length_compared", "sounds_like"}
+HOOK_FACTS = {"pitch_compared", "length_compared", "sounds_like"}
 COMPARISONS = ("pitch_compared", "length_compared")
 MAX_COMPARED_BEATS = 2
 LISTEN_LEAD_S = 1.0
@@ -109,10 +108,9 @@ class Find:
 def _sound_facts(row: dict[str, Any]) -> dict[str, Any]:
     centre = _centre(row)
     length = row["t1"] - row["t0"]
+    # One description per property: a coarse word and a comparison on two scales can disagree.
     return {
-        "pitch": pitch_word(centre),
         "pitch_compared": pitch_comparison(centre),
-        "length": length_word(length),
         "length_compared": length_comparison(length),
     }
 
@@ -514,10 +512,7 @@ def build_story(
         beats = _act_segments(number, act, following, opening=act is hook)
         chapters.append({"title": act.title, "segment": beats[0]["id"]})
         segments += beats
-    limits = (
-        "Only a few of these sounds have a likely source. Most are still unidentified, and no "
-        "person has checked them."
-    )
+    limits = "Most of these sounds have no likely source, and no person has checked them."
     segments += [
         {
             "id": "e_close",
@@ -525,8 +520,14 @@ def build_story(
             "words": WORDS["close"],
             "clip": hook_clip,
             "facts": {
-                "opening_sound_was": hook.facts.get("source", hook.tease),
-                "claim": hook.facts.get("claim", ""),
+                **(
+                    {
+                        "opening_sound_was": hook.facts["source"],
+                        "claim": hook.facts.get("claim", ""),
+                    }
+                    if hook.kind != "mystery" and "source" in hook.facts
+                    else {"nobody_knows_what_made_the_opening_sound": True}
+                ),
                 **{k: v for k, v in hook.facts.items() if k in ("pitch_compared", "sounds_like")},
                 "limits": limits,
             },
@@ -613,7 +614,11 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
         "game": "Are these the same sound?",
         "game_answer": "They match closely, though that does not prove one source.",
         "rise": f"{claim}{source}, lasting {beat.get('lasts', 'minutes')}.",
-        "close": f"Back to where we started: {beat.get('claim', '')} {beat.get('opening_sound_was', 'that sound')}. {beat.get('limits', '')}",
+        "close": (
+            f"Back to where we started: {beat.get('claim', '')} {beat['opening_sound_was']}. {beat.get('limits', '')}"
+            if "opening_sound_was" in beat
+            else f"Back to where we started. Nobody knows yet what made that sound. {beat.get('limits', '')}"
+        ),
         "cta": f"All {beat.get('sounds_on_the_page', 'of the')} sounds are on the page. Listen, and mark what you hear.",
     }
     return lines[kind]

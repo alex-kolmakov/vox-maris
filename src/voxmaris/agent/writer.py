@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "13"
+PROMPT_VERSION = "14"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -50,8 +50,8 @@ Write one line for each segment you are given. Each has a job:
 - game: a short invitation to compare the two sounds. Then the viewer listens and thinks.
 - game_answer: what they should have noticed.
 - rise: what happens over these minutes.
-- close: bring back the opening sound, described only with the facts given, and say what is
-  still unknown.
+- close: bring back the opening sound, described only with the facts given. Say once, in one
+  sentence, what is still unknown.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
@@ -72,8 +72,9 @@ Rules:
 JUDGE = """\
 You check a spoken script against the facts it was written from. Report only real problems:
 a claim the facts do not support, an invented description of a sound, an invented cause,
-overstated certainty. Plain wording that restates a fact is fine. Do not report style.
-If nothing is wrong, return an empty list of issues.
+overstated certainty, a claim about when a sound starts, stops or changes that the facts do
+not give, or two lines that contradict each other. Plain wording that restates a fact is
+fine. Do not report style. If nothing is wrong, return an empty list of issues.
 """
 
 

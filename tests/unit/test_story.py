@@ -274,3 +274,13 @@ def test_the_total_count_is_said_once() -> None:
     script["o_promise"] = "Coming up: a trill, and thousands of sounds live inside."
     script["e_cta"] = "Thousands of sounds are on the page. Listen, and mark what you hear."
     assert any("only once" in i for i in storyboard.script_issues(script, result))
+
+
+def test_each_property_is_described_once_and_mystery_close_is_honest() -> None:
+    result = plan([find("mystery", 60, "mystery"), find("change", 20, "change")])
+    hook = result["segments"][0]["facts"]
+    assert "pitch" not in hook and "length" not in hook
+    close = next(s for s in result["segments"] if s["kind"] == "close")
+    assert "opening_sound_was" not in close["facts"]
+    script = template_script(result, build_story_facts(result))
+    assert "Nobody knows" in script["e_close"]
