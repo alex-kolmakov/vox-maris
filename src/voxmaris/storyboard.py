@@ -32,6 +32,12 @@ BANNED_SOURCES = {
     "vessel", "vessels", "engine", "engines", "propeller", "rain", "earthquake", "volcano", "ice",
     "reef", "coral", "creature", "creatures", "species",
 }  # fmt: skip
+BANNED_HYPE = {
+    "shocking", "terrifying", "unbelievable", "incredible", "insane", "mindblowing", "strangest",
+    "weirdest", "creepy", "secret", "secrets", "haunting", "eerie",
+}  # fmt: skip
+MAX_UNCERTAINTY_MENTIONS = 2
+MAX_OPENER_REPEATS = 2
 BANNED_FILLER = (
     "underwater microphone", "most typical", "typical stretch", "one of the clearest",
     "most distinct", "you will hear", "you'll hear", "here is its", "stands out because",
@@ -869,12 +875,9 @@ def _wording_issues(sid: str, text: str, words: list[str], allowed: frozenset[st
         if found:
             issues.append(f"{sid}: {label} not allowed: {', '.join(found)}")
     issues += [f"{sid}: filler, remove: {p}" for p in BANNED_FILLER if p in lowered]
-    if sid != "outro":
-        issues += [
-            f"{sid}: uncertainty belongs only in the outro: {p}"
-            for p in BANNED_OUTSIDE_OUTRO
-            if p in lowered
-        ]
+    hype = sorted(BANNED_HYPE.intersection(words))
+    if hype:
+        issues.append(f"{sid}: hype, remove: {', '.join(hype)}")
     return issues
 
 
@@ -918,12 +921,14 @@ def script_issues(
     script: dict[str, str], plan: dict[str, Any], allowed_words: frozenset[str] = frozenset()
 ) -> list[str]:
     """Checks that need no model. Empty means the script may be used."""
-    budgets = {segment["id"]: segment["words"] for segment in plan["segments"]}
+    budgets = {seg["id"]: seg["words"] for seg in plan["segments"] if seg["words"]}
     issues = [f"{sid}: missing" for sid in budgets if not script.get(sid, "").strip()]
     issues += [f"{sid}: not a segment in the plan" for sid in script if sid not in budgets]
     sentences: dict[str, str] = {}
     phrases: dict[tuple[str, ...], set[str]] = {}
     sped_up_seen = False
+    uncertainty = 0
+    openers: dict[str, int] = {}
     for sid, text in script.items():
         if sid not in budgets:
             continue
@@ -932,6 +937,13 @@ def script_issues(
         issues += _hedge_issues(sid, words, text)
         issues += _phrase_issues(sid, words, phrases)
         issues += _sentence_issues(sid, text, sentences)
+        uncertainty += any(p in text.lower() for p in BANNED_OUTSIDE_OUTRO)
+        if uncertainty > MAX_UNCERTAINTY_MENTIONS:
+            issues.append(f"{sid}: too many mentions that sounds are unidentified; say it less")
+        opener = " ".join(words[:2])
+        openers[opener] = openers.get(opener, 0) + 1
+        if len(words) > 3 and openers[opener] > MAX_OPENER_REPEATS:
+            issues.append(f"{sid}: starts the same way as other lines: {opener}")
         if SPED_UP in text.lower():
             if sped_up_seen:
                 issues.append(f"{sid}: say only once in the whole script that sounds are sped up")

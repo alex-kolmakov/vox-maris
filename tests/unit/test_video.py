@@ -110,7 +110,7 @@ def test_whole_video_is_made_and_passes_its_checks(
     assert summary.video_seconds > 5
     artifacts = tmp_path / "runs/r1/artifacts"
     assert (artifacts / "video.mp4").exists()
-    assert json.loads((artifacts / "plan.json").read_text())["segments"][0]["id"] == "intro"
+    assert json.loads((artifacts / "plan.json").read_text())["segments"][0]["id"] == "o_hook"
 
 
 def _video(tmp_path: Path) -> Path:

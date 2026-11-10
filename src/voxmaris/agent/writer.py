@@ -21,46 +21,46 @@ from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.runner import idempotency_key
 from voxmaris.store import RunStore
-from voxmaris.storyboard import script_issues, template_script
+from voxmaris.story import template_script
+from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "7"
+PROMPT_VERSION = "8"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
 WRITER = """\
-You write the spoken narration for a video that guides a listener through one long underwater
-recording. The listener hears the sounds and sees the pictures while you talk.
+You write the spoken narration for a video that takes a curious viewer through one long
+underwater recording. They hear the sounds and see them drawn on screen while you talk.
+Make them want to know what comes next. Never lie or exaggerate to do it.
 
-Your job is to tell them what is worth noticing. Every sentence must add something they could
-not get from the sound and the picture alone: what changed, how this compares with the rest,
-what to listen for, whether it is rare or common. If a sentence adds nothing, leave it out.
-A segment that is one good sentence is better than two weak ones.
-
-By segment:
-- intro: lead with what stands out about this recording as a whole.
-- a section (s1, s2 and so on): what changed when it began, what makes it different, how it
-  develops, and what to listen for in it.
-- a close-up (s1_1 and so on): what this sound is like and what makes it notable, including
-  whether others like it exist and where.
-- outro: the overall shape of the recording, then one sentence on what this analysis cannot
-  say. This is the only place to mention uncertainty.
+Write one line for each segment you are given. Each has a job:
+- hook: the viewer has just heard a sound, cold. In one or two short sentences, make them curious
+  about it, using what is known. Do not introduce the video.
+- promise: tell them what is coming, in one sentence each at most. Make it worth staying for.
+- map: the whole recording in one picture. Point out what to notice.
+- reveal: what this sound is, how we know, what it is like, compared to something familiar.
+- examples, more: what to notice as several are played.
+- scene: what this background is and what to listen for in it.
+- compare: what to listen for between before and after.
+- dots: how often this sound returns, and why that is interesting.
+- game: a short invitation to compare the two sounds. Then the viewer listens and thinks.
+- game_answer: what they should have noticed.
+- rise: what happens over these minutes.
+- close: bring back the opening sound and say what is still unknown.
+- cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
-- Do not explain what a hydrophone is, how the computer works, or how the video is arranged.
-- Do not announce what comes next. Do not name the section number.
-- This is not a story. No scene-setting, drama or metaphors.
+- Every sentence must add something the viewer cannot get from the sound and picture alone.
+- Short spoken sentences. Plain words. Ask the viewer real questions.
+- End an act by pointing to what comes next when next_part_is_about is given.
 - Never use digits, hertz, clock times, decimals, percentages or scores.
-- When a source is given, lead with it: naming what made a sound is the most useful thing you
-  can say. Say "probably" for likely_sources_here, humpback and shrimp. Say "possibly" for
-  possible_sources_here and vessels. Name nothing else: no other animals, ice, weather or places.
-- Use only the facts given. Never invent how something sounds, or what caused anything.
-- Use varied wording. Do not reuse a phrase from what is already written.
-- Only mention that sounds are sped up where a fact tells you to.
-- A whistle or trill is the most interesting thing in the recording: describe how its pitch
-  moves, using sounds_like, and say it is probably biological.
-- Say a source that is heard_throughout once, in the intro or outro, not in each section.
-- Short sentences. Stay within the word budget.
+- Name a source only where the facts give one: "probably" or "possibly" as the facts say.
+  Name nothing else: no other animals, ice, weather or places.
+- Use only the facts. Do not invent how something sounds or what caused it.
+- Never use hype: shocking, incredible, terrifying, eerie, secret, strangest.
+- Vary how lines start. Never reuse a phrase already written.
+- Stay within the word budget.
 """
 
 JUDGE = """\
@@ -148,20 +148,17 @@ def _guarded(writing: Writing) -> GuardedModel:
 
 
 def _parts(plan: dict[str, Any]) -> list[list[str]]:
-    """One writing job per section, so no single call has to hold the whole script."""
+    """One writing job per act, so no single call has to hold the whole script."""
     groups: dict[str, list[str]] = {}
     for segment in plan["segments"]:
+        if not segment["words"]:
+            continue
         groups.setdefault(segment["id"].split("_")[0], []).append(segment["id"])
     return list(groups.values())
 
 
 def _part_facts(facts: dict[str, Any], ids: list[str]) -> dict[str, Any]:
-    general: dict[str, Any] = {"recording": facts["recording"]}
-    if "intro" in ids or "outro" in ids:
-        general["overview"] = facts["overview"]
-    if "outro" in ids:
-        general["limits"] = facts["limits"]
-    return {**general, "sections": [s for s in facts["sections"] if s["segment"] in ids]}
+    return {"beats": {i: facts["beats"][i] for i in ids}}
 
 
 def _draft_part(

@@ -6,7 +6,6 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
 from math import gcd
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,6 @@ import numpy as np
 import soundfile as sf
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from matplotlib.patches import Rectangle
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict
 from scipy import signal
@@ -27,15 +25,18 @@ from scipy import signal
 from voxmaris.contracts import SourceRef
 from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
-from voxmaris.sources import registry
 from voxmaris.tools.narrate import NarrateOutput
 
 Audio = NDArray[np.float64]
 
 WIDTH, HEIGHT = 1920, 1080
 AUDIO_RATE = 48000
-LEAD_S = 1.2
-AMBIENCE_VIEW_S = 26.0
+LEAD_S = 1.0
+GAP_AFTER_CLIP_S = 0.7
+BED_DB = -38.0
+FADE_S = 0.3
+GAME_THINK_S = 3.0
+CLIP_VIEW_PAD_S = 1.0
 LOW_SOUND_HZ = 250.0
 LOW_RATE = 1000
 SPEED_UP = 8
@@ -43,11 +44,11 @@ TARGET_LUFS = -16.0
 LUFS_TOLERANCE = 1.5
 DURATION_TOLERANCE_S = 1.0
 VIDEO_NAME = "video.mp4"
+METADATA_NAME = "youtube.json"
+THUMBNAIL_NAME = "thumbnail.png"
 BACKGROUND = "#0b1320"
 TEXT = "#e8eef5"
 ACCENT = "#00e5ff"
-LOCAL_LABELS = {"sound": "Unidentified sound", "click": "Short burst"}
-SHORT_LABELS = {"sound": "sound", "click": "burst"}
 COLOURS = ["#4fd1ff", "#ffcf6b", "#7be495", "#ff8a7a", "#c792ea", "#f78c6c", "#89ddff"]
 _FFMPEG_LOG = ["-y", "-loglevel", "error"]
 
@@ -61,6 +62,7 @@ class RenderInput(BaseModel):
     script: str
     soundscape: str
     narration: NarrateOutput
+    page_url: str = ""
 
 
 class VideoReport(BaseModel):
@@ -74,6 +76,8 @@ class VideoReport(BaseModel):
     width: int
     height: int
     segments: int
+    metadata: str = ""
+    thumbnail: str = ""
 
 
 def _ffmpeg(*arguments: str) -> None:
@@ -123,19 +127,9 @@ def _window(rate: int, seconds: float) -> int:
     return max(256, int(2 ** round(np.log2(rate * seconds))))
 
 
-@dataclass
-class Clip:
-    picture: list[tuple[Any, Any, Any]]
-    boxes: list[tuple[float, float, float, float, float]]
-    audio: list[Audio]
-    rate: int
-    length: float
-    low: float
-    high: float
-    speed: int
-
-
 class Studio:
+    """Draws and mixes one segment at a time. Knows beats, never anything about one recording."""
+
     def __init__(self, inp: RenderInput, artifacts: Path) -> None:
         self.inp = inp
         self.artifacts = artifacts
@@ -156,6 +150,9 @@ class Studio:
         self.map_freqs = np.sqrt(edges[:-1] * edges[1:])
         self.map_times = np.asarray(scape["times"], float) / 3600
         self.map_db = db - np.median(db, axis=1, keepdims=True)
+        typical = self.sections[0]["ambience_s"] if self.sections else 0.0
+        self.bed = _level(self.read(typical, 40.0) if self.total > 1 else np.zeros(1000), BED_DB)
+        self.bed = _to_rate(self.bed, self.rate)
         plt.rcParams.update(
             {
                 "figure.facecolor": BACKGROUND,
@@ -178,136 +175,145 @@ class Studio:
         cleaned: Audio = np.nan_to_num(data)
         return cleaned - float(cleaned.mean())
 
-    def draw_map(
-        self, ax: Axes, highlight: int | None = None, marks: tuple[float, ...] = ()
+    # ---- picture pieces ----
+    def _frame(self, title: str, subtitle: str, caption: str) -> Figure:
+        figure = plt.figure(figsize=(WIDTH / 100, HEIGHT / 100), dpi=100)
+        if title:
+            figure.text(0.04, 0.93, title, fontsize=38, weight="bold")
+        if subtitle:
+            figure.text(0.04, 0.885, subtitle, fontsize=20, color="#8fd3ff")
+        if caption:
+            figure.text(
+                0.5, 0.075, caption, fontsize=30, ha="center", va="center", wrap=True,
+                bbox={"facecolor": "black", "alpha": 0.6, "edgecolor": "none", "pad": 12},
+            )  # fmt: skip
+        return figure
+
+    def _ribbon(
+        self,
+        figure: Figure,
+        marks: tuple[float, ...] = (),
+        highlight: tuple[float, float] | None = None,
     ) -> None:
-        ax.pcolormesh(
-            self.map_times, self.map_freqs, self.map_db, shading="auto", cmap="magma",
-            vmin=-3, vmax=12, rasterized=True,
-        )  # fmt: skip
+        ax = figure.add_axes((0.04, 0.012, 0.92, 0.018))
+        ax.set_xlim(0, self.total)
+        ax.set_ylim(0, 1)
+        ax.axis("off")
+        for section in self.sections:
+            colour = COLOURS[(section["number"] - 1) % len(COLOURS)]
+            ax.axvspan(section["start_s"], section["end_s"], color=colour, alpha=0.45, lw=0)
+        if highlight:
+            ax.axvspan(*highlight, color="white", alpha=0.9, lw=0)
+        for mark in marks:
+            ax.axvline(mark, color="white", lw=2.5)
+
+    def _map(self, ax: Axes, marks: tuple[float, ...] = ()) -> None:
+        ax.pcolormesh(self.map_times, self.map_freqs, self.map_db, shading="auto", cmap="magma", vmin=-3, vmax=14, rasterized=True)  # fmt: skip
         ax.set_yscale("log")
         ax.set_ylim(10, self.top)
-        ax.set_ylabel("Hz")
-        ax.set_xlabel("hours from start")
-        for section in self.sections:
-            a, b = section["start_s"] / 3600, section["end_s"] / 3600
-            colour = COLOURS[(section["number"] - 1) % len(COLOURS)]
-            on = highlight in (None, section["number"])
-            ax.axvline(a, color="white", lw=1, alpha=0.6)
-            if not on:
-                ax.axvspan(a, b, color=BACKGROUND, alpha=0.6, lw=0)
-            ax.text(
-                (a + b) / 2, self.top * 0.8, str(section["number"]), color=colour, ha="center",
-                va="top", fontsize=20 if on else 14, weight="bold",
-            )  # fmt: skip
-            if highlight == section["number"]:
-                ax.axvspan(a, b, fill=False, ec=colour, lw=3)
+        ax.set_xlabel("hours")
+        ax.set_ylabel("pitch (Hz)")
+        for section in self.sections[1:]:
+            ax.axvline(section["start_s"] / 3600, color="white", lw=1.2, alpha=0.7)
         for mark in marks:
             ax.axvline(mark / 3600, color=ACCENT, lw=2.5)
 
-    def clip_of(self, examples: list[dict[str, float]]) -> Clip:
-        is_low = max(e["f_hi"] for e in examples) < LOW_SOUND_HZ
+    def _picture(
+        self, ax: Axes, clip: dict[str, float], low: float | None = None
+    ) -> tuple[float, int, float, float]:
+        """Draw a clip with room before and after. Returns seconds shown, playback speed and band."""
+        is_low = clip["f_hi"] < LOW_SOUND_HZ
         speed = SPEED_UP if is_low else 1
         rate = LOW_RATE if is_low else self.rate
-        low = max(5.0, min(e["f_lo"] for e in examples) / 1.5)
-        high = min(
-            500.0 if is_low else self.top, max(max(e["f_hi"] for e in examples) * 1.5, low * 3)
-        )
-        window = 512 if is_low else _window(rate, 0.043 if high < 1500 else 0.0107)
-        picture, boxes, audio = [], [], []
-        offset = 0.0
-        for example in examples:
-            start = max(0.0, example["t0"] - 1.0 * speed)
-            end = min(self.total, example["t1"] + 0.4 * speed)
-            x = self.read(start, end - start)
-            y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
-            f, t, power = signal.spectrogram(y, rate, nperseg=window, noverlap=int(window * 0.9))
-            keep = (f >= low) & (f <= high)
-            db = 10 * np.log10(power[keep] + 1e-20)
-            picture.append((t + offset, f[keep], db - np.percentile(db, 30)))
-            boxes.append(
-                (
-                    offset + example["t0"] - start,
-                    example["t1"] - example["t0"],
-                    example["f_lo"],
-                    example["f_hi"],
-                    example["t0"],
-                )
-            )
-            audio.append(y)
-            offset += end - start + 0.9 * speed
-        return Clip(picture, boxes, audio, rate, offset - 0.9 * speed, low, high, speed)
+        f_lo = max(5.0, clip["f_lo"] / 1.5 if low is None else low)
+        f_hi = min(500.0 if is_low else self.top, max(clip["f_hi"] * 1.5, f_lo * 3))
+        start = max(0.0, clip["t0"] - CLIP_VIEW_PAD_S * speed)
+        end = min(self.total, clip["t1"] + CLIP_VIEW_PAD_S * speed)
+        x = self.read(start, end - start)
+        y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
+        window = 512 if is_low else _window(rate, 0.043 if f_hi < 1500 else 0.0107)
+        f, t, power = signal.spectrogram(y, rate, nperseg=window, noverlap=int(window * 0.9))
+        keep = (f >= f_lo) & (f <= f_hi)
+        db = 10 * np.log10(power[keep] + 1e-20)
+        ax.pcolormesh(t, f[keep], db - np.percentile(db, 30), shading="auto", cmap="magma", vmin=0, vmax=float(np.percentile(db - np.percentile(db, 30), 99.8)), rasterized=True)  # fmt: skip
+        ax.set_xlim(0, end - start)
+        ax.set_ylim(f_lo, f_hi)
+        ax.set_ylabel("pitch (Hz)")
+        ax.set_xlabel("seconds" if speed == 1 else "seconds, played faster so it can be heard")
+        return end - start, speed, f_lo, f_hi
 
-    def clip_audio(self, clip: Clip, narration_s: float) -> Audio:
+    def _clip_audio(self, clip: dict[str, float]) -> Audio:
+        is_low = clip["f_hi"] < LOW_SOUND_HZ
+        speed = SPEED_UP if is_low else 1
+        rate = LOW_RATE if is_low else self.rate
+        f_lo = max(5.0, clip["f_lo"] / 1.5)
+        f_hi = min(500.0 if is_low else self.top, max(clip["f_hi"] * 1.5, f_lo * 3))
+        start = max(0.0, clip["t0"] - CLIP_VIEW_PAD_S * speed)
+        end = min(self.total, clip["t1"] + CLIP_VIEW_PAD_S * speed)
+        x = self.read(start, end - start)
+        y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
         band = signal.butter(
-            4, [max(clip.low, 3.0), min(clip.high, clip.rate / 2 * 0.95)], "bandpass",
-            fs=clip.rate, output="sos",
-        )  # fmt: skip
-        parts: list[Audio] = []
-        for index, y in enumerate(clip.audio):
-            parts.append(
-                _fade(_level(_to_rate(signal.sosfiltfilt(band, y), clip.rate, clip.speed)), 0.03)
-            )
-            if index < len(clip.audio) - 1:
-                parts.append(np.zeros(int(0.9 * AUDIO_RATE)))
-        joined = np.concatenate(parts)
-        start = int((narration_s + LEAD_S) * AUDIO_RATE)
-        out = np.zeros(start + len(joined) + int(0.8 * AUDIO_RATE))
-        out[start : start + len(joined)] = joined
-        return out
+            4, [max(f_lo, 3.0), min(f_hi, rate / 2 * 0.95)], "bandpass", fs=rate, output="sos"
+        )
+        return _fade(_level(_to_rate(signal.sosfiltfilt(band, y), rate, speed)), 0.05)
 
-    def ambience_audio(self, t0: float, narration_s: float) -> Audio:
-        x = self.read(t0, max(AMBIENCE_VIEW_S, narration_s + 9))
+    def _raw_audio(self, t0: float, seconds: float) -> Audio:
         high_pass = signal.butter(2, 10, "hp", fs=self.rate, output="sos")
-        z = _level(_to_rate(signal.sosfiltfilt(high_pass, x), self.rate))
-        envelope = np.ones(len(z))
-        duck = min(int(narration_s * AUDIO_RATE), len(z))
-        envelope[:duck] = 0.22
-        rise = min(AUDIO_RATE, len(z) - duck)
-        if rise > 0:
-            envelope[duck : duck + rise] = np.linspace(0.22, 1, rise)
-        return _fade(z * envelope, 0.5)
+        return _fade(
+            _level(_to_rate(signal.sosfiltfilt(high_pass, self.read(t0, seconds)), self.rate)), 0.2
+        )
 
-    def _caption_figure(self, title: str, tags: str, caption: str) -> Figure:
-        figure = plt.figure(figsize=(WIDTH / 100, HEIGHT / 100), dpi=100)
-        figure.text(0.04, 0.945, title, fontsize=32, weight="bold")
-        figure.text(0.04, 0.905, tags, fontsize=17, color="#8fd3ff")
-        figure.text(
-            0.5, 0.045, caption, fontsize=23, ha="center", va="center", wrap=True,
-            bbox={"facecolor": "black", "alpha": 0.55, "edgecolor": "none", "pad": 10},
-        )  # fmt: skip
-        return figure
+    # ---- assembling one segment ----
+    def _bed(self, total: float) -> Audio:
+        needed = int(total * AUDIO_RATE)
+        repeats = int(needed / max(len(self.bed), 1)) + 1
+        return np.tile(self.bed, repeats)[:needed]
 
     def build(
-        self, sid: str, title: str, tags: str, draw: Any, audio: Any = None,
-        playhead: Any = None, after: float = 3.0,
+        self, sid: str, title: str, subtitle: str, draw: Any, tracks: Any = None,
+        voice_at: Any = 0.4, after: float = 0.8, wipe: Any = None,
     ) -> float:  # fmt: skip
-        segment = self.inp.narration.segments[sid]
-        voice, voice_rate = sf.read(self.artifacts / segment.file, dtype="float64")
-        speech = _to_rate(voice, int(voice_rate))
-        narration_s = len(speech) / AUDIO_RATE + 0.3
-        total = narration_s + after
-        mix = np.zeros(int(total * AUDIO_RATE))
-        if audio is not None:
-            sound = audio(narration_s)
-            total = max(total, len(sound) / AUDIO_RATE + 0.3)
-            mix = np.zeros(int(total * AUDIO_RATE))
-            mix[: len(sound)] += sound
-        start = int(0.3 * AUDIO_RATE)
-        mix[start : start + len(speech)] += speech * 0.9
-        parts = _caption_parts(self.script[sid])
-        images, box = [], None
-        for index, caption in enumerate(parts):
-            figure = self._caption_figure(title, tags, caption)
+        """One segment: picture, voice, sounds. `tracks` and `voice_at` may depend on timing."""
+        audio_seg = self.inp.narration.segments.get(sid)
+        speech: Audio = np.zeros(0)
+        if audio_seg is not None:
+            voice, voice_rate = sf.read(self.artifacts / audio_seg.file, dtype="float64")
+            speech = _to_rate(voice, int(voice_rate))
+        voice_len = len(speech) / AUDIO_RATE
+        placed = tracks(voice_len) if callable(tracks) else (tracks or [])
+        starts = voice_at(placed) if callable(voice_at) else voice_at
+        ends = [starts + voice_len + after] if voice_len else [after]
+        ends += [t + len(a) / AUDIO_RATE + 0.3 for t, a in placed]
+        total = max(ends)
+        mix = self._bed(total)
+        for t, a in placed:
+            i = int(t * AUDIO_RATE)
+            mix[i : i + len(a)] += a[: max(0, len(mix) - i)]
+        if voice_len:
+            i = int(starts * AUDIO_RATE)
+            mix[i : i + len(speech)] += speech[: max(0, len(mix) - i)] * 0.9
+        mix = _fade(mix, FADE_S)
+        parts = _caption_parts(self.script.get(sid, "")) if audio_seg is not None else [""]
+        images: list[Path] = []
+        durations: list[float] = []
+        lead = starts if voice_len and starts > 0.6 else 0.0
+        schedule = ([""] if lead else []) + parts
+        lengths = np.array([max(len(c), 1) for c in parts], float)
+        spans = np.diff(np.r_[0.0, np.cumsum(lengths) / lengths.sum() * max(voice_len, 0.01)])
+        spans[-1] += total - (starts + voice_len) if voice_len else total
+        all_spans = ([lead] if lead else []) + list(spans)
+        if not voice_len:
+            all_spans = [total]
+        box = None
+        for index, caption in enumerate(schedule):
+            figure = self._frame(title, subtitle, caption)
             axes = draw(figure)
             path = self.frames_dir / f"{sid}_{index}.png"
             figure.savefig(path, dpi=100)
             images.append(path)
+            durations.append(all_spans[index])
             box = axes.get_position() if axes is not None else None
             plt.close(figure)
-        lengths = np.array([len(c) for c in parts], float)
-        durations = np.diff(np.r_[0.0, np.cumsum(lengths) / lengths.sum() * narration_s])
-        durations[-1] += total - narration_s
         listing = self.frames_dir / f"{sid}.txt"
         rows = [
             f"file '{p.resolve()}'\nduration {d:.3f}"
@@ -318,183 +324,386 @@ class Studio:
         sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
         out = self.frames_dir / f"{sid}.mp4"
         inputs = ["-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wave)]
-        graph: list[str] = ["-vf", "fps=30,format=yuv420p"]
-        if playhead is not None and box is not None:
-            delay, sweep = playhead(narration_s)
-            x0, x1 = box.x0 * WIDTH, box.x1 * WIDTH
-            y0 = (1 - box.y1) * HEIGHT
+        fades = f"fade=t=in:st=0:d={FADE_S},fade=t=out:st={max(total - FADE_S, 0):.3f}:d={FADE_S}"
+        graph: list[str] = ["-vf", f"fps=30,{fades},format=yuv420p"]
+        if wipe is not None and box is not None:
+            delay, sweep = wipe(placed, voice_len)
+            x0, width = box.x0 * WIDTH, box.width * WIDTH
+            y0, height = (1 - box.y1) * HEIGHT, box.height * HEIGHT
+            colour = BACKGROUND.replace("#", "0x")
             inputs += [
                 "-f",
                 "lavfi",
                 "-i",
-                f"color=c=0x4fd1ff:s=4x{int(box.height * HEIGHT)}:d={total}",
+                f"color=c={colour}:s={int(width) + 40}x{int(height) + 4}:d={total}",
             ]
-            overlay = f"x='{x0:.1f}+({x1 - x0:.1f})*min(max((t-{delay:.3f})/{max(sweep, 0.01):.3f}\\,0)\\,1)':y={y0:.1f}"
+            moving = f"x='{x0:.1f}+{width:.1f}*min(max((t-{delay:.3f})/{max(sweep, 0.01):.3f}\\,0)\\,1)':y={y0 - 2:.1f}"
             graph = [
                 "-filter_complex",
-                f"[0:v]fps=30[b];[b][2:v]overlay={overlay}:eof_action=repeat,fps=30,format=yuv420p",
+                f"[0:v]fps=30[b];[b][2:v]overlay={moving}:eof_action=repeat,fps=30,{fades},format=yuv420p",
             ]
         _ffmpeg(
             *inputs, *graph, "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), str(out),
+            "-threads", "1", "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), str(out),
         )  # fmt: skip
         return total
 
-    def _intro(self) -> float:
+    # ---- beats ----
+    def _clip_figure(self, clip: dict[str, float], marks: tuple[float, ...] = ()) -> Any:
         def draw(figure: Figure) -> Axes:
-            ax = figure.add_axes((0.06, 0.16, 0.9, 0.70))
-            self.draw_map(ax)
+            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            self._picture(ax, clip)
+            self._ribbon(figure, marks or (clip["t0"],))
             return ax
 
-        count = len(self.sections)
+        return draw
+
+    def _hook(self, item: dict[str, Any]) -> float:
+        clip = item["clip"]
+        audio = self._clip_audio(clip)
+        seconds = len(audio) / AUDIO_RATE
         return self.build(
-            "intro",
-            self.inp.title,
-            f"{count} sections found automatically where the soundscape changes",
-            draw,
-        )
-
-    def _ambience(self, item: dict[str, Any]) -> float:
-        section = self.sections[item["section"] - 1]
-        t0 = float(item["t0"])
-
-        def draw(figure: Figure) -> Axes:
-            top = figure.add_axes((0.06, 0.70, 0.9, 0.17))
-            self.draw_map(top, highlight=section["number"], marks=(t0,))
-            ax = figure.add_axes((0.06, 0.17, 0.9, 0.46))
-            x = self.read(t0, AMBIENCE_VIEW_S)
-            window = _window(self.rate, 0.085)
-            f, t, power = signal.spectrogram(
-                x, self.rate, nperseg=window, noverlap=int(window * 0.85)
-            )
-            keep = (f >= 10) & (f <= self.top)
-            db = 10 * np.log10(power[keep] + 1e-20)
-            ax.pcolormesh(
-                t,
-                f[keep],
-                db,
-                shading="auto",
-                cmap="magma",
-                vmin=np.percentile(db, 20),
-                vmax=np.percentile(db, 99.7),
-                rasterized=True,
-            )
-            ax.set_yscale("log")
-            ax.set_ylim(10, self.top)
-            ax.set_xlim(0, AMBIENCE_VIEW_S)
-            ax.set_ylabel("Hz")
-            ax.set_xlabel(f"seconds from {_elapsed(t0)} · raw, real speed")
-            return ax
-
-        title = f"Section {section['number']} · {_elapsed(section['start_s'])}–{_elapsed(section['end_s'])}"
-        return self.build(
-            item["id"], title, "typical stretch, unprocessed", draw,
-            audio=lambda n: self.ambience_audio(t0, n),
-            playhead=lambda _n: (0.0, AMBIENCE_VIEW_S),
+            item["id"], "Listen", "", self._clip_figure(clip),
+            tracks=[(0.4, audio)], voice_at=0.4 + seconds + GAP_AFTER_CLIP_S,
+            wipe=lambda placed, _v: (0.4, seconds),
         )  # fmt: skip
 
-    def _closeup(self, item: dict[str, Any]) -> float:
-        clip = self.clip_of(item["examples"])
-        section = item["section"]
+    def _listen(self, item: dict[str, Any]) -> float:
+        clip = item["clip"]
+        audio = self._clip_audio(clip)
+        seconds = len(audio) / AUDIO_RATE
+        return self.build(
+            item["id"],
+            item["title"],
+            "listen",
+            self._clip_figure(clip),
+            tracks=[(0.5, audio)],
+            wipe=lambda p, v: (0.5, seconds),
+        )
+
+    def _reveal(self, item: dict[str, Any]) -> float:
+        clip = item["clip"]
+        audio = self._clip_audio(clip)
+        return self.build(
+            item["id"],
+            item["title"],
+            "",
+            self._clip_figure(clip),
+            tracks=lambda voice: [(0.4 + voice + LEAD_S, audio)],
+        )
+
+    def _examples(self, item: dict[str, Any]) -> float:
+        examples = item["examples"]
 
         def draw(figure: Figure) -> Axes:
-            top = figure.add_axes((0.06, 0.70, 0.9, 0.17))
-            self.draw_map(top, highlight=section, marks=tuple(e["t0"] for e in item["examples"]))
-            ax = figure.add_axes((0.06, 0.17, 0.9, 0.46))
-            vmax = max(float(np.percentile(d, 99.8)) for _, _, d in clip.picture)
-            for t, f, db in clip.picture:
-                ax.pcolormesh(
-                    t, f, db, shading="auto", cmap="magma", vmin=0, vmax=vmax, rasterized=True
-                )
-            for x0, width, f_lo, f_hi, when in clip.boxes:
-                ax.add_patch(
-                    Rectangle(
-                        (x0, max(f_lo, clip.low)),
-                        width,
-                        min(f_hi, clip.high) - max(f_lo, clip.low),
-                        fill=False,
-                        ec=ACCENT,
-                        lw=2,
-                    )
-                )
+            width = 0.9 / len(examples)
+            last: Axes | None = None
+            for index, clip in enumerate(examples):
+                ax = figure.add_axes((0.06 + index * width, 0.17, width - 0.015, 0.68))
+                self._picture(ax, clip)
+                if index:
+                    ax.set_ylabel("")
+                    ax.set_yticklabels([])
+                last = ax
+            self._ribbon(figure, tuple(e["t0"] for e in examples))
+            assert last is not None  # noqa: S101
+            return last
+
+        def tracks(voice: float) -> list[tuple[float, Audio]]:
+            at, out = 0.4 + voice + LEAD_S, []
+            for clip in examples:
+                audio = self._clip_audio(clip)
+                out.append((at, audio))
+                at += len(audio) / AUDIO_RATE + 0.8
+            return out
+
+        return self.build(
+            item["id"], item["title"], f"{len(examples)} examples", draw, tracks=tracks
+        )
+
+    def _scene(self, item: dict[str, Any]) -> float:
+        clip = item["clip"]
+        seconds = clip["t1"] - clip["t0"]
+
+        def draw(figure: Figure) -> Axes:
+            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            self._picture(ax, {**clip, "f_lo": 10.0, "f_hi": self.top}, low=200.0)
+            rate = item["facts"].get("clicks_each_second")
+            if rate:
                 ax.text(
-                    x0 + width / 2,
-                    clip.high * 0.97,
-                    _elapsed(when),
+                    0.97,
+                    0.9,
+                    f"about {rate} clicks every second",
+                    transform=ax.transAxes,
+                    ha="right",
+                    fontsize=30,
+                    weight="bold",
                     color="white",
-                    ha="center",
-                    va="top",
-                    fontsize=13,
-                    bbox={"facecolor": "black", "alpha": 0.6, "pad": 2},
+                    bbox={"facecolor": "black", "alpha": 0.5, "pad": 8},
                 )
-            ax.set_xlim(0, clip.length)
-            ax.set_ylim(clip.low, clip.high)
-            ax.set_ylabel("Hz")
-            ax.set_xticks([])
-            ax.set_xlabel(
-                "similar examples, one after another"
-                if len(clip.boxes) > 1
-                else "isolated by filtering"
-            )
+            self._ribbon(figure, (clip["t0"],))
             return ax
 
-        count = len(item["examples"])
-        name = LOCAL_LABELS.get(item["label"]) or registry().detectors[item["label"]].screen
-        title = f"{name} · {count} similar examples" if count > 1 else name
-        first = item["examples"][0]
-        pitch = float(np.sqrt(max(first["f_lo"], 5.0) * first["f_hi"]))
-        speed_note = f"{SPEED_UP}x faster (very low)" if clip.speed > 1 else "real speed"
-        similar = " · alike in pitch and length, not proven the same" if count > 1 else ""
-        tags = f"{speed_note} · isolated by filtering · ~{pitch:.0f} Hz, {first['t1'] - first['t0']:.1f} s{similar}"
         return self.build(
-            item["id"], title, tags, draw,
-            audio=lambda n: self.clip_audio(clip, n),
-            playhead=lambda n: (n + LEAD_S, clip.length / clip.speed),
+            item["id"], item["title"], "", draw, voice_at=0.4,
+            tracks=lambda voice: [(0.4 + voice + LEAD_S, self._raw_audio(clip["t0"], seconds))],
         )  # fmt: skip
 
-    def _summary(self) -> float:
-        def draw(figure: Figure) -> None:
-            y = 0.82
-            for section in self.sections:
-                y -= 0.095
-                figure.text(
-                    0.06,
-                    y,
-                    f"{section['number']}. {_elapsed(section['start_s'])}–{_elapsed(section['end_s'])}",
-                    fontsize=20,
-                    color=COLOURS[(section["number"] - 1) % len(COLOURS)],
+    def _compare(self, item: dict[str, Any]) -> float:
+        before, after = item["clips"]
+
+        def draw(figure: Figure) -> Axes:
+            ax1 = figure.add_axes((0.06, 0.17, 0.44, 0.68))
+            ax2 = figure.add_axes((0.52, 0.17, 0.44, 0.68))
+            for ax, clip, label in ((ax1, before, "BEFORE"), (ax2, after, "AFTER")):
+                self._picture(ax, {**clip, "f_lo": 10.0, "f_hi": self.top}, low=30.0)
+                ax.set_yscale("log")
+                ax.text(
+                    0.03,
+                    0.93,
+                    label,
+                    transform=ax.transAxes,
+                    fontsize=30,
+                    weight="bold",
+                    color="white",
+                    bbox={"facecolor": "black", "alpha": 0.55, "pad": 6},
                 )
-                picks = [
-                    s
-                    for s in self.plan["segments"]
-                    if s.get("section") == section["number"] and s["kind"] == "closeup"
-                ]
-                text = " · ".join(
-                    f"{SHORT_LABELS.get(s['label'], s['label'].replace('_', ' '))} ~{np.sqrt(max(s['examples'][0]['f_lo'], 5.0) * s['examples'][0]['f_hi']):.0f} Hz"
-                    for s in picks
-                )
-                figure.text(0.30, y, text, fontsize=16)
+            ax2.set_ylabel("")
+            self._ribbon(figure, (before["t0"], after["t0"]))
+            return ax2
+
+        def tracks(voice: float) -> list[tuple[float, Audio]]:
+            at = 0.4 + voice + LEAD_S
+            first = self._raw_audio(before["t0"], before["t1"] - before["t0"])
+            second = self._raw_audio(after["t0"], after["t1"] - after["t0"])
+            return [(at, first), (at + len(first) / AUDIO_RATE + 0.6, second)]
+
+        return self.build(item["id"], item["title"], "", draw, tracks=tracks)
+
+    def _dots(self, item: dict[str, Any]) -> float:
+        times = item["dots"]
+        clip = item["clip"]
+
+        def draw(figure: Figure) -> Axes:
+            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            self._map(ax)
+            ax.scatter(
+                [t / 3600 for t in times],
+                [max(clip["f_lo"], 11.0)] * len(times),
+                s=26,
+                color="#ffe066",
+                zorder=5,
+                edgecolors="black",
+                linewidths=0.4,
+            )
+            ax.text(
+                0.97,
+                0.9,
+                f"{len(times)} times",
+                transform=ax.transAxes,
+                ha="right",
+                fontsize=44,
+                weight="bold",
+                color="white",
+                bbox={"facecolor": "black", "alpha": 0.55, "pad": 8},
+            )
+            self._ribbon(figure, tuple(times[:60]))
+            return ax
 
         return self.build(
-            "outro",
-            "What we found",
-            "sections found by the computer · names shown only with evidence",
+            item["id"],
+            item["title"],
+            "",
             draw,
+            tracks=lambda voice: [(0.4 + voice + LEAD_S, self._clip_audio(clip))],
         )
 
-    def render(self) -> tuple[list[Path], float]:
-        total = 0.0
+    def _game(self, item: dict[str, Any]) -> float:
+        first, second = item["examples"][0], item["examples"][-1]
+
+        def draw(figure: Figure) -> None:
+            figure.text(
+                0.27,
+                0.5,
+                "A",
+                fontsize=170,
+                ha="center",
+                va="center",
+                weight="bold",
+                color="#ffcf6b",
+            )
+            figure.text(
+                0.73,
+                0.5,
+                "B",
+                fontsize=170,
+                ha="center",
+                va="center",
+                weight="bold",
+                color="#7be495",
+            )
+            figure.text(0.5, 0.25, "Same sound?", fontsize=46, ha="center", weight="bold")
+
+        def tracks(voice: float) -> list[tuple[float, Audio]]:
+            at = 0.4 + voice + LEAD_S
+            a, b = self._clip_audio(first), self._clip_audio(second)
+            return [(at, a), (at + len(a) / AUDIO_RATE + 1.0, b)]
+
+        return self.build(item["id"], item["title"], "", draw, tracks=tracks, after=GAME_THINK_S)
+
+    def _game_answer(self, item: dict[str, Any]) -> float:
+        return self._examples({**item, "examples": [item["examples"][0], item["examples"][-1]]})
+
+    def _rise(self, item: dict[str, Any]) -> float:
+        clip = item["clip"]
+        start, end = item["window"]
+
+        def draw(figure: Figure) -> Axes:
+            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            keep = (self.map_times * 3600 >= start - 900) & (self.map_times * 3600 <= end + 900)
+            band = (self.map_freqs >= clip["f_lo"]) & (self.map_freqs < clip["f_hi"])
+            level = self.map_db[band][:, keep].mean(0)
+            minutes = (self.map_times[keep] * 3600 - start) / 60
+            ax.plot(minutes, level, color="#ffcf6b", lw=3)
+            ax.axvspan(0, (end - start) / 60, color="#ff8a7a", alpha=0.18)
+            ax.set_xlabel("minutes")
+            ax.set_ylabel("level of low sound (dB)")
+            self._ribbon(figure, (start,), (start, end))
+            return ax
+
+        return self.build(
+            item["id"],
+            item["title"],
+            "",
+            draw,
+            tracks=lambda voice: [
+                (0.4 + voice + LEAD_S, self._raw_audio(clip["t0"], clip["t1"] - clip["t0"]))
+            ],
+        )
+
+    def _promise(self, item: dict[str, Any]) -> float:
+        def draw(figure: Figure) -> None:
+            for index, line in enumerate(item["teasers"]):
+                figure.text(
+                    0.1,
+                    0.76 - index * 0.105,
+                    f"{index + 1}",
+                    fontsize=44,
+                    weight="bold",
+                    color=COLOURS[index % len(COLOURS)],
+                )
+                figure.text(0.16, 0.76 - index * 0.105, line, fontsize=40)
+
+        return self.build(item["id"], "In this recording", "", draw)
+
+    def _map_beat(self, item: dict[str, Any]) -> float:
+        def draw(figure: Figure) -> Axes:
+            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            self._map(ax)
+            self._ribbon(figure)
+            return ax
+
+        return self.build(item["id"], self.inp.title, "the whole recording in one picture", draw)
+
+    def _close(self, item: dict[str, Any]) -> float:
+        clip = item["clip"]
+        audio = self._clip_audio(clip)
+        return self.build(
+            item["id"],
+            "Listen again",
+            "",
+            self._clip_figure(clip),
+            tracks=lambda voice: [(0.4, audio)],
+            voice_at=lambda placed: 0.4 + len(audio) / AUDIO_RATE + GAP_AFTER_CLIP_S,
+        )
+
+    def _cta(self, item: dict[str, Any]) -> float:
+        counts = self.plan["counts"]
+        url = self.inp.page_url or "link in the description"
+
+        def draw(figure: Figure) -> None:
+            figure.text(
+                0.5,
+                0.66,
+                f"{counts['clear'] + counts['short_bursts']:,} sounds",
+                fontsize=92,
+                ha="center",
+                weight="bold",
+            )
+            figure.text(
+                0.5,
+                0.5,
+                "Listen to every one. Mark what you think it is.",
+                fontsize=40,
+                ha="center",
+            )
+            figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
+
+        return self.build(item["id"], "", "", draw, after=8.0)
+
+    def render(self) -> tuple[list[Path], float, list[tuple[str, float]]]:
+        handlers = {
+            "hook": self._hook, "promise": self._promise, "map": self._map_beat, "listen": self._listen,
+            "reveal": self._reveal, "examples": self._examples, "scene": self._scene,
+            "compare": self._compare, "dots": self._dots, "game": self._game,
+            "game_answer": self._game_answer, "rise": self._rise, "close": self._close, "cta": self._cta,
+        }  # fmt: skip
+        elapsed = 0.0
+        starts: dict[str, float] = {}
         paths: list[Path] = []
         for item in self.plan["segments"]:
-            kind = item["kind"]
-            total += (
-                self._intro() if kind == "map"
-                else self._ambience(item) if kind == "ambience"
-                else self._closeup(item) if kind == "closeup"
-                else self._summary()
-            )  # fmt: skip
+            starts[item["id"]] = elapsed
+            elapsed += handlers[item["kind"]](item)
             paths.append(self.frames_dir / f"{item['id']}.mp4")
-        return paths, total
+        chapters = [(c["title"], starts[c["segment"]]) for c in self.plan["chapters"]]
+        return paths, elapsed, chapters
+
+    def thumbnail(self, path: Path) -> None:
+        hook = next(s for s in self.plan["segments"] if s["kind"] == "hook")
+        figure = plt.figure(figsize=(12.8, 7.2), dpi=100)
+        ax = figure.add_axes((0.0, 0.0, 1.0, 1.0))
+        self._picture(ax, hook["clip"])
+        ax.axis("off")
+        figure.text(
+            0.05,
+            0.8,
+            "What made this sound?",
+            fontsize=64,
+            weight="bold",
+            color="white",
+            bbox={"facecolor": "black", "alpha": 0.55, "pad": 14},
+        )
+        figure.savefig(path, dpi=100)
+        plt.close(figure)
+
+
+def _timestamp(seconds: float) -> str:
+    whole = int(seconds)
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path) -> None:
+    plan = studio.plan
+    counts = plan["counts"]
+    total = counts["clear"] + counts["short_bursts"]
+    url = studio.inp.page_url or "(link to come)"
+    lines = [f"{_timestamp(start)} {title}" for title, start in chapters]
+    description = (
+        f"{plan['hook']}, and {total:,} other sounds picked out automatically from a hydrophone recording.\n\n"
+        f"Listen to every sound and mark what you think it is: {url}\n\n"
+        + "\n".join(lines)
+        + "\n\nSources are named only where a detector has measured evidence. Most sounds are still unidentified."
+    )
+    path.write_text(
+        json.dumps(
+            {
+                "title": f"What is making this sound? {plan['hook']} and {total:,} more",
+                "description": description,
+                "chapters": lines,
+            },
+            indent=1,
+        )
+    )
 
 
 def _loudness(path: Path, filter_arguments: str = "") -> dict[str, str]:
@@ -576,7 +785,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "1"
+    version = "2"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0
@@ -585,7 +794,12 @@ class RenderVideo(Tool[RenderInput, VideoReport]):
         if shutil.which("ffmpeg") is None:
             raise PermanentError("ffmpeg is not installed")
         studio = Studio(inp, ctx.artifacts_dir)
-        paths, expected = studio.render()
+        paths, expected, chapters = studio.render()
         output = ctx.artifacts_dir / VIDEO_NAME
         _finish(paths, studio.frames_dir, output)
-        return ToolResult(check_video(output, expected, len(paths), VIDEO_NAME))
+        write_metadata(studio, chapters, ctx.artifacts_dir / METADATA_NAME)
+        studio.thumbnail(ctx.artifacts_dir / THUMBNAIL_NAME)
+        report = check_video(output, expected, len(paths), VIDEO_NAME)
+        return ToolResult(
+            report.model_copy(update={"metadata": METADATA_NAME, "thumbnail": THUMBNAIL_NAME})
+        )

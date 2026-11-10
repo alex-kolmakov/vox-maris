@@ -1,0 +1,220 @@
+"""The video's shape: opens on the best sound, varies, ends at the page. Any recording."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pytest
+
+from voxmaris import story
+from voxmaris.sections import Difference, Section, SectionStats
+from voxmaris.story import Find, build_story, build_story_facts, template_script
+
+
+def clip(f_lo: float = 500.0, f_hi: float = 900.0) -> dict[str, float]:
+    return {"t0": 10.0, "t1": 12.0, "f_lo": f_lo, "f_hi": f_hi}
+
+
+def find(kind: str, score: float, label: str, **facts: Any) -> Find:
+    dots = [10.0, 20.0, 30.0]
+    examples = [clip(), {**clip(), "t0": 90.0, "t1": 92.0}]
+    if kind == "vessel":
+        facts["window"] = [0.0, 300.0]
+    return Find(
+        kind,
+        f"{kind} title",
+        examples,
+        score,
+        label,
+        {"source": "s", "claim": "probably", **facts},
+        dots,
+    )
+
+
+SECTION = Section(1, 0.0, 600.0, 100.0, (Difference("clicks", 1.0),), 1.0)
+TWO = Section(2, 600.0, 1200.0, 700.0, (Difference("clicks", 1.0),), 1.0)
+ALL = [
+    find("named", 120, "humpback"),
+    find("biological", 90, "biological_call"),
+    find("mystery", 70, "mystery"),
+    find("vessel", 40, "vessel"),
+    find("ambient", 30, "snapping_shrimp"),
+    find("change", 20, "change", what_changes="louder"),
+]
+
+
+def plan(finds: list[Find] | None = None) -> dict[str, Any]:
+    return build_story(
+        ALL if finds is None else finds,
+        [SECTION, TWO],
+        1200.0,
+        10,
+        20,
+        "https://example.invalid/page",
+    )
+
+
+def kinds(result: dict[str, Any]) -> list[str]:
+    return [s["kind"] for s in result["segments"]]
+
+
+def test_opens_cold_on_the_best_sound_and_ends_at_the_page() -> None:
+    result = plan()
+    assert kinds(result)[:3] == ["hook", "promise", "map"]
+    assert kinds(result)[-2:] == ["close", "cta"]
+    assert result["segments"][0]["clip"] == result["segments"][-2]["clip"]
+    assert result["page_url"]
+
+
+def test_the_best_find_is_saved_for_last() -> None:
+    assert plan()["acts"][-1] == "named title"
+
+
+def test_the_second_best_comes_right_after_the_opening() -> None:
+    assert plan()["acts"][0] == "biological title"
+
+
+def test_acts_are_capped_and_different_from_each_other() -> None:
+    result = plan()
+    assert len(result["acts"]) == story.MAX_ACTS
+    assert len(set(result["acts"])) == len(result["acts"])
+
+
+def test_the_listening_game_only_uses_sounds_that_repeat() -> None:
+    assert "game" in kinds(plan())
+    assert "game" not in kinds(plan([find("named", 100, "humpback")]))
+
+
+def test_a_silent_beat_lets_the_sound_speak_before_the_name() -> None:
+    result = plan([find("named", 100, "humpback"), find("change", 20, "change")])
+    listen = next(s for s in result["segments"] if s["kind"] == "listen")
+    assert listen["words"] == 0
+
+
+def test_hook_prefers_something_audible_over_slowed_low_sounds() -> None:
+    low = find("named", 150, "humpback")
+    low.examples = [clip(20.0, 60.0)]
+    high = find("biological", 90, "biological_call")
+    result = plan([low, high])
+    assert result["segments"][0]["clip"]["f_hi"] >= story.PRIORITY_AUDIBLE_HZ
+
+
+def test_a_recording_with_nothing_found_still_makes_a_short_video() -> None:
+    result = plan([])
+    assert kinds(result)[0] == "hook"
+    assert kinds(result)[-1] == "cta"
+
+
+def test_every_segment_with_words_gets_a_template_line() -> None:
+    result = plan()
+    script = template_script(result, build_story_facts(result))
+    assert set(script) == {s["id"] for s in result["segments"] if s["words"]}
+    assert all(line.strip() for line in script.values())
+
+
+def test_chapters_start_at_the_beginning_and_there_are_enough() -> None:
+    result = plan()
+    assert result["chapters"][0]["segment"] == "o_hook"
+    assert len(result["chapters"]) >= 3
+
+
+@pytest.mark.parametrize(
+    ("hz", "word"),
+    [
+        (20, "below the lowest"),
+        (200, "low notes"),
+        (400, "middle"),
+        (1500, "high notes"),
+        (9000, "higher than any"),
+    ],
+)
+def test_pitch_is_compared_with_something_familiar(hz: float, word: str) -> None:
+    assert word in story.pitch_comparison(hz)
+
+
+def test_lengths_are_compared_with_something_familiar() -> None:
+    assert story.length_comparison(0.1) == "over in a blink"
+    assert "breath" in story.length_comparison(2.0)
+
+
+def row(
+    t0: float,
+    *,
+    peak: float = 40,
+    lo: float = 500,
+    hi: float = 900,
+    length: float = 2.0,
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
+        "t0": t0,
+        "t1": t0 + length,
+        "f_lo": lo,
+        "f_hi": hi,
+        "peak_db": peak,
+        "scale": "MAIN",
+        "clear": True,
+        **extra,
+    }
+
+
+def stats() -> tuple[SectionStats, ...]:
+    edges = (60.0, 800.0, 4000.0)
+    return (
+        SectionStats(edges, (0.0, 0.0, 0.0), 1, 1, 1, 0, 0),
+        SectionStats(edges, (10.0, 0.0, 0.0), 1, 1, 1, 0, 0),
+    )
+
+
+def test_finds_cover_the_big_change_between_sections() -> None:
+    finds = story.collect_finds([SECTION, TWO], stats(), [], [], [], {}, [], [[], []], [], 1200.0)
+    change = next(f for f in finds if f.kind == "change")
+    assert "louder" in change.facts["what_changes"]
+
+
+def test_smooth_sounds_become_biological_finds() -> None:
+    call = row(
+        100, contour={"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_db": 25.0}
+    )
+    finds = story.collect_finds([SECTION], stats()[:1], [call], [], [call], {}, [], [[]], [], 600.0)
+    assert finds[0].kind == "biological"
+    assert "whistle" in finds[0].facts["sounds_like"]
+
+
+def test_short_repeated_sounds_become_a_mystery_only_when_confirmed() -> None:
+    short = row(100, length=0.3, confirmed_repeats=9)
+    assert [
+        f.kind
+        for f in story.collect_finds(
+            [SECTION], stats()[:1], [short], [], [short], {}, [], [[]], [], 600.0
+        )
+    ] == ["mystery"]
+    unconfirmed = row(100, length=0.3)
+    assert (
+        story.collect_finds(
+            [SECTION], stats()[:1], [unconfirmed], [], [unconfirmed], {}, [], [[]], [], 600.0
+        )
+        == []
+    )
+
+
+def test_named_only_when_the_claim_survived() -> None:
+    every = [row(110, lo=500, hi=900, length=2.0)]
+    runs = {"humpback": [(100.0, 150.0)]}
+    assert (
+        story.collect_finds([SECTION], stats()[:1], [], [], every, runs, [], [[]], [], 600.0) == []
+    )
+    named = story.collect_finds(
+        [SECTION], stats()[:1], [], [], every, runs, [], [["humpback whale song"]], [], 600.0
+    )
+    assert named[0].kind == "named"
+
+
+def test_facts_carry_no_digits_or_file_names() -> None:
+    result = plan()
+    facts = build_story_facts(result)
+    for beat in facts["beats"].values():
+        beat_text = str({k: v for k, v in beat.items() if k != "kind"})
+        assert ".wav" not in beat_text
+    assert np.isfinite(result["total_s"])

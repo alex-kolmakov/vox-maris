@@ -48,6 +48,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RET", "PTH", "S", "BLE", 
 ignore = ["PLR0913", "PLR0917", "PLR2004", "S301"]
 
 [tool.ruff.lint.per-file-ignores]
+"src/voxmaris/story.py" = ["E501"]
 "src/voxmaris/tools/render_video.py" = ["E501", "RUF001", "RUF028", "PLC0415", "S603", "S607", "PLR0915"]
 "tests/**" = ["S101", "S603", "S607", "PLR0915", "SLF001", "E501"]
 "scripts/**" = ["T20", "S603", "S607", "E501"]
@@ -86,7 +87,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
 type = "layers"
-layers = ["cli", "workflow", "(agent)", "tools", "report | storyboard", "runner | detection | sections | sources | provenance", "budget | trace | store", "limits | errors", "contracts"]
+layers = ["cli", "workflow", "(agent)", "tools", "story", "report | storyboard", "runner | detection | sections | sources | provenance", "budget | trace | store", "limits | errors", "contracts"]
 containers = ["voxmaris"]
 exhaustive = false
 
@@ -102,6 +103,7 @@ source_modules = [
     "voxmaris.sources",
     "voxmaris.provenance",
     "voxmaris.storyboard",
+    "voxmaris.story",
     "voxmaris.runner",
     "voxmaris.budget",
     "voxmaris.trace",

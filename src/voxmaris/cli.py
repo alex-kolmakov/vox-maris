@@ -41,6 +41,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--video", action="store_true", help="also make the narrated video")
     run.add_argument("--title", default=None, help="title shown on screen; never sent to a model")
     run.add_argument("--voice", default="bf_emma")
+    run.add_argument(
+        "--page-url", default="", help="address of the listening page, shown on the end card"
+    )
     run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
     run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
     args = parser.parse_args(argv)
@@ -74,6 +77,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             voice=args.voice,
             title=args.title or args.id,
             script_from=args.script_from or "",
+            page_url=args.page_url,
             manifest=manifest,
         )
     summary = run_recording(

@@ -242,7 +242,6 @@ def clean(plan: dict[str, Any]) -> dict[str, str]:
         ("Probably a whale calling.", "unsupported sound source"),
         ("word " * 60, "budget"),
         ("A hydrophone is an underwater microphone here.", "filler"),
-        ("Its source is not known at all.", "only in the outro"),
     ],
 )
 def test_script_checks_catch_each_failure(text: str, expected: str) -> None:
@@ -635,3 +634,11 @@ def test_short_clear_sounds_are_checked_even_when_bursts_are_plentiful() -> None
     bursts = [{**burst(20.0 + i, 90 - i), "t1": 20.05 + i} for i in range(40)]
     anchors, _, _ = storyboard.repeat_candidates([SECTION], [clear_short], bursts, [clear_short])
     assert clear_short in anchors
+
+
+def test_uncertainty_may_only_be_mentioned_twice() -> None:
+    plan, _ = plan_and_facts()
+    script = clean(plan)
+    for sid in list(script)[:3]:
+        script[sid] = f"Whatever made this one {sid[-1]}x is not known at all."
+    assert any("too many mentions" in i for i in storyboard.script_issues(script, plan))

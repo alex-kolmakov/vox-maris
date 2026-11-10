@@ -1,0 +1,572 @@
+"""Turn what was found into a video people want to keep watching.
+
+The shape is fixed, the content is not: open cold on the best sound, promise what is coming,
+then move through different kinds of act, best find last, and end by sending people to the page.
+Everything is chosen from measurements, so any recording gets the same treatment.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from voxmaris.sections import Section, SectionStats
+from voxmaris.storyboard import (
+    BIOLOGICAL,
+    REG,
+    SHRIMP,
+    SHRIMP_ID,
+    VESSEL,
+    VESSEL_ID,
+    _box,
+    _by_pitch,
+    _centre,
+    _matches_shape,
+    _similar_in,
+    contour_kind,
+    count_words,
+    length_word,
+    pitch_word,
+    repeat_count,
+    showable,
+    span_words,
+    when_words,
+)
+
+MAX_ACTS = 5
+LISTEN_LEAD_S = 1.0
+SCORE = {
+    "named": 100.0,
+    "biological": 80.0,
+    "mystery": 60.0,
+    "vessel": 40.0,
+    "ambient": 30.0,
+    "change": 20.0,
+}
+PRIORITY_AUDIBLE_HZ = 250.0
+MAX_DOTS = 400
+MIN_MYSTERY_REPEATS = 6
+WORDS = {
+    "hook": 24, "promise": 28, "map": 26, "reveal": 34, "more": 18, "scene": 34, "compare": 34,
+    "dots": 34, "game": 12, "game_answer": 22, "rise": 32, "close": 36, "cta": 24,
+}  # fmt: skip
+PIANO = (
+    (27.5, "below the lowest note on a piano"),
+    (110.0, "down among the deepest notes on a piano"),
+    (262.0, "around the low notes on a piano"),
+    (523.0, "near the middle of a piano"),
+    (2093.0, "up in the high notes of a piano"),
+    (4186.0, "near the very top of a piano"),
+)
+ACT_TITLES = {
+    "ambient": "The sound that never stops",
+    "change": "The moment everything changes",
+    "mystery": "Again and again",
+    "vessel": "Something passing",
+    "biological": "Is something calling?",
+}
+
+
+def pitch_comparison(hz: float) -> str:
+    return next((text for limit, text in PIANO if hz < limit), "higher than any note on a piano")
+
+
+def length_comparison(seconds: float) -> str:
+    bands = (
+        (0.3, "over in a blink"),
+        (1.0, "about a heartbeat long"),
+        (4.0, "about one breath long"),
+    )
+    return next((text for limit, text in bands if seconds < limit), "longer than a held breath")
+
+
+@dataclass
+class Find:
+    kind: str
+    title: str
+    examples: list[dict[str, float]]
+    score: float
+    label: str
+    facts: dict[str, Any] = field(default_factory=dict)
+    dots: list[float] = field(default_factory=list)
+
+
+def _sound_facts(row: dict[str, Any]) -> dict[str, Any]:
+    centre = _centre(row)
+    length = row["t1"] - row["t0"]
+    return {
+        "pitch": pitch_word(centre),
+        "pitch_compared": pitch_comparison(centre),
+        "length": length_word(length),
+        "length_compared": length_comparison(length),
+    }
+
+
+def _audible_bonus(row: dict[str, float]) -> float:
+    return 15.0 if row["f_hi"] >= PRIORITY_AUDIBLE_HZ else 0.0
+
+
+def _similar_times(row: dict[str, Any], pool: list[dict[str, Any]]) -> list[float]:
+    return sorted(r["t0"] for r in _similar_in(row, pool))[:MAX_DOTS]
+
+
+def _examples(row: dict[str, Any], clear: list[dict[str, Any]]) -> list[dict[str, float]]:
+    near = [o for o in _similar_in(row, clear) if abs(o["t0"] - row["t0"]) >= 30.0]
+    near.sort(key=lambda o: o["peak_db"], reverse=True)
+    return [_box(row), *[_box(o) for o in near[:2]]]
+
+
+def _named_finds(
+    every: list[dict[str, Any]],
+    clear: list[dict[str, Any]],
+    runs: dict[str, list[tuple[float, float]]],
+) -> list[Find]:
+    finds: list[Find] = []
+    for key, items in runs.items():
+        detector = REG[key]
+        inside = [
+            r
+            for r in every
+            if _matches_shape(r, detector) and any(a <= r["t0"] and r["t1"] <= b for a, b in items)
+        ]
+        if not inside:
+            continue
+        row = max(inside, key=lambda r: r["peak_db"])
+        finds.append(
+            Find(
+                "named",
+                detector.spoken.capitalize(),
+                _examples(row, inside),
+                SCORE["named"] + (detector.claim == "probably") * 20 + _audible_bonus(row),
+                key,
+                {
+                    **_sound_facts(row),
+                    "source": detector.spoken,
+                    "claim": detector.claim,
+                    "how_we_know": detector.how_we_know,
+                    "stretches_found": count_words(len(items)),
+                },
+            )
+        )
+    return finds
+
+
+def _biological_finds(clear: list[dict[str, Any]], pool: list[dict[str, Any]]) -> list[Find]:
+    calls = [r for r in clear if contour_kind(r) and showable(r, pool)]
+    calls.sort(key=lambda r: r["peak_db"], reverse=True)
+    if not calls:
+        return []
+    row = calls[0]
+    kind = contour_kind(row)
+    return [
+        Find(
+            "biological",
+            f"A {kind}",
+            _examples(row, calls),
+            SCORE["biological"] + row["peak_db"] / 10 + _audible_bonus(row),
+            "biological_call",
+            {
+                **_sound_facts(row),
+                "sounds_like": f"a {kind}: smooth, and moving in pitch",
+                "source": BIOLOGICAL,
+                "claim": "probably",
+                "others_like_it": count_words(len(calls) - 1),
+            },
+            [r["t0"] for r in calls[:MAX_DOTS]],
+        )
+    ]
+
+
+def _mystery_finds(
+    clear: list[dict[str, Any]], percussive: list[dict[str, Any]], pool: list[dict[str, Any]],
+    shrimp_everywhere: bool,
+) -> list[Find]:  # fmt: skip
+    short = [
+        r for r in [*clear, *percussive] if r.get("confirmed_repeats", 0) >= MIN_MYSTERY_REPEATS
+    ]
+    if shrimp_everywhere:
+        short = [r for r in short if r["f_lo"] < (REG[SHRIMP_ID].min_closeup_hz or 0.0)]
+    if not short:
+        return []
+    row = max(short, key=lambda r: (repeat_count(r, pool), r["peak_db"]))
+    times = _similar_times(row, pool)
+    return [
+        Find(
+            "mystery",
+            ACT_TITLES["mystery"],
+            [
+                _box(row),
+                *[
+                    _box(r)
+                    for r in sorted(_similar_in(row, short), key=lambda s: -s["peak_db"])[:1]
+                ],
+            ],
+            SCORE["mystery"] + min(repeat_count(row, pool), 40) / 4 + _audible_bonus(row),
+            "mystery",
+            {
+                **_sound_facts(row),
+                "times_it_repeats": count_words(repeat_count(row, pool)),
+                "where": "scattered through the whole recording",
+            },
+            times,
+        )
+    ]
+
+
+def collect_finds(
+    sections: list[Section],
+    stats: tuple[SectionStats, ...],
+    clear: list[dict[str, Any]],
+    percussive: list[dict[str, Any]],
+    every: list[dict[str, Any]],
+    runs: dict[str, list[tuple[float, float]]],
+    passages: list[tuple[float, float, float]],
+    names: list[list[str]],
+    found: list[dict[str, Any]],
+    total_s: float,
+) -> list[Find]:
+    """Everything worth a place in the video, scored. No per-recording decisions."""
+    pool = [*every, *percussive]
+    flat = [n for here in names for n in here]
+    shrimp_everywhere = flat.count(SHRIMP) * 2 >= len(sections)
+    finds = [
+        *_named_finds(every, clear, {k: v for k, v in runs.items() if REG[k].spoken in flat}),
+        *_biological_finds(clear, pool),
+        *_mystery_finds(clear, percussive, pool, shrimp_everywhere),
+    ]
+    crackle = [c["crackle"] for c in found if c.get("crackle")]
+    if SHRIMP in flat and crackle:
+        best = max(
+            sections, key=lambda s: names[s.number - 1].count(SHRIMP) * (s.end_s - s.start_s)
+        )
+        t0 = min(best.ambience_s + 20.0, best.end_s - 12.0)
+        rate = float(np.median([c["rate"] for c in crackle]))
+        finds.append(
+            Find(
+                "ambient",
+                ACT_TITLES["ambient"],
+                [{"t0": t0, "t1": t0 + 10.0, "f_lo": 2000.0, "f_hi": min(16000.0, 1e9)}],
+                SCORE["ambient"],
+                SHRIMP_ID,
+                {
+                    "source": REG[SHRIMP_ID].spoken,
+                    "claim": "probably",
+                    "clicks_each_second": round(rate),
+                    "how_we_know": REG[SHRIMP_ID].how_we_know,
+                },
+            )
+        )
+    if VESSEL in flat and passages:
+        start, end, loudest = max(passages, key=lambda p: p[1] - p[0])
+        band = REG[VESSEL_ID].band_hz or (20.0, 1000.0)
+        finds.append(
+            Find(
+                "vessel",
+                ACT_TITLES["vessel"],
+                [
+                    {
+                        "t0": max(start, loudest - 10.0),
+                        "t1": loudest + 10.0,
+                        "f_lo": band[0],
+                        "f_hi": band[1],
+                    }
+                ],
+                SCORE["vessel"],
+                VESSEL_ID,
+                {
+                    "source": VESSEL,
+                    "claim": "possibly",
+                    "lasts": span_words(end - start),
+                    "others_like_it": count_words(len(passages) - 1),
+                    "how_we_know": REG[VESSEL_ID].how_we_know,
+                    "window": [start, end],
+                },
+            )
+        )
+    if len(sections) >= 2 and len(stats) == len(sections):
+        jumps = [
+            sum(abs(a - b) for a, b in zip(stats[i].band_db, stats[i + 1].band_db, strict=True))
+            for i in range(len(sections) - 1)
+        ]
+        i = int(np.argmax(jumps))
+        before, after = _by_pitch(stats[i]), _by_pitch(stats[i + 1])
+        loudest_change = max(after, key=lambda w: abs(after[w] - before[w]))
+        delta = after[loudest_change] - before[loudest_change]
+        finds.append(
+            Find(
+                "change",
+                ACT_TITLES["change"],
+                [
+                    {
+                        "t0": max(sections[i].start_s, sections[i + 1].start_s - 70.0),
+                        "t1": sections[i + 1].start_s - 60.0,
+                        "f_lo": 10.0,
+                        "f_hi": 1e9,
+                    },
+                    {
+                        "t0": sections[i + 1].start_s + 60.0,
+                        "t1": sections[i + 1].start_s + 70.0,
+                        "f_lo": 10.0,
+                        "f_hi": 1e9,
+                    },
+                ],
+                SCORE["change"],
+                "change",
+                {
+                    "when": when_words(sections[i + 1].start_s, total_s),
+                    "what_changes": f"{'louder' if delta > 0 else 'quieter'} at {loudest_change} pitches",
+                    "what_changes_size": "a large change" if abs(delta) >= 8 else "a clear change",
+                },
+            )
+        )
+    return finds
+
+
+def _ordered_acts(finds: list[Find], hook: Find) -> list[Find]:
+    """Second-best first to hold on after the opening, weakest in the middle, the best one last."""
+    others = sorted([f for f in finds if f is not hook], key=lambda f: f.score, reverse=True)
+    chosen = others[: MAX_ACTS - 1]
+    if not chosen:
+        return [hook]
+    return [chosen[0], *chosen[:0:-1], hook]
+
+
+def _act_segments(number: int, find: Find, next_title: str | None) -> list[dict[str, Any]]:
+    prefix = f"a{number}"
+    base = {"act": number}
+    next_facts = {"next_part_is_about": next_title} if next_title else {}
+    if find.kind in ("named", "biological"):
+        beats: list[dict[str, Any]] = [
+            {"id": f"{prefix}_listen", "kind": "listen", "words": 0, "clip": find.examples[0]},
+            {
+                "id": f"{prefix}_reveal",
+                "kind": "reveal",
+                "words": WORDS["reveal"],
+                "clip": find.examples[0],
+                "facts": find.facts,
+            },
+        ]
+        if len(find.examples) > 1:
+            beats.append(
+                {
+                    "id": f"{prefix}_more",
+                    "kind": "examples",
+                    "words": WORDS["more"],
+                    "examples": find.examples,
+                    "facts": {"count_played": count_words(len(find.examples)), **next_facts},
+                }
+            )
+        else:
+            beats[-1]["facts"] = {**find.facts, **next_facts}
+    elif find.kind == "ambient":
+        beats = [
+            {
+                "id": f"{prefix}_scene",
+                "kind": "scene",
+                "words": WORDS["scene"],
+                "clip": find.examples[0],
+                "facts": {**find.facts, **next_facts},
+            }
+        ]
+    elif find.kind == "change":
+        beats = [
+            {
+                "id": f"{prefix}_compare",
+                "kind": "compare",
+                "words": WORDS["compare"],
+                "clips": find.examples,
+                "facts": {**find.facts, **next_facts},
+            }
+        ]
+    elif find.kind == "vessel":
+        beats = [
+            {
+                "id": f"{prefix}_rise",
+                "kind": "rise",
+                "words": WORDS["rise"],
+                "clip": find.examples[0],
+                "window": find.facts["window"],
+                "facts": {k: v for k, v in {**find.facts, **next_facts}.items() if k != "window"},
+            }
+        ]
+    else:
+        beats = [
+            {
+                "id": f"{prefix}_dots",
+                "kind": "dots",
+                "words": WORDS["dots"],
+                "clip": find.examples[0],
+                "dots": find.dots,
+                "facts": find.facts,
+            },
+            {
+                "id": f"{prefix}_game",
+                "kind": "game",
+                "words": WORDS["game"],
+                "examples": find.examples,
+                "facts": {"question": "are these the same sound?"},
+            },
+            {
+                "id": f"{prefix}_answer",
+                "kind": "game_answer",
+                "words": WORDS["game_answer"],
+                "examples": find.examples,
+                "facts": {
+                    "answer": "they match closely in pitch, length and character, which does not prove one source",
+                    **next_facts,
+                },
+            },
+        ]
+    return [{**base, "title": find.title, "label": find.label, **beat} for beat in beats]
+
+
+def build_story(
+    finds: list[Find], sections: list[Section], total_s: float, clear_count: int,
+    percussive_count: int, page_url: str = "",
+) -> dict[str, Any]:  # fmt: skip
+    """The ordered list of what the viewer sees and hears."""
+    if not finds:
+        finds = [_quiet_find(sections, total_s)]
+    audible = [
+        f
+        for f in finds
+        if f.kind not in ("change", "ambient") and f.examples[0]["f_hi"] >= PRIORITY_AUDIBLE_HZ
+    ]
+    hook = max(audible or finds, key=lambda f: f.score)
+    acts = _ordered_acts(finds, hook)
+    hook_clip = hook.examples[0]
+    teasers = [act.title for act in acts]
+    segments: list[dict[str, Any]] = [
+        {
+            "id": "o_hook",
+            "kind": "hook",
+            "words": WORDS["hook"],
+            "clip": hook_clip,
+            "title": hook.title,
+            "label": hook.label,
+            "facts": {
+                **hook.facts,
+                "recording_length": span_words(total_s),
+                "total_sounds_found": count_words(clear_count + percussive_count),
+            },
+        },
+        {
+            "id": "o_promise",
+            "kind": "promise",
+            "words": WORDS["promise"],
+            "teasers": teasers,
+            "facts": {"parts_ahead": teasers},
+        },
+        {
+            "id": "o_map",
+            "kind": "map",
+            "words": WORDS["map"],
+            "facts": {"recording_length": span_words(total_s), "parts": count_words(len(sections))},
+        },
+    ]
+    chapters = [{"title": "Listen", "segment": "o_hook"}]
+    for number, act in enumerate(acts, start=1):
+        following = acts[number].title if number < len(acts) else None
+        beats = _act_segments(number, act, following)
+        chapters.append({"title": act.title, "segment": beats[0]["id"]})
+        segments += beats
+    limits = (
+        "Only a few of these sounds have a likely source. Most are still unidentified, and no "
+        "person has checked them."
+    )
+    segments += [
+        {
+            "id": "e_close",
+            "kind": "close",
+            "words": WORDS["close"],
+            "clip": hook_clip,
+            "facts": {"opening_sound": hook.title, "limits": limits},
+        },
+        {
+            "id": "e_cta",
+            "kind": "cta",
+            "words": WORDS["cta"],
+            "facts": {
+                "sounds_on_the_page": count_words(clear_count + percussive_count),
+                "what_viewers_can_do": "listen to every sound, and mark what they think it is",
+            },
+        },
+    ]
+    chapters.append({"title": "Listen to all of them", "segment": "e_close"})
+    return {
+        "total_s": total_s,
+        "sections": [
+            {"number": s.number, "start_s": s.start_s, "end_s": s.end_s, "ambience_s": s.ambience_s}
+            for s in sections
+        ],
+        "segments": segments,
+        "chapters": chapters,
+        "hook": hook.title,
+        "acts": [act.title for act in acts],
+        "page_url": page_url,
+        "counts": {"clear": clear_count, "short_bursts": percussive_count},
+    }
+
+
+def _quiet_find(sections: list[Section], total_s: float) -> Find:
+    section = max(sections, key=lambda s: s.unusualness)
+    t0 = min(section.ambience_s, max(0.0, total_s - 12.0))
+    return Find(
+        "ambient", "A quiet recording", [{"t0": t0, "t1": t0 + 10.0, "f_lo": 10.0, "f_hi": 1e9}], 1.0,
+        "quiet", {"what": "nothing stood out strongly in this recording"},
+    )  # fmt: skip
+
+
+def build_story_facts(plan: dict[str, Any]) -> dict[str, Any]:
+    """What the writer may say, beat by beat, in words only."""
+    words_of = {
+        s["id"]: {
+            "kind": s["kind"],
+            **{
+                k: v
+                for k, v in s.get("facts", {}).items()
+                if not isinstance(v, list) or k == "parts_ahead"
+            },
+        }
+        for s in plan["segments"]
+        if s["words"]
+    }
+    allowed = sorted(
+        {w for s in plan["segments"] if s.get("label") in REG for w in REG[s["label"]].words}
+    )
+    return {"beats": words_of, "allowed_source_words": allowed}
+
+
+def template_script(plan: dict[str, Any], facts: dict[str, Any]) -> dict[str, str]:
+    """Plain narration with no model, so a video can always be produced."""
+    script: dict[str, str] = {}
+    for segment in plan["segments"]:
+        if not segment["words"]:
+            continue
+        beat = segment.get("facts", {})
+        script[segment["id"]] = _template_line(segment, beat)
+    return script
+
+
+def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
+    kind = segment["kind"]
+    claim = f"{beat['claim'].capitalize()} " if beat.get("claim") else ""
+    source = beat.get("source", "")
+    lines = {
+        "hook": f"{claim}{source or 'a sound'}, {beat.get('pitch_compared', 'somewhere in the water')}. Picked from {beat.get('recording_length', 'a long recording')} of listening.",
+        "promise": "Here is what is hidden in this recording.",
+        "map": f"This is the whole recording in one picture: {beat.get('recording_length', '')}, in {beat.get('parts', '')} parts.",
+        "reveal": f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
+        "examples": "Here are a few more that sound alike.",
+        "scene": f"{claim}{source}: it runs through all of this recording.",
+        "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}.",
+        "dots": f"This short sound comes back {beat.get('times_it_repeats', 'many')} times.",
+        "game": "Are these the same sound?",
+        "game_answer": "They match closely, though that does not prove one source.",
+        "rise": f"{claim}{source}, lasting {beat.get('lasts', 'minutes')}.",
+        "close": f"Back to where we started: {beat.get('opening_sound', 'that sound')}. {beat.get('limits', '')}",
+        "cta": f"All {beat.get('sounds_on_the_page', 'of the')} sounds are on the page. Listen, and mark what you hear.",
+    }
+    return lines[kind]

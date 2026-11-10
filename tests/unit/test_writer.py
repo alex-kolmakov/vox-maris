@@ -15,7 +15,7 @@ from voxmaris.contracts import Resource, SpanKind
 from voxmaris.limits import Limits
 from voxmaris.sections import Difference, Section
 from voxmaris.store import RunStore
-from voxmaris.storyboard import build_facts, build_plan
+from voxmaris.story import Find, build_story, build_story_facts
 from voxmaris.trace import Tracer, check_trace
 
 CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0, "scale": "MAIN"}]
@@ -23,12 +23,20 @@ CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0,
 
 def plan_facts() -> tuple[dict[str, Any], dict[str, Any]]:
     section = Section(1, 0.0, 600.0, 100.0, (Difference("clicks", 1.0),), 1.0)
-    plan = build_plan([section], CLEAR, [], CLEAR, 600.0)
-    return plan, build_facts(plan, 1, 0)
+    find = Find(
+        "ambient",
+        "Title",
+        [{"t0": 10.0, "t1": 20.0, "f_lo": 300.0, "f_hi": 900.0}],
+        30.0,
+        "snapping_shrimp",
+        {"source": "x", "claim": "probably"},
+    )
+    plan = build_story([find], [section], 600.0, 1, 0)
+    return plan, build_story_facts(plan)
 
 
 PLAN, FACTS = plan_facts()
-PARTS = [["intro"], ["s1", "s1_1"], ["outro"]]
+PARTS = [["o_hook", "o_promise", "o_map"], ["a1_scene"], ["e_close", "e_cta"]]
 LETTERS = "abcdefgh"
 
 
@@ -38,8 +46,10 @@ WORDS = ("amber", "birch", "cedar", "delta", "ember", "fjord", "grove", "heron")
 def lines(ids: list[str], text: str = "Plain") -> list[dict[str, str]]:
     out = []
     for s in ids:
-        a, b = WORDS[len(s) % 8], WORDS[sum(map(ord, s)) % 8]
-        out.append({"segment": s, "text": f"{text} {a} tide {b} quiet."})
+        code = sum(map(ord, s))
+        out.append(
+            {"segment": s, "text": f"{WORDS[code % 8]} {WORDS[(code * 3) % 7]} {text} tide quiet."}
+        )
     return out
 
 
@@ -62,7 +72,7 @@ def full() -> list[ModelResponse]:
 
 
 STOP = ModelResponse(parts=[], usage=usage(), finish_reason="length")
-ISSUE = {"segment": "intro", "claim": "c", "problem": "not supported"}
+ISSUE = {"segment": "o_hook", "claim": "c", "problem": "not supported"}
 
 
 @pytest.fixture
@@ -95,7 +105,7 @@ def test_later_parts_see_earlier_text(writing_for: Any) -> None:
 
 
 def test_code_checks_send_a_part_back(writing_for: Any) -> None:
-    bad = lines(["intro"])
+    bad = lines(PARTS[0])
     bad[0]["text"] = "This is at 200 somewhere."
     script = Script(draft(bad), *full(), verdict())
     assert run(writing_for(script)).source == "agent"
@@ -103,24 +113,24 @@ def test_code_checks_send_a_part_back(writing_for: Any) -> None:
 
 
 def test_part_cannot_write_other_segments(writing_for: Any) -> None:
-    script = Script(draft(lines(["intro", "outro"])), *full(), verdict())
+    script = Script(draft(lines(["o_hook", "e_cta"])), *full(), verdict())
     assert run(writing_for(script)).source == "agent"
     assert "not requested" in str(script.seen[1])
 
 
 def test_fact_check_redoes_only_the_affected_part(writing_for: Any) -> None:
-    fix = draft(lines(["intro"], "Better"))
+    fix = draft(lines(PARTS[0], "Better"))
     script = Script(*full(), verdict([ISSUE]), fix, verdict())
     result = run(writing_for(script))
     assert result.revisions == 1
     assert result.open_issues == ()
-    assert "Better" in result.script["intro"]
+    assert "Better" in result.script["o_hook"]
     assert "not supported" in str(script.seen[4])
 
 
 def test_revisions_are_capped_and_issues_stay_visible(writing_for: Any, limits: Limits) -> None:
     capped = limits.model_copy(update={"script_revisions": 1})
-    script = Script(*full(), verdict([ISSUE]), draft(lines(["intro"], "Two")), verdict([ISSUE]))
+    script = Script(*full(), verdict([ISSUE]), draft(lines(PARTS[0], "Two")), verdict([ISSUE]))
     result = run(writing_for(script, lim=capped))
     assert result.source == "agent"
     assert len(result.open_issues) == 1
@@ -133,15 +143,15 @@ def test_a_cut_off_part_is_retried_before_the_template(writing_for: Any) -> None
     )
     result = run(writing_for(script))
     assert result.source == "agent"
-    assert "Plain" in result.script["intro"]
+    assert "Plain" in result.script["o_hook"]
 
 
 def test_one_failed_part_uses_the_template_for_that_part(writing_for: Any) -> None:
     script = Script(STOP, STOP, draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict())
     result = run(writing_for(script))
     assert result.source == "mixed"
-    assert result.script["intro"].startswith("This lasts")
-    assert "Plain" in result.script["outro"]
+    assert "o_hook" in result.script and "Plain" not in result.script["o_hook"]
+    assert "Plain" in result.script["e_cta"]
 
 
 def test_every_part_failing_is_the_template(writing_for: Any) -> None:
@@ -161,9 +171,9 @@ def test_failed_fact_check_keeps_the_draft_and_says_so(writing_for: Any) -> None
 
 
 def test_failed_revision_keeps_the_last_draft(writing_for: Any) -> None:
-    original = lines(["intro"])[0]["text"]
+    original = lines(PARTS[0])[0]["text"]
     result = run(writing_for(Script(*full(), verdict([ISSUE]), STOP, STOP, verdict())))
-    assert result.script["intro"] == original
+    assert result.script["o_hook"] == original
     assert result.source == "mixed"
 
 

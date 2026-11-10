@@ -43,18 +43,16 @@ from voxmaris.runner import Tool, ToolRunner
 from voxmaris.sections import Section, build_minutes, find_sections, section_stats
 from voxmaris.sources import registry
 from voxmaris.store import RunStore
+from voxmaris.story import build_story, build_story_facts, collect_finds
+from voxmaris.story import template_script as story_template
 from voxmaris.storyboard import (
-    StoryContext,
     apply_decision,
     attribute,
-    build_facts,
-    build_plan,
     confirm_runs,
     find_vessel_passages,
     list_claims,
     repeat_candidates,
     script_issues,
-    template_script,
 )
 from voxmaris.tools.find_sounds import (
     CalibrateFloor,
@@ -122,6 +120,7 @@ class MediaConfig:
     title: str
     whales_worker: str = ""
     similar_worker: str = ""
+    page_url: str = ""
     script_from: str = ""
     manifest: dict[str, Any] = field(default_factory=dict)
 
@@ -234,7 +233,7 @@ def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> Scr
         reused: dict[str, str] = json.loads(Path(media.script_from).read_text())
         return ScriptResult(reused, "reused", (), 0)
     if deps.agent is None:
-        return ScriptResult(template_script(plan, facts), "template", (), 0)
+        return ScriptResult(story_template(plan, facts), "template", (), 0)
     return write_script(
         plan,
         facts,
@@ -321,7 +320,7 @@ def _confirm_repeats(
         row["confirmed_repeats"] = count
 
 
-def _make_video(
+def _make_video(  # noqa: PLR0915  (one straight line through the stages)
     deps: _Deps,
     found: list[dict[str, Any]],
     clear: list[dict[str, Any]],
@@ -350,12 +349,19 @@ def _make_video(
         *outcome.artifacts,
         deps.store.write_artifact(DECISION_ARTIFACT, decision.model_dump_json().encode()),
     )
-    plan = build_plan(
-        sections, clear, percussive, every, report.duration_s, runs, tuple(passages), names
-    )
-    context = StoryContext(tuple(section_stats(minutes, sections)))
     lead = next((c.split(":", 1)[1] for c in [decision.lead] if c), None)
-    facts = build_facts(plan, len(clear), len(percussive), context, names, lead)
+    stats = tuple(section_stats(minutes, sections))
+    finds = collect_finds(
+        sections, stats, clear, percussive, every, runs, passages, names, found, report.duration_s
+    )
+    if lead:
+        for find in finds:
+            if find.facts.get("source") == lead:
+                find.score += 500.0
+    plan = build_story(
+        finds, sections, report.duration_s, len(clear), len(percussive), media.page_url
+    )
+    facts = build_story_facts(plan)
     outcome.claims = tuple(n for here in names for n in here)
     outcome.claims_dropped = tuple(decision.drop)
     outcome.sections = len(sections)
@@ -366,13 +372,15 @@ def _make_video(
         _write_json(deps, SOUNDSCAPE_ARTIFACT, _soundscape_artifact(found)),
     )
     result = _script_for(deps, plan, facts)
-    if result.source == "reused" and set(result.script) != {seg["id"] for seg in plan["segments"]}:
+    if result.source == "reused" and set(result.script) != {
+        seg["id"] for seg in plan["segments"] if seg["words"]
+    }:
         outcome.video_error = "the supplied script does not match this recording's plan"
         return
     if result.source == "agent":
         issues = script_issues(result.script, plan, frozenset(facts["allowed_source_words"]))
         if issues:
-            result = ScriptResult(template_script(plan, facts), "template", tuple(issues), 0)
+            result = ScriptResult(story_template(plan, facts), "template", tuple(issues), 0)
     outcome.script_source = result.source
     outcome.script_open_issues = result.open_issues
     outcome.artifacts = (*outcome.artifacts, _write_json(deps, SCRIPT_ARTIFACT, result.script))
@@ -397,6 +405,7 @@ def _make_video(
                     script=SCRIPT_ARTIFACT,
                     soundscape=SOUNDSCAPE_ARTIFACT,
                     narration=narration,
+                    page_url=media.page_url,
                 ),
             )
     except RunStopError:
