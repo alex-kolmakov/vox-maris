@@ -265,3 +265,16 @@ def test_too_short_a_sound_has_no_contour() -> None:
     assert (
         detection.pitch_contour(tone(16000, 0.02, 1000.0), 16000, 0.0, 0.02, 300.0, 4000.0) is None
     )
+
+
+def test_a_quiet_stretch_inside_a_box_is_measured_as_a_gap() -> None:
+    rate = 16000
+    rng = np.random.default_rng(3)
+    floor = 0.001 * rng.standard_normal(int(1.2 * rate))
+    one = floor.copy()
+    plant(one, sweep(rate, 1.2, 800.0, 1600.0) * 0.3, rate, 0.0)
+    assert _contour(one, rate)["gap_s"] < 0.05
+    two = floor.copy()
+    plant(two, tone(rate, 0.4, 900.0), rate, 0.0)
+    plant(two, tone(rate, 0.4, 2000.0), rate, 0.8)
+    assert 0.25 <= _contour(two, rate)["gap_s"] <= 0.45

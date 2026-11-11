@@ -398,16 +398,18 @@ class Studio:
         )  # fmt: skip
 
     def _listen(self, item: dict[str, Any]) -> float:
+        """A short spoken introduction to the part, then its sound."""
         clip = item["clip"]
         audio = self._clip_audio(clip)
         seconds = len(audio) / AUDIO_RATE
+        title = item.get("tease", item["title"])
         return self.build(
             item["id"],
-            item.get("tease", item["title"]),
+            title[:1].upper() + title[1:],
             "listen",
             self._clip_figure(clip),
-            tracks=[(0.5, audio)],
-            wipe=lambda p, v: (0.5, seconds),
+            tracks=lambda voice: [(0.4 + voice + LEAD_S if voice else 0.5, audio)],
+            wipe=lambda placed, voice: (placed[0][0], seconds),
         )
 
     def _reveal(self, item: dict[str, Any]) -> float:
@@ -659,16 +661,20 @@ class Studio:
         audio = self._band_audio(clip, CLIP_VIEW_PAD_S)
 
         def curve(figure: Figure) -> Axes:
+            """The minutes around the passage, drawn like the map: the low band brightens as
+            it comes and fades as it goes. A level line alone did not show what changed."""
             ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
             keep = (self.map_times * 3600 >= start - 900) & (self.map_times * 3600 <= end + 900)
-            band = (self.map_freqs >= clip["f_lo"]) & (self.map_freqs < clip["f_hi"])
-            level = self.map_db[band][:, keep].mean(0)
             minutes = (self.map_times[keep] * 3600 - start) / 60
-            ax.plot(minutes, level, color="#ffcf6b", lw=3)
-            ax.axvspan(0, (end - start) / 60, color="#ff8a7a", alpha=0.18)
+            ax.pcolormesh(minutes, self.map_freqs, self.map_db[:, keep], shading="auto", cmap="magma", vmin=-3, vmax=14, rasterized=True)  # fmt: skip
+            ax.set_yscale("log")
+            ax.set_ylim(10, self.top)
+            for edge in (0.0, (end - start) / 60):
+                ax.axvline(edge, color="white", lw=1.5, ls="--", alpha=0.8)
+            ax.axhspan(clip["f_lo"], clip["f_hi"], xmin=0, xmax=1, color="white", alpha=0.06)
             ax.axvline((clip["t0"] - start) / 60, color=ACCENT, lw=2.5)
             ax.set_xlabel("minutes")
-            ax.set_ylabel("level of low sound (dB)")
+            ax.set_ylabel("pitch (Hz)")
             self._ribbon(figure, (start,), (start, end))
             return ax
 
@@ -921,7 +927,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "10"
+    version = "11"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0

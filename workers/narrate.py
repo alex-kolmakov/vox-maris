@@ -3,15 +3,15 @@
 Ming voices (US_Emma, UK_George, ...) need "ming_dir" in the request: the folder holding the
 Ming-3.0-tts code and the Ming-3.0-tts-0.5b weights. Kokoro voices look like "bf_emma".
 
-Each sentence is spoken on its own and joined with a pause, then the whole line is slowed a
-little without changing its pitch: one-shot speech runs sentences together too fast to follow.
+Each sentence is spoken on its own and joined with a pause: one-shot speech runs sentences
+together too fast to follow. Each Ming call picks its own version of the voice, so a sentence
+whose pitch strays from the voice's reference pitch is spoken again with another seed.
 
 usage: python -I workers/narrate.py <request.json>
 """
 
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -29,8 +29,10 @@ KOKORO_VOICE = re.compile(r"^[a-z]{2}_[a-z]+$")
 KOKORO_RATE = 24000
 KOKORO_SPEED = 0.92
 KOKORO_SLOWER_EACH_TRY = 0.05
-MING_TEMPO = 0.86  # Ming's English voices ignore its speed control and speak at about 200 a minute
-PAUSE_S = {".": 0.55, "!": 0.55, "?": 0.75}
+PAUSE_S = {".": 0.4, "!": 0.4, "?": 0.55}
+REFERENCE = "Here is the whole recording as one picture, from the first minute to the last."
+PITCH_TOLERANCE = 0.08  # a sentence this far from the reference pitch sounds like another voice
+PITCH_TRIES = 4
 EDGE_DB = -45.0  # quieter than this at either end of a sentence is trimmed before the pause
 
 
@@ -65,30 +67,20 @@ def trim(audio, rate):
     return audio[start:end]
 
 
-def slow_down(audio, rate, tempo, scratch):
-    """Pitch-preserving slow-down with ffmpeg's atempo; 1.0 leaves the audio as it is."""
-    if tempo == 1.0:
-        return audio
-    source, target = scratch.with_suffix(".in.wav"), scratch.with_suffix(".out.wav")
-    sf.write(source, audio, rate)
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-i",
-            str(source),
-            "-af",
-            f"atempo={tempo}",
-            str(target),
-        ],
-        check=True,
-    )
-    slowed, _ = sf.read(target, dtype="float32")
-    source.unlink()
-    target.unlink()
-    return slowed
+def median_pitch(audio, rate):
+    """Median voice pitch by autocorrelation over voiced frames; None if too little voice."""
+    frame, hop = int(0.04 * rate), int(0.01 * rate)
+    shortest, longest = int(rate / 400), int(rate / 80)
+    found = []
+    for start in range(0, len(audio) - frame, hop):
+        piece = audio[start : start + frame] * np.hanning(frame)
+        if np.sqrt((piece**2).mean()) < 0.01:
+            continue
+        ac = np.correlate(piece, piece, "full")[frame - 1 :]
+        lag = shortest + int(np.argmax(ac[shortest:longest]))
+        if ac[lag] > 0.5 * ac[0]:
+            found.append(rate / lag)
+    return float(np.median(found)) if len(found) >= 10 else None
 
 
 class Kokoro:
@@ -97,7 +89,7 @@ class Kokoro:
 
         self.voice = voice
         self.rate = KOKORO_RATE
-        self.tempo = 1.0
+        self.target = None  # one consistent voice already
         self.pipeline = KPipeline(lang_code=voice[0])
 
     def say(self, sentence, attempt):
@@ -117,7 +109,8 @@ class Ming:
             str(Path(ming_dir) / "Ming-3.0-tts-0.5b"), device=device, text_normalization=False
         )
         self.rate = self.model.sample_rate
-        self.tempo = MING_TEMPO
+        torch.manual_seed(SEED)
+        self.target = median_pitch(self.say(REFERENCE, 0), self.rate)
 
     def say(self, sentence, attempt):
         wave = self.model.synthesize(
@@ -126,14 +119,29 @@ class Ming:
         return wave.float().cpu().numpy().squeeze()
 
 
-def speak(engine, text, attempt, scratch):
+def steady(engine, sentence, attempt, index):
+    """Speak a sentence; with Ming, retry until its pitch matches the reference voice."""
+    best, best_miss = None, None
+    for retry in range(PITCH_TRIES if engine.target else 1):
+        torch.manual_seed(SEED + 101 * attempt + 1009 * retry + index)
+        audio = trim(engine.say(sentence, attempt), engine.rate)
+        if not engine.target:
+            return audio
+        pitch = median_pitch(audio, engine.rate)
+        miss = abs(pitch / engine.target - 1) if pitch else 1.0
+        if best is None or miss < best_miss:
+            best, best_miss = audio, miss
+        if miss <= PITCH_TOLERANCE:
+            break
+    return best
+
+
+def speak(engine, text, attempt):
     pieces = []
     for index, sentence in enumerate(sentences(text)):
-        torch.manual_seed(SEED + 101 * attempt + index)
-        pieces.append(trim(engine.say(sentence, attempt), engine.rate))
+        pieces.append(steady(engine, sentence, attempt, index))
         pieces.append(np.zeros(int(PAUSE_S.get(sentence[-1], 0.4) * engine.rate), dtype=np.float32))
-    audio = np.concatenate(pieces[:-1]) if pieces else np.zeros(0, dtype=np.float32)
-    return slow_down(audio, engine.rate, engine.tempo, scratch)
+    return np.concatenate(pieces[:-1]) if pieces else np.zeros(0, dtype=np.float32)
 
 
 def main():
@@ -145,7 +153,7 @@ def main():
     for segment, text in request["texts"].items():
         best = None
         for attempt in range(request["regenerations"] + 1):
-            audio = speak(engine, text, attempt, out / f"{segment}.scratch")
+            audio = speak(engine, text, attempt)
             path = out / f"{segment}.try{attempt}.wav"
             sf.write(path, audio, engine.rate)
             heard = mlx_whisper.transcribe(str(path), path_or_hf_repo=WHISPER)["text"]

@@ -108,8 +108,10 @@ def test_the_listening_game_only_uses_sounds_that_repeat() -> None:
 def test_a_silent_beat_lets_the_sound_speak_before_the_name() -> None:
     result = plan([find("named", 100, "humpback"), find("biological", 90, "biological_call")])
     listens = [s for s in result["segments"] if s["kind"] == "listen"]
-    assert [s["words"] for s in listens] == [0]
+    # Only a short introduction, spoken before the sound plays; the name waits for the reveal.
+    assert [s["words"] for s in listens] == [story.WORDS["listen"]]
     assert listens[0]["label"] == "biological_call"
+    assert set(listens[0]["facts"]) == {"this_part_is_about"}
 
 
 def test_no_clip_is_played_more_than_twice() -> None:
@@ -211,16 +213,31 @@ def test_named_sources_carry_their_background() -> None:
     assert "song slowly changes" in named[0].facts["background"]
 
 
-def test_parts_are_announced_in_words_not_titles() -> None:
+def test_parts_are_announced_in_words_at_their_own_start() -> None:
     result = plan()
-    announced = [
-        b["next_part_is_about"]
-        for b in build_story_facts(result)["beats"].values()
-        if "next_part_is_about" in b
-    ]
+    beats = build_story_facts(result)["beats"]
+    announced = {
+        sid: b["this_part_is_about"] for sid, b in beats.items() if "this_part_is_about" in b
+    }
     titles = {s["title"] for s in result["segments"] if "title" in s}
-    assert announced and not set(announced) & set(story.ACT_TITLES.values())
-    assert not set(announced) & titles - {""}
+    assert announced and not set(announced.values()) & (set(story.ACT_TITLES.values()) | titles)
+    firsts: dict[int, str] = {}
+    for segment in result["segments"]:
+        if "act" in segment and segment["words"]:
+            firsts.setdefault(segment["act"], segment["id"])
+    # Only the first spoken beat of a part, so the words never come before the last part's sounds.
+    assert set(announced) <= set(firsts.values())
+    assert all(beats[sid]["kind"] != "examples" for sid in announced)
+
+
+def test_a_sound_inside_a_boat_passage_is_not_shown_as_its_own_find() -> None:
+    smooth = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_frames": 1.0}
+    call = row(100, length=2.0, contour=smooth)
+    assert _finds([call])[0].kind == "biological"
+    boat = [(50.0, 200.0, 120.0)]
+    assert [f.kind for f in _finds([call], passages=boat)] == []
+    short = row(100, length=0.3, confirmed_repeats=9)
+    assert [f.kind for f in _finds([short], passages=boat)] == []
 
 
 def test_the_map_says_how_to_read_the_picture() -> None:
@@ -276,7 +293,7 @@ def test_smooth_sounds_become_biological_finds() -> None:
     )
     finds = story.collect_finds([SECTION], stats()[:1], [call], [], [call], {}, [], [[]], [], 600.0)
     assert finds[0].kind == "biological"
-    assert "whistle" in finds[0].facts["sounds_like"]
+    assert finds[0].facts["sounds_like"] == "a call that moves smoothly in pitch"
 
 
 def test_short_repeated_sounds_become_a_mystery_only_when_confirmed() -> None:

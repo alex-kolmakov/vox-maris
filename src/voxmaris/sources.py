@@ -44,9 +44,8 @@ class Selection(BaseModel):
     show_group_size: int
     contour_max_level_jump_db: float
     contour_scale: str
-    whistle_min_range_octaves: float
-    trill_min_range_octaves: float
-    trill_min_reversals: int
+    call_min_range_octaves: float
+    contour_max_gap_s: float
     biological_closeups_per_section: int
     short_sound_s: float
     short_min_repeats: int

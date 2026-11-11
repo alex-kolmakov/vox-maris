@@ -227,20 +227,19 @@ def show_grade(row: dict[str, Any]) -> str | None:
 
 
 def contour_kind(row: dict[str, Any]) -> str | None:
-    """Whistle or trill, from how far the pitch moves in a sound worth showing."""
+    """ "call" for one sound worth showing that moves in pitch; None otherwise.
+
+    No trill or whistle: on hand-marked sounds the pitch tracker hops between harmonics, so a
+    count of rises and falls mostly measured the tracker, not the call."""
     contour = row.get("contour")
     if (
         not contour
         or show_grade(row) is None
         or contour.get("level_jump_db", 0.0) > RULES.contour_max_level_jump_db
+        or contour.get("gap_s", 0.0) >= RULES.contour_max_gap_s
     ):
         return None
-    if (
-        contour["reversals"] >= RULES.trill_min_reversals
-        and contour["range_octaves"] >= RULES.trill_min_range_octaves
-    ):
-        return "trill"
-    return "whistle" if contour["range_octaves"] >= RULES.whistle_min_range_octaves else None
+    return "call" if contour["range_octaves"] >= RULES.call_min_range_octaves else None
 
 
 def confident_repeats(row: dict[str, Any], pool: list[dict[str, Any]]) -> int:
@@ -381,7 +380,7 @@ def pick_closeups(
             break
         if contour_kind(row) and _is_distinct(row, picked):
             picked.append(row)
-            reasons.append(f"a smooth {contour_kind(row)}, moving in pitch")
+            reasons.append("a smooth call, moving in pitch")
     for row in candidates:
         if len(picked) == MAX_CLOSEUPS - 1:
             break

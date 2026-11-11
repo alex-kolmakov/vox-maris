@@ -25,7 +25,7 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "18"
+PROMPT_VERSION = "19"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -45,7 +45,8 @@ How to write:
   helps the viewer hear something.
 - If played_faster is given, say plainly, once, that the sound was sped up so it can be heard.
 - Ask a question only if the narration then answers it, or the viewer can answer it by listening.
-- Point to the next part in a full sentence when next_part_is_about is given.
+- When this_part_is_about is given, the viewer is starting a new part: open the line by
+  introducing it in a few words, without naming its source. Never announce later parts.
 
 Write one line for each segment you are given. Each has a job:
 - hook: the viewer has just heard a sound, cold. In one or two sentences, make them curious
@@ -54,6 +55,8 @@ Write one line for each segment you are given. Each has a job:
 - map: the whole recording in one picture. Say in plain words how to read it
   (how_to_read_the_picture), then what the next minutes hold: one or two of
   you_may_mention_one_or_two in your own words; never the full list.
+- listen: one short sentence that introduces this_part_is_about. The sound plays right after
+  you speak, so do not describe it yet.
 - reveal: what this sound probably or possibly is, how we know, and what is known about such
   sounds (background).
 - examples, more: more sounds like the one just named are played. Give the viewer listen_for

@@ -66,7 +66,7 @@ VESSEL_CLIP_S = 8.0  # a boat is recognised in seconds; the whole pass is not wo
 MIN_CHANGE_DB = 8.0  # smaller shifts are not visible or audible enough to carry a part
 # Calm narration runs at about a hundred and fifty words a minute, with pauses between sentences.
 WORDS = {
-    "hook": 22, "map": 45, "reveal": 45, "more": 28, "scene": 40, "compare": 34,
+    "hook": 22, "map": 45, "listen": 12, "reveal": 45, "more": 28, "scene": 40, "compare": 34,
     "dots": 34, "game": 12, "game_answer": 24, "rise": 40, "close": 30, "cta": 24,
 }  # fmt: skip
 READING_GUIDE = (
@@ -273,25 +273,24 @@ def _biological_finds(clear: list[dict[str, Any]], named: list[tuple[float, floa
     if not calls:
         return []
     row = calls[0]
-    kind = contour_kind(row)
     return [
         Find(
             "biological",
-            f"A {kind}",
+            "A call that moves in pitch",
             # A group is heard as a group: its members may sit seconds apart.
             _examples(row, graded, 30.0 if show_grade(row) == "alone" else 0.0),
             SCORE["biological"] + _call_bonus(row) + _audible_bonus(row),
             "biological_call",
             {
                 **_sound_facts(row),
-                "sounds_like": f"a {kind}: smooth, and moving in pitch",
+                "sounds_like": "a call that moves smoothly in pitch",
                 **_background("biological_call"),
                 "source": BIOLOGICAL,
                 "claim": "probably",
                 "others_like_it": count_words(len(_similar_in(row, graded))),
             },
             [(r["t0"], _centre(r)) for r in calls[:MAX_DOTS]],
-            teaser=_teaser(row, "sliding call" if kind == "whistle" else "trilling call"),
+            teaser=_teaser(row, "call that moves in pitch"),
             dot_count=len(calls),
         )
     ]
@@ -334,6 +333,10 @@ def _mystery_finds(
     ]
 
 
+def _in_passage(row: dict[str, Any], passages: list[tuple[float, float, float]]) -> bool:
+    return any(start <= row["t0"] <= end for start, end, _ in passages)
+
+
 def collect_finds(
     sections: list[Section],
     stats: tuple[SectionStats, ...],
@@ -353,10 +356,16 @@ def collect_finds(
     spoken_runs = {k: v for k, v in runs.items() if REG[k].spoken in flat}
     named = _named_finds(every, clear, spoken_runs)
     claimed = [span for find in named for span in spoken_runs[find.label]]
+
+    # Inside a boat passage, a short sound is most likely part of the boat: once the video has
+    # said "boat", playing a piece of it again as a new find would mislead.
+    def away(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [r for r in rows if not _in_passage(r, passages)]
+
     finds = [
         *named,
-        *_biological_finds(clear, claimed),
-        *_mystery_finds(clear, percussive, pool, shrimp_everywhere),
+        *_biological_finds(away(clear), claimed),
+        *_mystery_finds(away(clear), away(percussive), pool, shrimp_everywhere),
     ]
     crackle = [c["crackle"] for c in found if c.get("crackle")]
     if SHRIMP in flat and crackle:
@@ -462,21 +471,22 @@ def _ordered_acts(finds: list[Find], hook: Find) -> list[Find]:
     return [chosen[0], *chosen[:0:-1], hook]
 
 
-def _act_segments(
-    number: int, find: Find, next_title: str | None, opening: bool = False
-) -> list[dict[str, Any]]:
+def _act_segments(number: int, find: Find, opening: bool = False) -> list[dict[str, Any]]:
     prefix = f"a{number}"
     base = {"act": number}
-    next_facts = {"next_part_is_about": next_title} if next_title else {}
+    # Announced at the start of its own part, before its sound plays; announcing it at the end
+    # of the part before put the words ahead of that part's own examples.
+    intro = {} if opening else {"this_part_is_about": find.tease}
     if find.kind in ("named", "biological"):
         # The opening already played this clip cold, so its own part skips the silent beat.
         silent: list[dict[str, Any]] = [
             {
                 "id": f"{prefix}_listen",
                 "kind": "listen",
-                "words": 0,
+                "words": WORDS["listen"],
                 "clip": find.examples[0],
                 "tease": find.tease,
+                "facts": intro,
             }
         ]
         others = find.examples[1:]
@@ -500,12 +510,9 @@ def _act_segments(
                     "facts": {
                         "count_played": count_words(len(others)),
                         **_between(find.examples),
-                        **next_facts,
                     },
                 }
             )
-        else:
-            beats[-1]["facts"] = {**find.facts, **next_facts}
     elif find.kind == "ambient":
         beats = [
             {
@@ -513,7 +520,7 @@ def _act_segments(
                 "kind": "scene",
                 "words": WORDS["scene"],
                 "clip": find.examples[0],
-                "facts": {**find.facts, **next_facts},
+                "facts": {**intro, **find.facts},
             }
         ]
     elif find.kind == "change":
@@ -523,7 +530,7 @@ def _act_segments(
                 "kind": "compare",
                 "words": WORDS["compare"],
                 "clips": find.examples,
-                "facts": {**find.facts, **next_facts},
+                "facts": {**intro, **find.facts},
             }
         ]
     elif find.kind == "vessel":
@@ -534,7 +541,7 @@ def _act_segments(
                 "words": WORDS["rise"],
                 "clip": find.examples[0],
                 "window": find.facts["window"],
-                "facts": {k: v for k, v in {**find.facts, **next_facts}.items() if k != "window"},
+                "facts": {k: v for k, v in {**intro, **find.facts}.items() if k != "window"},
             }
         ]
     else:
@@ -547,7 +554,7 @@ def _act_segments(
                 "clip": find.examples[0],
                 "dots": find.dots,
                 "dot_count": find.dot_count,
-                "facts": find.facts,
+                "facts": {**intro, **find.facts},
             },
             {
                 "id": f"{prefix}_game",
@@ -564,7 +571,6 @@ def _act_segments(
                 "silent": True,
                 "facts": {
                     "answer": "they match closely in pitch, length and character, which does not prove one source",
-                    **next_facts,
                 },
             },
         ]
@@ -613,8 +619,7 @@ def build_story(
     ]
     chapters = [{"title": "Listen", "segment": "o_hook"}]
     for number, act in enumerate(acts, start=1):
-        following = acts[number].tease if number < len(acts) else None
-        beats = _act_segments(number, act, following, opening=act is hook)
+        beats = _act_segments(number, act, opening=act is hook)
         chapters.append({"title": act.title, "segment": beats[0]["id"]})
         segments += beats
     limits = "This tool could not name most of these sounds."
@@ -748,7 +753,8 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
     faster = (
         " It is played faster here, so that it can be heard." if beat.get("played_faster") else ""
     )
-    next_part = f" Next, {beat['next_part_is_about']}." if beat.get("next_part_is_about") else ""
+    about = beat.get("this_part_is_about")
+    intro = f"Next, {about}. " if about and kind != "listen" else ""
     lines = {
         "hook": "What could have made a sound like that?",
         "map": (
@@ -756,20 +762,19 @@ def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
             f"{beat.get('how_to_read_the_picture', READING_GUIDE)}. Coming up first, "
             f"{(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}."
         ),
-        "reveal": f"This is {named}.{faster}{explained}{next_part}",
+        "reveal": f"This is {named}.{faster}{explained}",
         "examples": f"Here are more like it, found {beat.get('found_apart_by', 'far')} apart. "
-        f"Listen for {beat.get('listen_for', 'how they compare')}.{next_part}",
-        "scene": f"Under everything else is {source}.{explained}{next_part}",
-        "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}."
-        f"{next_part}",
-        "dots": f"Each dot is a sound like this one. It turns up "
+        f"Listen for {beat.get('listen_for', 'how they compare')}.",
+        "listen": f"Next, {about or 'another sound'}.",
+        "scene": f"{intro}Under everything else is {source}.{explained}",
+        "compare": f"{intro}Listen to before and after: {beat.get('what_changes', 'the sound changes')}.",
+        "dots": f"{intro}Each dot is a sound like this one. It turns up "
         f"{_times(beat.get('similar_sounds_in_the_recording', 'many'))}, "
         f"{beat.get('where', 'across the recording')}.",
         "game": "Are these two the same sound? Listen to both.",
-        "game_answer": "They match closely, though that alone does not prove one source."
-        f"{next_part}",
-        "rise": f"Over {beat.get('lasts', 'several minutes')}, the low sound climbs and falls "
-        f"again. This is {named}.{explained}{next_part}",
+        "game_answer": "They match closely, though that alone does not prove one source.",
+        "rise": f"{intro}Over {beat.get('lasts', 'several minutes')}, the low sound climbs and falls "
+        f"again. This is {named}.{explained}",
         "close": (
             f"Back to where we started: {beat.get('claim', '')} {beat['opening_sound_was']}. "
             f"{beat.get('limits', '')}"

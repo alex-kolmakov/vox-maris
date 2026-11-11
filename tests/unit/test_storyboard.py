@@ -527,14 +527,23 @@ def contoured(
     }
 
 
-def test_smooth_moving_sounds_are_whistles_or_trills() -> None:
-    assert storyboard.contour_kind(contoured(0, 0.01, 0.8)) == "whistle"
-    assert storyboard.contour_kind(contoured(0, 0.01, 0.3, 5)) == "trill"
-    assert storyboard.contour_kind(contoured(0, 0.4, 0.8)) == "whistle"  # roughness no longer gates
+def test_smooth_moving_sounds_are_calls() -> None:
+    assert storyboard.contour_kind(contoured(0, 0.01, 0.8)) == "call"
+    # Rises and falls are not counted: the tracker hopping between harmonics made most "trills".
+    assert storyboard.contour_kind(contoured(0, 0.01, 0.3, 50)) == "call"
+    assert storyboard.contour_kind(contoured(0, 0.4, 0.8)) == "call"  # roughness no longer gates
     assert storyboard.contour_kind(contoured(0, 0.01, 0.02)) is None
     assert storyboard.contour_kind(sound(0)) is None
     low = {**contoured(0, 0.01, 0.8), "scale": "LF"}
     assert storyboard.contour_kind(low) is None
+
+
+def test_two_sounds_merged_into_one_box_are_not_a_call() -> None:
+    merged = contoured(0, 0.01, 0.8)
+    merged["contour"]["gap_s"] = 0.28  # a click train, a quiet stretch, then a buzz
+    assert storyboard.contour_kind(merged) is None
+    merged["contour"]["gap_s"] = 0.05
+    assert storyboard.contour_kind(merged) == "call"
 
 
 def test_a_sound_is_graded_by_how_much_of_it_is_clear_tone_and_how_long_it_lasts() -> None:
@@ -559,7 +568,7 @@ def test_biological_sounds_are_picked_before_louder_ones() -> None:
     quiet = contoured(200, 0.01, 0.8, peak=25, lo=2000, hi=3000, length=2.0)
     picks = storyboard.pick_closeups(SECTION, [loud, quiet], [], [loud, quiet])
     assert picks[0]["label"] == storyboard.BIOLOGICAL_ID
-    assert picks[0]["contour"] == "whistle"
+    assert picks[0]["contour"] == "call"
 
 
 def test_biological_comes_before_named_sources_in_the_plan() -> None:
@@ -664,7 +673,7 @@ def test_uncertainty_may_only_be_mentioned_twice() -> None:
 def test_pulsing_bursts_are_not_whistles() -> None:
     steady = contoured(0, 0.01, 0.8)
     pulsing = {**steady, "contour": {**steady["contour"], "level_jump_db": 1.6}}
-    assert storyboard.contour_kind(steady) == "whistle"
+    assert storyboard.contour_kind(steady) == "call"
     assert storyboard.contour_kind(pulsing) is None
 
 

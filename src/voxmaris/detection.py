@@ -11,6 +11,7 @@ from itertools import pairwise
 from typing import Any, Literal
 
 import numpy as np
+import numpy.typing as npt
 from numpy.typing import NDArray
 from scipy import ndimage, signal
 
@@ -54,6 +55,7 @@ CONTOUR_MIN_FRAMES = 12
 CONTOUR_JUMP_OCTAVES = 1 / 6
 CONTOUR_SMOOTH_S = 0.03
 CONTOUR_TURN_OCTAVES = 0.05
+CONTOUR_GAP_DB = 15.0  # this far below the loudest frame counts as quiet
 CRACKLE_MIN_RATE = 8000
 CRACKLE_WINDOW_S = 10.0
 CRACKLE_WINDOWS = 10
@@ -370,8 +372,20 @@ def pitch_contour(
             np.median(np.abs(np.diff(10 * np.log10(inside.max(axis=0) + _EPS))))
         ),
         "tonal_frames": float(np.mean(prominence >= CONTOUR_TONAL_FRAME_DB)),
+        "gap_s": _longest_gap_s(10 * np.log10(inside.sum(axis=0) + _EPS), seconds_per_frame),
         "reversals": float(len(highs) + len(lows)),
     }
+
+
+def _longest_gap_s(level_db: npt.NDArray[np.float64], seconds_per_frame: float) -> float:
+    """Longest quiet stretch with sound on both sides: two sounds merged into one box show one."""
+    loud = level_db >= level_db.max() - CONTOUR_GAP_DB
+    where = np.flatnonzero(loud)
+    longest = run = 0
+    for frame_is_loud in loud[where[0] : where[-1] + 1]:
+        run = 0 if frame_is_loud else run + 1
+        longest = max(longest, run)
+    return float(longest * seconds_per_frame)
 
 
 def clear_verdict(  # noqa: PLR0911  (one exit per named reason)

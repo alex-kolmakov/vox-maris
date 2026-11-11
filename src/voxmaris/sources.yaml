@@ -11,12 +11,12 @@ selection:
   show_alone_min_s: 0.8
   show_group_size: 3
   # Smooth sounds that move in pitch are probably biological, and are shown first.
-  # Pulsing bursts wobble in level from frame to frame; whistles and trills hold steady.
+  # Pulsing bursts wobble in level from frame to frame; calls hold steady.
   contour_max_level_jump_db: 1.0
   contour_scale: MAIN
-  whistle_min_range_octaves: 0.15
-  trill_min_range_octaves: 0.1
-  trill_min_reversals: 3
+  call_min_range_octaves: 0.15
+  # A quiet stretch this long inside a box means two sounds were merged into it, not one call.
+  contour_max_gap_s: 0.2
   biological_closeups_per_section: 2
   # A sound shorter than this is shown only if it clearly repeats through the recording.
   short_sound_s: 1.0
@@ -113,7 +113,7 @@ detectors:
     claim: probably
     words: [biological, animal, animals]
     min_rate: 1000
-    how_we_know: it is smooth and moves in pitch, the way whistles and trills do
+    how_we_know: it is smooth and moves in pitch, the way many animal calls do
     about: >-
       many animals call with smooth sounds that rise and fall in pitch; the shape of a call can be
       measured, but the shape alone does not say which animal made it
