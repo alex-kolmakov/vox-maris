@@ -16,6 +16,7 @@ from voxmaris.sections import Section, SectionStats
 from voxmaris.storyboard import (
     BIOLOGICAL,
     COLUMN_S,
+    LOW_SOUND_HZ,
     REG,
     RULES,
     SHRIMP,
@@ -29,7 +30,6 @@ from voxmaris.storyboard import (
     _similar_in,
     contour_kind,
     count_words,
-    pitch_word,
     repeat_count,
     show_grade,
     span_words,
@@ -38,8 +38,8 @@ from voxmaris.storyboard import (
 
 MAX_ACTS = 5
 HOOK_KINDS = ("named", "biological", "mystery")
-HOOK_FACTS = {"pitch_compared", "length_compared", "sounds_like"}
-COMPARISONS = ("pitch_compared", "length_compared")
+HOOK_FACTS = {"sounds_like", "played_faster"}
+COMPARISONS = ("pitch", "lasts")
 MAX_COMPARED_BEATS = 2
 LISTEN_LEAD_S = 1.0
 AUDIBLE_BONUS = 30.0
@@ -57,12 +57,31 @@ SCORE = {
 PRIORITY_AUDIBLE_HZ = 250.0
 MAX_DOTS = 400
 MIN_MYSTERY_REPEATS = 6
+VERY_LOW_HZ = 100.0
+LOW_HZ = 400.0
+HIGH_HZ = 2500.0
+# The renderer speeds up anything below LOW_SOUND_HZ by its SPEED_UP; a test keeps them in step.
+PLAYED_FASTER = "played eight times faster here, so that it can be heard"
 VESSEL_CLIP_S = 8.0  # a boat is recognised in seconds; the whole pass is not worth the time
 MIN_CHANGE_DB = 8.0  # smaller shifts are not visible or audible enough to carry a part
+# Calm narration runs at about a hundred and fifty words a minute, with pauses between sentences.
 WORDS = {
-    "hook": 24, "map": 32, "reveal": 34, "more": 18, "scene": 34, "compare": 34,
-    "dots": 34, "game": 12, "game_answer": 22, "rise": 32, "close": 36, "cta": 24,
+    "hook": 22, "map": 45, "reveal": 45, "more": 28, "scene": 40, "compare": 34,
+    "dots": 34, "game": 12, "game_answer": 24, "rise": 40, "close": 30, "cta": 24,
 }  # fmt: skip
+READING_GUIDE = (
+    "time runs from left to right across the whole recording, higher up is higher in pitch, "
+    "and brighter means louder"
+)
+# How each kind of part is announced aloud before it plays. Titles are for the screen.
+TEASERS = {
+    "named": "another sound this tool could put a name to",
+    "biological": "a smooth call that moves in pitch",
+    "ambient": "the sound underneath everything else",
+    "change": "how the sound changes from one part of the recording to the next",
+    "mystery": "a short sound that keeps coming back",
+    "vessel": "something that passes by",
+}
 ACT_TITLES = {
     "ambient": "The sound that never stops",
     "change": "Before and after",
@@ -72,18 +91,27 @@ ACT_TITLES = {
 }
 
 
-def pitch_comparison(hz: float) -> str:
-    """Plain words only: a musical scale meant little to a listener."""
-    return f"{pitch_word(hz)} in pitch"
+def pitch_comparison(hz: float) -> str | None:
+    """Plain words, and only when pitch is worth a mention: "middle in pitch" tells a listener
+    nothing, and comparisons to instruments confused more than they helped."""
+    if hz < VERY_LOW_HZ:
+        return "very low, near the bottom of what people can hear"
+    if hz < LOW_HZ:
+        return "low and deep"
+    return "high" if hz >= HIGH_HZ else None
 
 
 def length_comparison(seconds: float) -> str:
+    """How long it lasts, said the way a person would: no breaths or heartbeats."""
     bands = (
-        (0.3, "over in a blink"),
-        (1.0, "about a heartbeat long"),
-        (4.0, "about one breath long"),
+        (0.4, "a fraction of a second"),
+        (0.8, "about half a second"),
+        (1.5, "about a second"),
+        (2.5, "about two seconds"),
+        (6.0, "a few seconds"),
+        (15.0, "several seconds"),
     )
-    return next((text for limit, text in bands if seconds < limit), "longer than a held breath")
+    return next((text for limit, text in bands if seconds < limit), "more than ten seconds")
 
 
 @dataclass
@@ -101,16 +129,21 @@ class Find:
     @property
     def tease(self) -> str:
         """What the viewer is promised before the answer: never the name itself."""
-        return self.teaser or self.title
+        return self.teaser or TEASERS.get(self.kind) or self.title
+
+
+def _background(key: str) -> dict[str, str]:
+    """What is known about a source in general, vetted in sources.yaml; never about this recording."""
+    about = REG[key].about
+    return {"background": about} if about else {}
 
 
 def _sound_facts(row: dict[str, Any]) -> dict[str, Any]:
-    centre = _centre(row)
-    length = row["t1"] - row["t0"]
-    # One description per property: a coarse word and a comparison on two scales can disagree.
+    pitch = pitch_comparison(_centre(row))
     return {
-        "pitch_compared": pitch_comparison(centre),
-        "length_compared": length_comparison(length),
+        **({"pitch": pitch} if pitch else {}),
+        "lasts": length_comparison(row["t1"] - row["t0"]),
+        **({"played_faster": PLAYED_FASTER} if row["f_hi"] < LOW_SOUND_HZ else {}),
     }
 
 
@@ -119,17 +152,21 @@ SAME_LENGTH_RATIO = 1.5
 
 
 def _between(examples: list[dict[str, Any]]) -> dict[str, str]:
-    """What a listener can check while the examples play: measured, not imagined."""
+    """One thing a listener can check while the examples play: measured, not imagined."""
     centres = [_centre(e) for e in examples]
     lengths = [max(e["t1"] - e["t0"], 1e-3) for e in examples]
     starts = [e["t0"] for e in examples]
     pitch_same = max(centres) / max(min(centres), 1e-3) <= SAME_PITCH_RATIO
     length_same = max(lengths) / min(lengths) <= SAME_LENGTH_RATIO
-    return {
-        "pitch_between_them": "nearly the same each time" if pitch_same else "clearly different",
-        "length_between_them": "nearly the same each time" if length_same else "clearly different",
-        "found_apart_by": span_words(max(starts) - min(starts)),
-    }
+    if pitch_same and length_same:
+        cue = "how closely they match one another"
+    elif pitch_same:
+        cue = "the pitch stays put while the length changes"
+    elif length_same:
+        cue = "the length stays put while the pitch moves"
+    else:
+        cue = "how much they differ from one another"
+    return {"listen_for": cue, "found_apart_by": span_words(max(starts) - min(starts))}
 
 
 def _call_seconds(row: dict[str, Any]) -> float:
@@ -162,10 +199,13 @@ def _similar_points(
 
 
 def _teaser(row: dict[str, Any], noun: str) -> str:
+    """How the next part is announced: a description a listener can hold on to, never a name."""
     centre, length = _centre(row), row["t1"] - row["t0"]
     size = "short" if length < 1.0 else "long" if length > 4.0 else ""
-    words = ", ".join(w for w in (pitch_word(centre), size) if w)
-    return f"A {words} {noun}"
+    height = "very low" if centre < VERY_LOW_HZ else "low" if centre < LOW_HZ else ""
+    height = "high" if centre >= HIGH_HZ else height
+    words = " ".join(w for w in (size, height) if w)
+    return f"a {words} {noun}".replace("  ", " ")
 
 
 def _examples(
@@ -207,6 +247,7 @@ def _named_finds(
                     "source": detector.spoken,
                     "claim": detector.claim,
                     "how_we_know": detector.how_we_know,
+                    **_background(key),
                     "stretches_found": count_words(len(items)),
                 },
                 teaser=_teaser(row, "call" if detector.claim == "probably" else "pulse"),
@@ -244,6 +285,7 @@ def _biological_finds(clear: list[dict[str, Any]], named: list[tuple[float, floa
             {
                 **_sound_facts(row),
                 "sounds_like": f"a {kind}: smooth, and moving in pitch",
+                **_background("biological_call"),
                 "source": BIOLOGICAL,
                 "claim": "probably",
                 "others_like_it": count_words(len(_similar_in(row, graded))),
@@ -335,6 +377,7 @@ def collect_finds(
                     "claim": "probably",
                     "clicks_each_second": round(rate),
                     "how_we_know": REG[SHRIMP_ID].how_we_know,
+                    **_background(SHRIMP_ID),
                 },
             )
         )
@@ -364,6 +407,7 @@ def collect_finds(
                     "lasts": span_words(end - start),
                     "others_like_it": count_words(len(passages) - 1),
                     "how_we_know": REG[VESSEL_ID].how_we_know,
+                    **_background(VESSEL_ID),
                     "window": [start, end],
                 },
             )
@@ -548,7 +592,7 @@ def build_story(
             "kind": "hook",
             "words": WORDS["hook"],
             "clip": hook_clip,
-            "title": hook.tease,
+            "title": hook.tease[:1].upper() + hook.tease[1:],  # spoken mid-sentence, shown alone
             "label": hook.label,
             "facts": {
                 **{k: v for k, v in hook.facts.items() if k in HOOK_FACTS},
@@ -562,6 +606,7 @@ def build_story(
             "words": WORDS["map"],
             "facts": {
                 "recording_length": span_words(total_s),
+                "how_to_read_the_picture": READING_GUIDE,
                 "you_may_mention_one_or_two": "; ".join(t.lower() for t in teasers[:-1]),
             },
         },
@@ -588,7 +633,7 @@ def build_story(
                     if hook.kind != "mystery" and "source" in hook.facts
                     else {"this_tool_could_not_name_the_opening_sound": True}
                 ),
-                **{k: v for k, v in hook.facts.items() if k in ("pitch_compared", "sounds_like")},
+                **{k: v for k, v in hook.facts.items() if k == "sounds_like"},
                 "limits": limits,
             },
         },
@@ -631,6 +676,7 @@ def build_story_facts(plan: dict[str, Any]) -> dict[str, Any]:
     """What the writer may say, beat by beat, in words only."""
     words_of: dict[str, dict[str, Any]] = {}
     compared = 0
+    sped_up = False
     for segment in plan["segments"]:
         if not segment["words"]:
             continue
@@ -639,6 +685,11 @@ def build_story_facts(plan: dict[str, Any]) -> dict[str, Any]:
             for k, v in segment.get("facts", {}).items()
             if not isinstance(v, list) and k != "this_is_the_opening_sound"
         }
+        # Said once: the first time a sound is sped up is when the viewer needs to hear why.
+        if "played_faster" in beat:
+            if sped_up:
+                beat = {k: v for k, v in beat.items() if k != "played_faster"}
+            sped_up = True
         if any(k in beat for k in COMPARISONS):
             compared += 1
             if compared > MAX_COMPARED_BEATS:
@@ -690,27 +741,43 @@ def add_callbacks(script: dict[str, str], plan: dict[str, Any]) -> dict[str, str
 
 def _template_line(segment: dict[str, Any], beat: dict[str, Any]) -> str:
     kind = segment["kind"]
-    source = beat.get("source", "")
-    said = beat.get("claim") and beat["claim"] in source
-    claim = f"{beat['claim'].capitalize()} " if beat.get("claim") and not said else ""
-    if said:
-        source = source[0].upper() + source[1:]
+    source = beat.get("source", "a sound")
+    named = source if beat.get("claim", "") in source else f"{beat['claim']} {source}"
+    background = beat.get("background", "")
+    explained = f" {background[0].upper()}{background[1:]}." if background else ""
+    faster = (
+        " It is played faster here, so that it can be heard." if beat.get("played_faster") else ""
+    )
+    next_part = f" Next, {beat['next_part_is_about']}." if beat.get("next_part_is_about") else ""
     lines = {
-        "hook": f"One sound, {beat.get('pitch_compared', 'somewhere in the water')}, picked from {beat.get('recording_length', 'a long recording')} of listening. What made it?",
-        "map": f"This is the whole recording in one picture, {beat.get('recording_length', '')} long. Coming up: {(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}, and more.",
-        "reveal": f"{claim}{source or 'a sound'}, {beat.get('length_compared', '')}, {beat.get('pitch_compared', '')}.",
-        "examples": "Here are a few more that sound alike.",
-        "scene": f"{claim}{source}: it runs through all of this recording.",
-        "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}.",
-        "dots": f"Sounds alike in pitch and length turn up {_times(beat.get('similar_sounds_in_the_recording', 'many'))}.",
-        "game": "Are these the same sound?",
-        "game_answer": "They match closely, though that does not prove one source.",
-        "rise": f"{claim}{source}, lasting {beat.get('lasts', 'minutes')}.",
-        "close": (
-            f"Back to where we started: {beat.get('claim', '')} {beat['opening_sound_was']}. {beat.get('limits', '')}"
-            if "opening_sound_was" in beat
-            else f"Back to where we started. This tool could not name that sound. {beat.get('limits', '')}"
+        "hook": "What could have made a sound like that?",
+        "map": (
+            f"This picture is the whole recording, {beat.get('recording_length', 'hours')} of it: "
+            f"{beat.get('how_to_read_the_picture', READING_GUIDE)}. Coming up first, "
+            f"{(beat.get('you_may_mention_one_or_two') or 'a few sounds').split(';')[0]}."
         ),
-        "cta": f"{_how_many_sounds(beat.get('sounds_on_the_page', ''))} on the page. Listen, and mark what you hear.",
+        "reveal": f"This is {named}.{faster}{explained}{next_part}",
+        "examples": f"Here are more like it, found {beat.get('found_apart_by', 'far')} apart. "
+        f"Listen for {beat.get('listen_for', 'how they compare')}.{next_part}",
+        "scene": f"Under everything else is {source}.{explained}{next_part}",
+        "compare": f"Listen to before and after: {beat.get('what_changes', 'the sound changes')}."
+        f"{next_part}",
+        "dots": f"Each dot is a sound like this one. It turns up "
+        f"{_times(beat.get('similar_sounds_in_the_recording', 'many'))}, "
+        f"{beat.get('where', 'across the recording')}.",
+        "game": "Are these two the same sound? Listen to both.",
+        "game_answer": "They match closely, though that alone does not prove one source."
+        f"{next_part}",
+        "rise": f"Over {beat.get('lasts', 'several minutes')}, the low sound climbs and falls "
+        f"again. This is {named}.{explained}{next_part}",
+        "close": (
+            f"Back to where we started: {beat.get('claim', '')} {beat['opening_sound_was']}. "
+            f"{beat.get('limits', '')}"
+            if "opening_sound_was" in beat
+            else f"Back to where we started. This tool could not name that sound. "
+            f"{beat.get('limits', '')}"
+        ),
+        "cta": f"{_how_many_sounds(beat.get('sounds_on_the_page', ''))} on the page. "
+        "Listen, and mark what you hear.",
     }
     return lines[kind]

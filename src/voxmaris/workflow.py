@@ -119,6 +119,8 @@ class MediaConfig:
     voice: str
     title: str
     whales_worker: str = ""
+    speech_python: str = ""  # the voice model may need its own environment
+    ming_dir: str = ""
     similar_worker: str = ""
     page_url: str = ""
     script_from: str = ""
@@ -405,8 +407,9 @@ def _make_video(  # noqa: PLR0915  (one straight line through the stages)
         texts=result.script,
         voice=media.voice,
         regenerations=deps.limits.voice_regenerations,
-        python=media.python,
+        python=media.speech_python or media.python,
         worker=media.worker,
+        ming_dir=media.ming_dir,
     )
     try:
         with deps.tracer.span(SpanKind.STEP, "narrate"):

@@ -1,4 +1,4 @@
-.PHONY: setup setup-media check test gate eval-local eval-sources
+.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -26,6 +26,13 @@ eval-local:
 setup-media:
 	uv venv workers/.venv --python 3.12
 	uv pip sync --python workers/.venv/bin/python workers/requirements.lock
+
+# Narration with a Ming voice (the default, US_Emma) runs in the Ming-3.0-tts environment. Point
+# MING_PYTHON at its python; then run with --speech-python and --ming-dir, or set
+# VOXMARIS_SPEECH_PYTHON and VOXMARIS_MING_DIR. This adds the Whisper listen-back check to it.
+setup-ming:
+	test -n "$(MING_PYTHON)" || (echo "set MING_PYTHON=<python of the Ming environment>" && exit 1)
+	uv pip install --python $(MING_PYTHON) mlx-whisper==0.4.3
 
 eval-sources:
 	uv run python evals/sources.py

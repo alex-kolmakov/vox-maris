@@ -23,6 +23,7 @@ class NarrateInput(BaseModel):
     regenerations: int
     python: str
     worker: str
+    ming_dir: str = ""
 
 
 class SegmentAudio(BaseModel):
@@ -42,7 +43,7 @@ class NarrateOutput(BaseModel):
 
 class Narrate(Tool[NarrateInput, NarrateOutput]):
     name = "narrate"
-    version = "2"
+    version = "3"
     input_model = NarrateInput
     output_model = NarrateOutput
     timeout_s = 3600.0
@@ -61,6 +62,7 @@ class Narrate(Tool[NarrateInput, NarrateOutput]):
                     "texts": inp.texts,
                     "voice": inp.voice,
                     "regenerations": inp.regenerations,
+                    "ming_dir": inp.ming_dir,
                     "out_dir": str(out),
                 }
             )

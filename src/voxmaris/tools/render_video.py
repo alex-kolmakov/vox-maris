@@ -32,8 +32,9 @@ Audio = NDArray[np.float64]
 
 WIDTH, HEIGHT = 1920, 1080
 AUDIO_RATE = 48000
-LEAD_S = 1.0
-GAP_AFTER_CLIP_S = 0.7
+LEAD_S = 1.5  # silence between the voice and the sound it introduces
+BETWEEN_CLIPS_S = 1.2  # two sounds played back to back blur into one
+GAP_AFTER_CLIP_S = 1.5  # let a sound land before talking over the quiet after it
 BED_DB = -38.0
 FADE_S = 0.3
 GAME_THINK_S = 3.0
@@ -282,7 +283,7 @@ class Studio:
 
     def build(
         self, sid: str, title: str, subtitle: str, draw: Any, tracks: Any = None,
-        voice_at: Any = 0.4, after: float = 0.8, wipe: Any = None, stages: Any = None,
+        voice_at: Any = 0.4, after: float = 1.2, wipe: Any = None, stages: Any = None,
     ) -> float:  # fmt: skip
         """One segment: picture, voice, sounds. `tracks` and `voice_at` may depend on timing."""
         audio_seg = self.inp.narration.segments.get(sid)
@@ -451,7 +452,7 @@ class Studio:
             at, out = 0.4 + voice + LEAD_S, []
             for audio in sounds:
                 out.append(at)
-                at += len(audio) / AUDIO_RATE + 0.8
+                at += len(audio) / AUDIO_RATE + BETWEEN_CLIPS_S
             return out
 
         def tracks(voice: float) -> list[tuple[float, Audio]]:
@@ -539,11 +540,11 @@ class Studio:
 
         def tracks(voice: float) -> list[tuple[float, Audio]]:
             at = 0.4 + voice + LEAD_S
-            return [(at, first), (at + len(first) / AUDIO_RATE + 0.6, second)]
+            return [(at, first), (at + len(first) / AUDIO_RATE + BETWEEN_CLIPS_S, second)]
 
         def stages(voice: float) -> list[tuple[float, Any]]:
             at = 0.4 + voice + LEAD_S
-            later = at + len(first) / AUDIO_RATE + 0.6
+            later = at + len(first) / AUDIO_RATE + BETWEEN_CLIPS_S
             return [(0.0, picture(None)), (at, picture("BEFORE")), (later, picture("AFTER"))]
 
         return self.build(
@@ -920,7 +921,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "9"
+    version = "10"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0

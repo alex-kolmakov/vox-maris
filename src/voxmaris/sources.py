@@ -19,6 +19,7 @@ class Detector(BaseModel):
     words: tuple[str, ...]
     min_rate: int
     how_we_know: str
+    about: str | None = None
     crackle_rate: float | None = None
     crackle_kurtosis: float | None = None
     min_closeup_hz: float | None = None

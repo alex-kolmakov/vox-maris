@@ -40,12 +40,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run.add_argument("--video", action="store_true", help="also make the narrated video")
     run.add_argument("--title", default=None, help="title shown on screen; never sent to a model")
-    run.add_argument("--voice", default="bf_emma")
+    run.add_argument(
+        "--voice", default="US_Emma", help="a Ming voice, or a Kokoro one like bf_emma"
+    )
     run.add_argument(
         "--page-url", default="", help="address of the listening page, shown on the end card"
     )
     run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
     run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
+    run.add_argument(
+        "--speech-python",
+        default=os.environ.get("VOXMARIS_SPEECH_PYTHON", ""),
+        help="environment for the voice model; defaults to --media-python",
+    )
+    run.add_argument(
+        "--ming-dir",
+        default=os.environ.get("VOXMARIS_MING_DIR", ""),
+        help="folder holding Ming-3.0-tts and its Ming-3.0-tts-0.5b weights",
+    )
     args = parser.parse_args(argv)
     record = Record(id=args.id, source_path=str(args.source))
     agent = None
@@ -75,6 +87,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             whales_worker=str(WORKERS / "whales.py"),
             similar_worker=str(WORKERS / "similar.py"),
             voice=args.voice,
+            speech_python=args.speech_python,
+            ming_dir=args.ming_dir,
             title=args.title or args.id,
             script_from=args.script_from or "",
             page_url=args.page_url,

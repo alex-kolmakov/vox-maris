@@ -10,6 +10,7 @@ import pytest
 from voxmaris import story, storyboard
 from voxmaris.sections import Difference, Section, SectionStats
 from voxmaris.story import Find, add_callbacks, build_story, build_story_facts, template_script
+from voxmaris.tools import render_video
 
 
 def clip(f_lo: float = 500.0, f_hi: float = 900.0) -> dict[str, float]:
@@ -85,7 +86,7 @@ def test_the_opening_and_the_promise_never_give_the_answer_away() -> None:
 
 def test_familiar_comparisons_are_used_sparingly() -> None:
     result = plan()
-    compared = [b for b in build_story_facts(result)["beats"].values() if "pitch_compared" in b]
+    compared = [b for b in build_story_facts(result)["beats"].values() if "lasts" in b]
     assert len(compared) <= story.MAX_COMPARED_BEATS
 
 
@@ -164,17 +165,67 @@ def test_chapters_start_at_the_beginning_and_there_are_enough() -> None:
 
 
 @pytest.mark.parametrize(
-    ("hz", "word"),
-    [(20, "very low"), (200, "low"), (1500, "middle"), (9000, "very high")],
+    ("hz", "said"),
+    [(20, "very low"), (200, "low"), (1500, None), (9000, "high")],
 )
-def test_pitch_is_said_in_plain_words(hz: float, word: str) -> None:
-    assert story.pitch_comparison(hz) == f"{word} in pitch"
-    assert "piano" not in story.pitch_comparison(hz)
+def test_pitch_is_mentioned_only_when_it_stands_out(hz: float, said: str | None) -> None:
+    words = story.pitch_comparison(hz)
+    assert (words is None) == (said is None)
+    if said is not None:
+        assert words is not None and words.startswith(said)
+        assert "piano" not in words and "middle" not in words
 
 
-def test_lengths_are_compared_with_something_familiar() -> None:
-    assert story.length_comparison(0.1) == "over in a blink"
-    assert "breath" in story.length_comparison(2.0)
+def test_lengths_are_said_plainly() -> None:
+    assert story.length_comparison(0.1) == "a fraction of a second"
+    assert story.length_comparison(2.0) == "about two seconds"
+    said = " ".join(story.length_comparison(s) for s in (0.1, 0.6, 1, 2, 4, 9, 30))
+    assert not any(w in said for w in ("breath", "heartbeat", "blink"))
+
+
+def test_a_low_sound_is_said_to_be_sped_up_once() -> None:
+    low = {"t0": 1.0, "t1": 2.0, "f_lo": 15.0, "f_hi": 30.0}
+    assert story._sound_facts(low)["played_faster"] == story.PLAYED_FASTER
+    assert "played_faster" not in story._sound_facts({**low, "f_lo": 500.0, "f_hi": 900.0})
+    finds = [
+        Find("named", "A", [low, low], 120, "fin_whale", {"source": "s", "claim": "possibly",
+             **story._sound_facts(low)}, teaser="a very low pulse"),
+        Find("named", "B", [low, low], 100, "blue_whale", {"source": "t", "claim": "possibly",
+             **story._sound_facts(low)}, teaser="a long very low call"),
+    ]  # fmt: skip
+    beats = build_story_facts(plan(finds))["beats"].values()
+    assert sum("played_faster" in b for b in beats) == 1
+
+
+def test_the_spoken_speed_up_matches_what_the_video_does() -> None:
+    assert render_video.SPEED_UP == 8 and "eight times" in story.PLAYED_FASTER
+    assert render_video.LOW_SOUND_HZ == storyboard.LOW_SOUND_HZ
+
+
+def test_named_sources_carry_their_background() -> None:
+    every = [row(110, lo=500, hi=900, length=2.0)]
+    named = story.collect_finds(
+        [SECTION], stats()[:1], [], [], every, {"humpback": [(100.0, 150.0)]}, [],
+        [["humpback whale song"]], [], 600.0,
+    )  # fmt: skip
+    assert "song slowly changes" in named[0].facts["background"]
+
+
+def test_parts_are_announced_in_words_not_titles() -> None:
+    result = plan()
+    announced = [
+        b["next_part_is_about"]
+        for b in build_story_facts(result)["beats"].values()
+        if "next_part_is_about" in b
+    ]
+    titles = {s["title"] for s in result["segments"] if "title" in s}
+    assert announced and not set(announced) & set(story.ACT_TITLES.values())
+    assert not set(announced) & titles - {""}
+
+
+def test_the_map_says_how_to_read_the_picture() -> None:
+    beats = build_story_facts(plan())["beats"]
+    assert beats["o_map"]["how_to_read_the_picture"] == story.READING_GUIDE
 
 
 def row(
@@ -430,7 +481,10 @@ def test_the_callback_is_added_by_code_only_to_the_opening_sound() -> None:
 def test_template_reads_as_plain_english() -> None:
     reveal = {"kind": "reveal"}
     biological = {"source": "a call that is probably biological", "claim": "probably"}
-    assert story._template_line(reveal, biological).startswith("A call that is probably")
+    assert story._template_line(reveal, biological) == "This is a call that is probably biological."
+    fin = {"source": "a fin whale pulse", "claim": "possibly", "background": "fin whales repeat it"}
+    said = story._template_line(reveal, fin)
+    assert said.startswith("This is possibly a fin whale pulse. Fin whales repeat it.")
     dots = story._template_line({"kind": "dots"}, {"similar_sounds_in_the_recording": "hundreds"})
     assert "hundreds of times" in dots
     cta = story._template_line({"kind": "cta"}, {"sounds_on_the_page": "thousands"})
@@ -443,14 +497,13 @@ def test_template_reads_as_plain_english() -> None:
 def test_examples_carry_measured_differences_for_the_writer() -> None:
     alike = [clip(), {**clip(), "t0": 90.0, "t1": 92.0}]
     facts = story._between(alike)
-    assert (
-        facts["pitch_between_them"] == facts["length_between_them"] == "nearly the same each time"
-    )
+    assert facts["listen_for"] == "how closely they match one another"
     assert not any(ch.isdigit() for ch in facts["found_apart_by"])
 
     unlike = [clip(), {**clip(2000.0, 4000.0), "t0": 90.0, "t1": 99.0}]
-    facts = story._between(unlike)
-    assert facts["pitch_between_them"] == facts["length_between_them"] == "clearly different"
+    assert story._between(unlike)["listen_for"] == "how much they differ from one another"
+    longer = [clip(), {**clip(), "t0": 90.0, "t1": 99.0}]
+    assert "length changes" in story._between(longer)["listen_for"]
 
     examples = [s for s in plan()["segments"] if s["kind"] == "examples"]
-    assert examples and all("pitch_between_them" in s["facts"] for s in examples)
+    assert examples and all(set(s["facts"]) >= {"listen_for"} for s in examples)

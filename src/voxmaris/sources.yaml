@@ -35,6 +35,10 @@ detectors:
     words: [shrimp]
     min_rate: 8000
     how_we_know: this part crackles at the density and sharpness snapping shrimp produce
+    about: >-
+      a snapping shrimp shuts one claw so fast that it shoots out a jet of water and a bubble,
+      and the bubble collapses with a sharp snap; where many live together, the snaps merge into
+      a crackle that goes on day and night
     crackle_rate: 30.0
     crackle_kurtosis: 100.0
     min_closeup_hz: 2000.0
@@ -45,6 +49,9 @@ detectors:
     words: [humpback, whale, whales]
     min_rate: 10000
     how_we_know: a humpback model was confident for a long stretch around it
+    about: >-
+      male humpback whales sing long songs built from phrases repeated in order, and the whole
+      song slowly changes over a season
     model: humpback
     step_s: 1.0
     score: 0.9
@@ -58,6 +65,9 @@ detectors:
     words: [blue, whale, whales]
     min_rate: 1000
     how_we_know: a whale model was confident and the sound has the pitch and length of a blue whale call
+    about: >-
+      blue whale calls are among the lowest and loudest sounds in the ocean, and they can carry for
+      hundreds of kilometres
     model: multispecies:Bm
     step_s: 5.0
     score: 0.9
@@ -72,6 +82,9 @@ detectors:
     words: [fin, whale, whales]
     min_rate: 1000
     how_we_know: a whale model was confident and the sound has the pitch and length of a fin whale pulse
+    about: >-
+      fin whales repeat a short, very low pulse every ten to twenty seconds or so, sometimes for
+      hours on end
     model: multispecies:Bp
     step_s: 5.0
     score: 0.9
@@ -84,9 +97,12 @@ detectors:
     spoken: a passing vessel
     screen: Passing vessel (possible)
     claim: possibly
-    words: [vessel, vessels, boat, boats, ship, ships, engine, engines]
+    words: [vessel, vessels, boat, boats, ship, ships, engine, engines, propeller, propellers]
     min_rate: 2000
     how_we_know: low sound rose well above its usual level for minutes, as a passing vessel does
+    about: >-
+      engines and propellers send a low, steady sound through the water, and it carries much
+      further underwater than it would through air
     band_hz: [20.0, 1000.0]
     rise_db: 6.0
     min_seconds: 300.0
@@ -95,6 +111,9 @@ detectors:
     spoken: a call that is probably biological
     screen: Probably biological
     claim: probably
-    words: [biological]
+    words: [biological, animal, animals]
     min_rate: 1000
     how_we_know: it is smooth and moves in pitch, the way whistles and trills do
+    about: >-
+      many animals call with smooth sounds that rise and fall in pitch; the shape of a call can be
+      measured, but the shape alone does not say which animal made it

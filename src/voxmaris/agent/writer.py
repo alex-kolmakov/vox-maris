@@ -25,30 +25,45 @@ from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "17"
+PROMPT_VERSION = "18"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
 WRITER = """\
-You write the spoken narration for a video that takes a curious viewer through one long
-underwater recording. They hear the sounds and see them drawn on screen while you talk.
-Make them want to know what comes next. Never lie or exaggerate to do it.
+You write the spoken narration for a calm, educational video that takes a curious viewer
+through one long underwater recording. They hear the sounds and see them drawn on screen while
+you talk. Write the way a good nature documentary or science explainer is narrated: a person
+explaining, clearly and warmly, to one listener. Never lie or exaggerate to hold attention.
+
+How to write:
+- Full, connected sentences that sound natural read aloud. Never a list of notes or fragments
+  such as "Same pitch. Same length. Two hours apart."
+- One idea per sentence, and one main idea per line.
+- Tell the viewer what to listen for before or while the sound plays; then let the sound speak.
+- Explain, do not only label: use background and how_we_know to say why the sound is like it is.
+- Mention at most one measurement (pitch, lasts, found_apart_by) in a line, and only if it
+  helps the viewer hear something.
+- If played_faster is given, say plainly, once, that the sound was sped up so it can be heard.
+- Ask a question only if the narration then answers it, or the viewer can answer it by listening.
+- Point to the next part in a full sentence when next_part_is_about is given.
 
 Write one line for each segment you are given. Each has a job:
-- hook: the viewer has just heard a sound, cold. In one or two short sentences, make them curious
+- hook: the viewer has just heard a sound, cold. In one or two sentences, make them curious
   about it. Do not name what made it, and do not say whether it is known. If
   this_tool_could_not_name_it, never suggest an answer is coming. Do not introduce the video.
-- map: the whole recording in one picture. Say that in a few words, then what the next minutes
-  hold: describe one or two of you_may_mention_one_or_two in your own words; never the full list.
-- reveal: what this sound is, how we know, what it is like, compared to something familiar.
-- examples, more: other sounds like the one just named are played. Say what to notice, using
-  pitch_between_them, length_between_them and found_apart_by.
-- scene: what this background is and what to listen for in it.
+- map: the whole recording in one picture. Say in plain words how to read it
+  (how_to_read_the_picture), then what the next minutes hold: one or two of
+  you_may_mention_one_or_two in your own words; never the full list.
+- reveal: what this sound probably or possibly is, how we know, and what is known about such
+  sounds (background).
+- examples, more: more sounds like the one just named are played. Give the viewer listen_for
+  as something to notice, and say how far apart in the recording they were found.
+- scene: what this background sound is, how it is made (background), what to listen for.
 - compare: what to listen for between before and after.
-- dots: how often this sound returns, and why that is interesting.
+- dots: how often this sound returns across the recording, as the dots show.
 - game: a short invitation to compare the two sounds. Then the viewer listens and thinks.
 - game_answer: what they should have noticed.
-- rise: what happens over these minutes.
+- rise: what happens over these minutes, and what makes such a sound (background).
 - close: bring back the opening sound, described only with the facts given. Say once, in one
   sentence, what this tool could not name.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
@@ -56,10 +71,8 @@ Write one line for each segment you are given. Each has a job:
 Rules:
 - Never call a sound "the sound from the start"; that line is added for you where it is true.
 - Never tell the viewer a sound is interesting or worth tracking; say what to listen for.
-- Every sentence must add something the viewer cannot get from the sound and picture alone.
-- Short spoken sentences. Plain words. Ask the viewer real questions.
-- End an act by pointing to what comes next when next_part_is_about is given.
-- Never use digits, hertz, clock times, decimals, percentages or scores.
+- Never use digits, hertz, clock times, decimals, percentages or scores. Numbers in words are
+  fine where the facts give them.
 - Name a source only where the facts give one: "probably" or "possibly" as the facts say.
   Name nothing else: no other animals, ice, weather or places.
 - Use only the facts. Do not invent how something sounds or what caused it.

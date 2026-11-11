@@ -62,6 +62,8 @@ BUGS = [
     ("broken tones shown as calls", "storyboard.py", 'or contour.get("tonal_frames", 0.0) < RULES.show_min_tonal_frames', "or False"),
     ("short calls shown alone", "storyboard.py", 'return "alone" if row["t1"] - row["t0"] >= RULES.show_alone_min_s else "group"', 'return "alone"'),
     ("short calls never shown in a group", "story.py", 'if show_grade(r) == "alone" or len(_similar_in(r, graded)) + 1 >= RULES.show_group_size', 'if show_grade(r) == "alone"'),
+    ("speed-up explained in every part", "story.py", "            if sped_up:\n", "            if False:\n"),
+    ("background left out of named sounds", "story.py", "                    **_background(key),\n", ""),
     ("whole boat pass played", "story.py", '"t1": t0 + VESSEL_CLIP_S,', '"t1": t0 + 20.0,'),
     ("boat clip runs past the pass", "story.py", "min(middle - VESSEL_CLIP_S / 2, end - VESSEL_CLIP_S)", "middle - VESSEL_CLIP_S / 2"),
     ("close neighbours left out of a group", "story.py", '30.0 if show_grade(row) == "alone" else 0.0', "30.0"),
