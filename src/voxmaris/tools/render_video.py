@@ -266,11 +266,13 @@ class Studio:
         )
         return _fade(_level(_to_rate(signal.sosfiltfilt(band, y), rate, speed)), 0.05)
 
-    def _raw_audio(self, t0: float, seconds: float) -> Audio:
-        high_pass = signal.butter(2, 10, "hp", fs=self.rate, output="sos")
-        return _fade(
-            _level(_to_rate(signal.sosfiltfilt(high_pass, self.read(t0, seconds)), self.rate)), 0.2
-        )
+    def _band_audio(self, clip: dict[str, float], pad: float = 0.0) -> Audio:
+        """A long clip at its own speed, kept to its sound's band so other sounds stay quiet."""
+        start, end = max(0.0, clip["t0"] - pad), min(self.total, clip["t1"] + pad)
+        f_lo, f_hi = max(10.0, clip["f_lo"] / 1.5), min(self.top, clip["f_hi"] * 1.5)
+        band = signal.butter(4, [f_lo, max(f_hi, f_lo * 2)], "bandpass", fs=self.rate, output="sos")
+        x = signal.sosfiltfilt(band, self.read(start, end - start))
+        return _fade(_level(_to_rate(x, self.rate)), 0.2)
 
     # ---- assembling one segment ----
     def _bed(self, total: float) -> Audio:
@@ -474,7 +476,7 @@ class Studio:
 
     def _scene(self, item: dict[str, Any]) -> float:
         clip = item["clip"]
-        seconds = clip["t1"] - clip["t0"]
+        audio = self._band_audio(clip, CLIP_VIEW_PAD_S)
 
         def draw(figure: Figure) -> Axes:
             ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
@@ -497,14 +499,13 @@ class Studio:
 
         return self.build(
             item["id"], item["title"], "", draw, voice_at=0.4,
-            tracks=lambda voice: [(0.4 + voice + LEAD_S, self._raw_audio(clip["t0"], seconds))],
-            wipe=lambda placed, voice: (0.4 + voice + LEAD_S, seconds + 2 * CLIP_VIEW_PAD_S),
+            tracks=lambda voice: [(0.4 + voice + LEAD_S, audio)],
+            wipe=lambda placed, voice: (0.4 + voice + LEAD_S, len(audio) / AUDIO_RATE),
         )  # fmt: skip
 
     def _compare(self, item: dict[str, Any]) -> float:
         before, after = item["clips"]
-        first = self._raw_audio(before["t0"], before["t1"] - before["t0"])
-        second = self._raw_audio(after["t0"], after["t1"] - after["t0"])
+        first, second = self._band_audio(before), self._band_audio(after)
 
         def picture(lit: str | None) -> Any:
             def draw(figure: Figure) -> Axes:
@@ -654,8 +655,7 @@ class Studio:
     def _rise(self, item: dict[str, Any]) -> float:
         clip = item["clip"]
         start, end = item["window"]
-        seconds = clip["t1"] - clip["t0"]
-        audio = self._raw_audio(clip["t0"], seconds)
+        audio = self._band_audio(clip, CLIP_VIEW_PAD_S)
 
         def curve(figure: Figure) -> Axes:
             ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
@@ -684,7 +684,7 @@ class Studio:
         return self.build(
             item["id"], item["title"], "", curve, stages=stages,
             tracks=lambda voice: [(0.4 + voice + LEAD_S, audio)],
-            wipe=lambda placed, voice: (0.4 + voice + LEAD_S, seconds + 2 * CLIP_VIEW_PAD_S),
+            wipe=lambda placed, voice: (0.4 + voice + LEAD_S, len(audio) / AUDIO_RATE),
         )  # fmt: skip
 
     def _map_beat(self, item: dict[str, Any]) -> float:
@@ -920,7 +920,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "8"
+    version = "9"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0
