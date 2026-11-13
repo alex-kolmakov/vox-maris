@@ -25,7 +25,7 @@ from voxmaris.storyboard import script_issues
 from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "20"
+PROMPT_VERSION = "22"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -41,22 +41,24 @@ How to write:
 - Use only the facts given for each segment. Numbers in words only, as the facts give them.
 
 Write one line for each segment you are given. Each has a job:
+- prelude: the picture flies from space to the place, then sinks to the hydrophone. Say where
+  the recording was made (place, date) and how deep (depth, zone), as the facts give them. If
+  a note is given, use it as given.
 - intro: the busiest few seconds have just played over a picture of the whole recording. Say
-  what the recording is, using about_this_recording exactly as given if it is there, and how
-  long it is.
-- count: how many separate sounds were found, and in how many kinds.
-- type: introduce this kind of sound (this_is) and how many like it there are. Its example
-  plays right after you speak, so do not describe how it sounds.
-- parts: name the parts of the recording that differ and what is commoner in each; a typical
-  sound from each part plays after you speak.
-- summary: how varied the sounds are, then what points to animals and what points to boats,
-  each with the word probably or possibly as the facts give it. If neither, say so.
+  how long the recording is, and that this was its busiest moment.
+- found: how many separate sounds were picked out, and what the detectors recognised
+  (recognised), in a few words. If nothing was recognised, say so plainly.
+- row: one short, complete sentence naming this_row and how_often, for example "Possibly a
+  fin whale pulse, in more than fifty stretches." Its sound plays right after you speak, so
+  do not describe it. For sounds no detector recognised, do not guess what they are.
+- parts: name the busy stretches and how much busier they are; a sound from each plays next.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
 - Never use digits, hertz, clock times, decimals, percentages or scores.
 - Name a source only where the facts give one, with "probably" or "possibly" as given. Name
-  nothing else: no other animals, ice, weather or places beyond about_this_recording.
+  nothing else: no other animals, ice, weather or places beyond the place and note given.
+- Never claim what does or does not reach the hydrophone beyond the zone given.
 - Never use hype: shocking, incredible, terrifying, eerie, secret, strangest.
 - Never say what people do or do not know. You only know what this tool found and named.
 - Never bait: no "will surprise you", no promises the video does not keep.

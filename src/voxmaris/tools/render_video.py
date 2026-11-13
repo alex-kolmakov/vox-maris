@@ -6,7 +6,6 @@ import json
 import re
 import shutil
 import subprocess
-import textwrap
 from math import gcd
 from pathlib import Path
 from typing import Any
@@ -17,22 +16,27 @@ mpl.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import soundfile as sf
+from matplotlib import font_manager
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 from numpy.typing import NDArray
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, ConfigDict
 from scipy import signal
 
 from voxmaris.contracts import SourceRef
-from voxmaris.detection import BAND_KEEP_PER_CHUNK
 from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
+from voxmaris.tools import prelude
 from voxmaris.tools.narrate import NarrateOutput
 
 Audio = NDArray[np.float64]
 
 WIDTH, HEIGHT = 1920, 1080
+PRELUDE_FPS = 15
+PRELUDE_MIN_S = 8.0
+PRELUDE_VOICE_AT = 0.8
 AUDIO_RATE = 48000
 LEAD_S = 1.5  # silence between the voice and the sound it introduces
 BETWEEN_CLIPS_S = 1.2  # two sounds played back to back blur into one
@@ -125,6 +129,19 @@ def _caption_parts(text: str, limit: int = 65) -> list[str]:
         else:
             parts[-1] = f"{parts[-1]} {sentence}".strip()
     return parts
+
+
+def _caption_on(path: Path, caption: str) -> None:
+    """Burn a caption into an animated frame the way still frames show theirs."""
+    image = Image.open(path).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 42)
+    box = draw.textbbox((0, 0), caption, font=font)
+    width, height = box[2] - box[0], box[3] - box[1]
+    x, y = (WIDTH - width) / 2, HEIGHT * 0.925 - height / 2
+    draw.rectangle((x - 18, y - 14, x + width + 18, y + height + 18), fill=(0, 0, 0))
+    draw.text((x, y), caption, font=font, fill=(232, 238, 245))
+    image.save(path)
 
 
 def _elapsed(seconds: float) -> str:
@@ -390,6 +407,46 @@ class Studio:
         return draw
 
     # ---- the teaser's beats ----
+    def _prelude(self, item: dict[str, Any]) -> float:
+        """From space to the place, then down to the hydrophone, under the spoken context."""
+        sid = item["id"]
+        audio_seg = self.inp.narration.segments.get(sid)
+        speech: Audio = np.zeros(0)
+        if audio_seg is not None:
+            voice, voice_rate = sf.read(self.artifacts / audio_seg.file, dtype="float64")
+            speech = _to_rate(voice, int(voice_rate))
+        voice_len = len(speech) / AUDIO_RATE
+        self.voice_seconds += voice_len
+        self.words += len(self.script.get(sid, "").split()) if audio_seg is not None else 0
+        total = max(PRELUDE_MIN_S, PRELUDE_VOICE_AT + voice_len + 1.0)
+        mix = self._bed(total)
+        start = int(PRELUDE_VOICE_AT * AUDIO_RATE)
+        mix[start : start + len(speech)] += speech[: max(0, len(mix) - start)] * 0.9
+        mix = _fade(mix, FADE_S)
+        paths = prelude.frames(
+            self.plan.get("meta", {}), self.plan.get("zones", []), total, PRELUDE_FPS,
+            (WIDTH, HEIGHT), self.frames_dir, sid,
+        )  # fmt: skip
+        captions = _caption_parts(self.script.get(sid, "")) if voice_len else []
+        if captions:
+            lengths = np.array([max(len(c), 1) for c in captions], float)
+            ends = PRELUDE_VOICE_AT + np.cumsum(lengths) / lengths.sum() * voice_len
+            for index, path in enumerate(paths):
+                at = index / PRELUDE_FPS
+                if PRELUDE_VOICE_AT <= at < ends[-1]:
+                    _caption_on(path, captions[int(np.searchsorted(ends, at, side="right"))])
+        wave = self.frames_dir / f"{sid}.wav"
+        sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
+        out = self.frames_dir / f"{sid}.mp4"
+        fades = f"fade=t=in:st=0:d={FADE_S},fade=t=out:st={max(total - FADE_S, 0):.3f}:d={FADE_S}"
+        _ffmpeg(
+            "-framerate", str(PRELUDE_FPS), "-i", str(self.frames_dir / f"{sid}_%04d.png"), "-i", str(wave),
+            "-vf", f"fps=30,{fades},format=yuv420p", "-t", f"{total:.3f}", "-c:v", "libx264",
+            "-preset", "medium", "-crf", "20", "-threads", "1", "-c:a", "aac", "-b:a", "192k",
+            "-ar", str(AUDIO_RATE), str(out),
+        )  # fmt: skip
+        return total
+
     def _intro(self, item: dict[str, Any]) -> float:
         """The busiest seconds play over the whole recording; then the voice says what it is."""
         clip = item["clip"]
@@ -402,47 +459,61 @@ class Studio:
             self._ribbon(figure, (clip["t0"],))
             return ax
 
-        note = self.plan.get("note", "")
+        place = self.plan.get("meta", {}).get("place", "")
         return self.build(
-            item["id"], self.inp.title, note or "the whole recording in one picture", draw,
+            item["id"], self.inp.title, place or "the whole recording in one picture", draw,
             tracks=[(0.4, audio)], voice_at=0.4 + seconds + GAP_AFTER_CLIP_S,
         )  # fmt: skip
 
-    def _count(self, item: dict[str, Any]) -> float:
-        counts: dict[str, int] = self.plan["type_counts"]
-        capped = bool(self.plan.get("clicks_capped"))
-        total = sum(counts.values())
+    def _list(self, figure: Figure, lit: int | None) -> None:
+        """What was found, one line each; the row being played is lit."""
+        rows = self.plan["rows"]
+        figure.text(0.04, 0.8, self._found_text(), fontsize=40, weight="bold", color=TEXT)
+        for index, row in enumerate(rows):
+            y = 0.68 - index * 0.1
+            on = lit is None or index == lit
+            colour = ACCENT if index == lit else (TEXT if on else "#5c6b7d")
+            figure.text(0.05, y, row["screen"], fontsize=30, weight="bold" if index == lit else "normal", color=colour)  # fmt: skip
+            figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color="#8fa3b8" if on else "#45505e")  # fmt: skip
 
+    def _found_text(self) -> str:
+        return f"{'at least ' if self.plan.get('capped') else ''}{self.plan['found']:,} sounds"
+
+    def _found(self, item: dict[str, Any]) -> float:
         def draw(figure: Figure) -> Axes:
-            figure.text(0.5, 0.76, f"{'at least ' if capped else ''}{total:,} sounds", fontsize=64, ha="center", weight="bold", color=TEXT)  # fmt: skip
-            ax = figure.add_axes((0.3, 0.2, 0.5, 0.44))
-            names = list(counts)[::-1]
-            values = [counts[n] for n in names]
-            ax.barh(names, values, color=COLOURS[: len(names)])
-            ax.set_xscale("log")  # clicks outnumber the rest by far
-            ax.tick_params(axis="y", labelsize=24, colors=TEXT)
-            ax.set_xticks([])
-            for spine in ax.spines.values():
-                spine.set_visible(False)
-            for row, (name, value) in enumerate(zip(names, values, strict=True)):
-                more = "+" if name == "clicks" and capped else ""
-                ax.text(value, row, f"  {value:,}{more}", va="center", fontsize=24, color=TEXT)
-            if capped:
-                figure.text(0.5, 0.1, f"clicks: only the strongest {BAND_KEEP_PER_CHUNK} in every ten minutes are kept", fontsize=20, ha="center", color="#8fa3b8")  # fmt: skip
+            self._list(figure, None)
+            ax = figure.add_axes((0.46, 0.17, 0.5, 0.62))
+            self._map(ax)
             return ax
 
         return self.build(item["id"], "What was found", "", draw)
 
-    def _type(self, item: dict[str, Any]) -> float:
-        """A few words introduce the kind of sound; then its clearest example plays."""
-        clip = item["clip"]
-        audio = self._clip_audio(clip)
-        seconds = len(audio) / AUDIO_RATE
-        found = f"{item['count']:,}{'+' if item.get('capped') else ''} in the recording"
+    def _row(self, item: dict[str, Any]) -> float:
+        """The row is lit, its clearest sound plays, and its spectrogram fills the side."""
+        examples = item["examples"]
+        sounds = [self._clip_audio(clip) for clip in examples]
+
+        def picture(index: int) -> Any:
+            def draw(figure: Figure) -> Axes:
+                self._list(figure, item["row"])
+                ax = figure.add_axes((0.46, 0.17, 0.5, 0.62))
+                self._picture(ax, examples[index])
+                self._ribbon(figure, (examples[index]["t0"],))
+                return ax
+
+            return draw
+
+        def starts(voice: float) -> list[float]:
+            at, out = 0.4 + voice + LEAD_S, []
+            for audio in sounds:
+                out.append(at)
+                at += len(audio) / AUDIO_RATE + BETWEEN_CLIPS_S
+            return out
+
         return self.build(
-            item["id"], item["title"], found, self._clip_figure(clip),
-            tracks=lambda voice: [(0.4 + voice + LEAD_S if voice else 0.5, audio)],
-            wipe=lambda placed, voice: (placed[0][0], seconds),
+            item["id"], "What was found", "", picture(0),
+            tracks=lambda voice: list(zip(starts(voice), sounds, strict=True)),
+            stages=lambda voice: [(0.0, picture(0)), *[(t, picture(i)) for i, t in enumerate(starts(voice)) if i]],
         )  # fmt: skip
 
     def _parts(self, item: dict[str, Any]) -> float:
@@ -482,31 +553,11 @@ class Studio:
             stages=lambda voice: [(0.0, picture(None)), *[(t, picture(i)) for i, t in enumerate(starts(voice))]],
         )  # fmt: skip
 
-    def _summary(self, item: dict[str, Any]) -> float:
-        columns = (
-            (0.06, "Pointing to animals", item["animals"], "#7be495"),
-            (0.53, "Pointing to boats", item["boats"], "#ffcf6b"),
-        )
-
-        def draw(figure: Figure) -> None:
-            for x, heading, lines, colour in columns:
-                figure.text(x, 0.74, heading, fontsize=40, weight="bold", color=colour)
-                body = (
-                    "\n".join(textwrap.fill(f"- {line}", 36) for line in lines) or "nothing clear"
-                )
-                figure.text(x, 0.64, body, fontsize=24, va="top", color=TEXT, linespacing=1.5)
-
-        return self.build(item["id"], "What made them", "", draw)
-
     def _cta(self, item: dict[str, Any]) -> float:
-        total = sum(self.plan["type_counts"].values())
-        more = "at least " if self.plan.get("clicks_capped") else ""
         url = self.inp.page_url or "link in the description"
 
         def draw(figure: Figure) -> None:
-            figure.text(
-                0.5, 0.66, f"{more}{total:,} sounds", fontsize=80, ha="center", weight="bold"
-            )
+            figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
             figure.text(
                 0.5,
                 0.5,
@@ -516,12 +567,12 @@ class Studio:
             )
             figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
 
-        return self.build(item["id"], "", "", draw, after=8.0)
+        return self.build(item["id"], "", "", draw, after=4.0)
 
     def render(self) -> tuple[list[Path], float, list[tuple[str, float]]]:
         handlers = {
-            "intro": self._intro, "count": self._count, "type": self._type,
-            "parts": self._parts, "summary": self._summary, "cta": self._cta,
+            "prelude": self._prelude, "intro": self._intro, "found": self._found,
+            "row": self._row, "parts": self._parts, "cta": self._cta,
         }  # fmt: skip
         elapsed = 0.0
         starts: dict[str, float] = {}
@@ -535,11 +586,12 @@ class Studio:
 
     def thumbnail(self, path: Path) -> None:
         first = next(
-            (s for s in self.plan["segments"] if s["kind"] == "type"), self.plan["segments"][0]
+            (s["examples"][0] for s in self.plan["segments"] if s["kind"] == "row"),
+            next(s["clip"] for s in self.plan["segments"] if s["kind"] == "intro"),
         )
         figure = plt.figure(figsize=(12.8, 7.2), dpi=100)
         ax = figure.add_axes((0.0, 0.0, 1.0, 1.0))
-        self._picture(ax, first["clip"])
+        self._picture(ax, first)
         ax.axis("off")
         figure.text(
             0.05,
@@ -594,8 +646,8 @@ def _hours(seconds: float) -> str:
 
 def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path) -> None:
     plan = studio.plan
-    total = sum(plan["type_counts"].values())
-    more = "+" if plan.get("clicks_capped") else ""
+    total = plan["found"]
+    more = "+" if plan.get("capped") else ""
     url = studio.inp.page_url or "(link to come)"
     lines = [f"{_timestamp(start)} {title}" for title, start in chapters]
     description = (
@@ -714,7 +766,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "12"
+    version = "14"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0

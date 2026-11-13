@@ -120,7 +120,7 @@ class MediaConfig:
     whales_worker: str = ""
     speech_python: str = ""  # the voice model may need its own environment
     ming_dir: str = ""
-    note: str = ""  # what the uploader says the recording is; shown and said as given
+    meta: dict[str, Any] = field(default_factory=dict)  # place, position, depth... as uploaded
     similar_worker: str = ""
     page_url: str = ""
     script_from: str = ""
@@ -334,8 +334,8 @@ def _make_video(
         deps.store.write_artifact(DECISION_ARTIFACT, decision.model_dump_json().encode()),
     )
     plan = build_teaser(
-        sections, clear, percussive, runs, passages, names, report.duration_s, media.note,
-        media.page_url,
+        sections, clear, percussive, every, runs, passages, names, report.duration_s,
+        media.meta, media.page_url,
     )  # fmt: skip
     facts = build_teaser_facts(plan)
     outcome.claims = tuple(n for here in names for n in here)

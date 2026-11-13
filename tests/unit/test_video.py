@@ -80,7 +80,10 @@ def test_whole_video_is_made_and_passes_its_checks(
 ) -> None:
     source = noise(180, RATE)
     write(tmp_path / "a.wav", source, RATE)
-    media = MediaConfig(python=sys.executable, worker=str(worker), voice="bf_emma", title="Test")
+    media = MediaConfig(
+        python=sys.executable, worker=str(worker), voice="bf_emma", title="Test",
+        meta={"place": "a test tank", "depth_m": 30.0},
+    )  # fmt: skip
 
     class NoWhales(FindWhales):
         isolation = Isolation.INLINE
@@ -110,7 +113,7 @@ def test_whole_video_is_made_and_passes_its_checks(
     assert summary.video_seconds > 5
     artifacts = tmp_path / "runs/r1/artifacts"
     assert (artifacts / "video.mp4").exists()
-    assert json.loads((artifacts / "plan.json").read_text())["segments"][0]["id"] == "i_intro"
+    assert json.loads((artifacts / "plan.json").read_text())["segments"][0]["id"] == "m_prelude"
 
 
 def _video(tmp_path: Path) -> Path:

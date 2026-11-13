@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Sequence
@@ -17,6 +18,7 @@ from voxmaris.provenance import (
     lm_model_fingerprint,
     require_committed,
 )
+from voxmaris.teaser import read_meta
 from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
 
 WORKERS = Path(__file__).resolve().parents[2] / "workers"
@@ -47,9 +49,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--page-url", default="", help="address of the listening page, shown on the end card"
     )
     run.add_argument(
-        "--note",
-        default="",
-        help="optional: what the recording is (place, date, depth...), shown and said as given",
+        "--meta",
+        type=Path,
+        default=None,
+        help="optional JSON: place, lat, lon, depth_m, date, note; shown and said as given",
     )
     run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
     run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
@@ -77,12 +80,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         except DirtyRepositoryError as exc:
             sys.stderr.write(f"{exc}\n")
             return 2
+        meta = read_meta(json.loads(args.meta.read_text())) if args.meta else {}
         settings = {
             "voice": args.voice,
             "title": args.title or args.id,
             "agent": args.agent,
             "script_from": args.script_from,
-            "note": args.note,
+            "meta": meta,
         }
         manifest = build_manifest(repo, commit, settings, Path(__file__).resolve().parent)
         if agent is not None:
@@ -95,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             voice=args.voice,
             speech_python=args.speech_python,
             ming_dir=args.ming_dir,
-            note=args.note,
+            meta=meta,
             title=args.title or args.id,
             script_from=args.script_from or "",
             page_url=args.page_url,

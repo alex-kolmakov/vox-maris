@@ -694,3 +694,10 @@ def test_a_filler_phrase_in_three_segments_is_reported() -> None:
     assert not any("overused" in i for i in storyboard.script_issues(script, plan))
     script[spoken[2]] += " Listen for how each one sits."
     assert any("overused" in i for i in storyboard.script_issues(script, plan))
+
+
+def test_lines_may_not_claim_what_nobody_knows() -> None:
+    plan = {"segments": [{"id": "x_line", "words": 20}]}
+    issues = storyboard.script_issues({"x_line": "Nobody knows what made this sound."}, plan)
+    assert any("you cannot know what other people know" in issue for issue in issues)
+    assert not storyboard.script_issues({"x_line": "This tool could not name it."}, plan)

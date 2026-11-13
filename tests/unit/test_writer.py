@@ -24,12 +24,12 @@ CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0,
 def plan_facts() -> tuple[dict[str, Any], dict[str, Any]]:
     section = Section(1, 0.0, 600.0, 100.0, (Difference("clicks", 1.0),), 1.0)
     clear = [{**CLEAR[0], "t0": t, "t1": t + 1.0} for t in (10.0, 100.0, 200.0)]
-    plan = build_teaser([section], clear, [], {}, [], [[]], 600.0)
+    plan = build_teaser([section], clear, [], clear, {}, [], [[]], 600.0)
     return plan, build_teaser_facts(plan)
 
 
 PLAN, FACTS = plan_facts()
-PARTS = [["i_intro", "i_count"], ["t1_type"], ["e_summary", "e_cta"]]
+PARTS = [["i_intro", "i_found"], ["r1_row"], ["e_cta"]]
 LETTERS = "abcdefgh"
 
 
