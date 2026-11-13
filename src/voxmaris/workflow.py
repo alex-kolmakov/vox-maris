@@ -40,20 +40,19 @@ from voxmaris.limits import Limits
 from voxmaris.provenance import file_sha
 from voxmaris.report import rank_sounds, selection_table
 from voxmaris.runner import Tool, ToolRunner
-from voxmaris.sections import Section, build_minutes, find_sections, section_stats
+from voxmaris.sections import build_minutes, find_sections
 from voxmaris.sources import registry
 from voxmaris.store import RunStore
-from voxmaris.story import add_callbacks, build_story, build_story_facts, collect_finds
-from voxmaris.story import template_script as story_template
 from voxmaris.storyboard import (
     apply_decision,
     attribute,
     confirm_runs,
     find_vessel_passages,
     list_claims,
-    repeat_candidates,
     script_issues,
 )
+from voxmaris.teaser import build_teaser, build_teaser_facts
+from voxmaris.teaser import template_script as teaser_template
 from voxmaris.tools.find_sounds import (
     CalibrateFloor,
     FindInput,
@@ -121,6 +120,7 @@ class MediaConfig:
     whales_worker: str = ""
     speech_python: str = ""  # the voice model may need its own environment
     ming_dir: str = ""
+    note: str = ""  # what the uploader says the recording is; shown and said as given
     similar_worker: str = ""
     page_url: str = ""
     script_from: str = ""
@@ -236,7 +236,7 @@ def _script_for(deps: _Deps, plan: dict[str, Any], facts: dict[str, Any]) -> Scr
         reused: dict[str, str] = json.loads(Path(media.script_from).read_text())
         return ScriptResult(reused, "reused", (), 0)
     if deps.agent is None:
-        return ScriptResult(story_template(plan, facts), "template", (), 0)
+        return ScriptResult(teaser_template(plan), "template", (), 0)
     return write_script(
         plan,
         facts,
@@ -257,7 +257,7 @@ def _repair(result: ScriptResult, plan: dict[str, Any], facts: dict[str, Any]) -
     issues = script_issues(result.script, plan, allowed)
     if not issues:
         return result
-    template = story_template(plan, facts)
+    template = teaser_template(plan)
     failing = {issue.split(":", 1)[0] for issue in issues}
     mended = {sid: template[sid] if sid in failing else text for sid, text in result.script.items()}
     if not script_issues(mended, plan, allowed):
@@ -305,39 +305,7 @@ def _whale_runs(
         return {}
 
 
-def _confirm_repeats(
-    deps: _Deps,
-    media: MediaConfig,
-    source: SourceRef,
-    sections: list[Section],
-    clear: list[dict[str, Any]],
-    percussive: list[dict[str, Any]],
-    every: list[dict[str, Any]],
-) -> None:
-    """Mark short sounds with how many others a model finds alike. No answer means not shown."""
-    anchors, boxes, groups = repeat_candidates(sections, clear, percussive, every)
-    if not anchors:
-        return
-    inp = RepeatsInput(
-        source=source,
-        boxes=boxes,
-        groups=groups,
-        bar=registry().selection.repeat_similarity,
-        python=media.python,
-        worker=media.similar_worker,
-    )
-    try:
-        with deps.tracer.span(SpanKind.STEP, "count_repeats"):
-            counts = deps.runner.call(deps.tools.repeats, inp).counts
-    except RunStopError:
-        raise
-    except PermanentError:
-        counts = [0] * len(anchors)
-    for row, count in zip(anchors, counts, strict=True):
-        row["confirmed_repeats"] = count
-
-
-def _make_video(  # noqa: PLR0915  (one straight line through the stages)
+def _make_video(
     deps: _Deps,
     found: list[dict[str, Any]],
     clear: list[dict[str, Any]],
@@ -358,7 +326,6 @@ def _make_video(  # noqa: PLR0915  (one straight line through the stages)
     every = [row for chunk in found for row in chunk["sounds"]]
     runs = confirm_runs(_whale_runs(deps, source, report, media), every)
     passages = find_vessel_passages(found)
-    _confirm_repeats(deps, media, source, sections, clear, percussive, every)
     names = attribute(sections, found, runs, passages)
     decision = _deliberate(deps, list_claims(sections, names, report.duration_s))
     names = apply_decision(names, decision.drop)
@@ -366,19 +333,11 @@ def _make_video(  # noqa: PLR0915  (one straight line through the stages)
         *outcome.artifacts,
         deps.store.write_artifact(DECISION_ARTIFACT, decision.model_dump_json().encode()),
     )
-    lead = next((c.split(":", 1)[1] for c in [decision.lead] if c), None)
-    stats = tuple(section_stats(minutes, sections))
-    finds = collect_finds(
-        sections, stats, clear, percussive, every, runs, passages, names, found, report.duration_s
-    )
-    if lead:
-        for find in finds:
-            if find.facts.get("source") == lead:
-                find.score += 500.0
-    plan = build_story(
-        finds, sections, report.duration_s, len(clear), len(percussive), media.page_url
-    )
-    facts = build_story_facts(plan)
+    plan = build_teaser(
+        sections, clear, percussive, runs, passages, names, report.duration_s, media.note,
+        media.page_url,
+    )  # fmt: skip
+    facts = build_teaser_facts(plan)
     outcome.claims = tuple(n for here in names for n in here)
     outcome.claims_dropped = tuple(decision.drop)
     outcome.sections = len(sections)
@@ -396,10 +355,6 @@ def _make_video(  # noqa: PLR0915  (one straight line through the stages)
         return
     if result.source == "agent":
         result = _repair(result, plan, facts)
-    if "hook" in plan:
-        result = ScriptResult(
-            add_callbacks(result.script, plan), result.source, result.open_issues, result.revisions
-        )
     outcome.script_source = result.source
     outcome.script_open_issues = result.open_issues
     outcome.artifacts = (*outcome.artifacts, _write_json(deps, SCRIPT_ARTIFACT, result.script))

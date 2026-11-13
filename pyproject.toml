@@ -87,7 +87,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
 type = "layers"
-layers = ["cli", "workflow", "(agent)", "tools", "story", "report | storyboard", "runner | detection | sections | sources | provenance", "budget | trace | store", "limits | errors", "contracts"]
+layers = ["cli", "workflow", "(agent)", "tools", "teaser", "report | storyboard", "runner | detection | sections | sources | provenance", "budget | trace | store", "limits | errors", "contracts"]
 containers = ["voxmaris"]
 exhaustive = false
 
@@ -103,7 +103,7 @@ source_modules = [
     "voxmaris.sources",
     "voxmaris.provenance",
     "voxmaris.storyboard",
-    "voxmaris.story",
+    "voxmaris.teaser",
     "voxmaris.runner",
     "voxmaris.budget",
     "voxmaris.trace",

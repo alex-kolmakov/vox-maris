@@ -15,7 +15,7 @@ from voxmaris.contracts import Resource, SpanKind
 from voxmaris.limits import Limits
 from voxmaris.sections import Difference, Section
 from voxmaris.store import RunStore
-from voxmaris.story import Find, build_story, build_story_facts
+from voxmaris.teaser import build_teaser, build_teaser_facts
 from voxmaris.trace import Tracer, check_trace
 
 CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0, "scale": "MAIN"}]
@@ -23,20 +23,13 @@ CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0,
 
 def plan_facts() -> tuple[dict[str, Any], dict[str, Any]]:
     section = Section(1, 0.0, 600.0, 100.0, (Difference("clicks", 1.0),), 1.0)
-    find = Find(
-        "ambient",
-        "Title",
-        [{"t0": 10.0, "t1": 20.0, "f_lo": 300.0, "f_hi": 900.0}],
-        30.0,
-        "snapping_shrimp",
-        {"source": "x", "claim": "probably"},
-    )
-    plan = build_story([find], [section], 600.0, 1, 0)
-    return plan, build_story_facts(plan)
+    clear = [{**CLEAR[0], "t0": t, "t1": t + 1.0} for t in (10.0, 100.0, 200.0)]
+    plan = build_teaser([section], clear, [], {}, [], [[]], 600.0)
+    return plan, build_teaser_facts(plan)
 
 
 PLAN, FACTS = plan_facts()
-PARTS = [["o_hook", "o_map"], ["a1_scene"], ["e_close", "e_cta"]]
+PARTS = [["i_intro", "i_count"], ["t1_type"], ["e_summary", "e_cta"]]
 LETTERS = "abcdefgh"
 
 
@@ -72,7 +65,7 @@ def full() -> list[ModelResponse]:
 
 
 STOP = ModelResponse(parts=[], usage=usage(), finish_reason="length")
-ISSUE = {"segment": "o_hook", "claim": "c", "problem": "not supported"}
+ISSUE = {"segment": "i_intro", "claim": "c", "problem": "not supported"}
 
 
 @pytest.fixture
@@ -113,7 +106,7 @@ def test_code_checks_send_a_part_back(writing_for: Any) -> None:
 
 
 def test_part_cannot_write_other_segments(writing_for: Any) -> None:
-    script = Script(draft(lines(["o_hook", "e_cta"])), *full(), verdict())
+    script = Script(draft(lines(["i_intro", "e_cta"])), *full(), verdict())
     assert run(writing_for(script)).source == "agent"
     assert "not requested" in str(script.seen[1])
 
@@ -124,7 +117,7 @@ def test_fact_check_redoes_only_the_affected_part(writing_for: Any) -> None:
     result = run(writing_for(script))
     assert result.revisions == 1
     assert result.open_issues == ()
-    assert "Better" in result.script["o_hook"]
+    assert "Better" in result.script["i_intro"]
     assert "not supported" in str(script.seen[4])
 
 
@@ -143,14 +136,14 @@ def test_a_cut_off_part_is_retried_before_the_template(writing_for: Any) -> None
     )
     result = run(writing_for(script))
     assert result.source == "agent"
-    assert "Plain" in result.script["o_hook"]
+    assert "Plain" in result.script["i_intro"]
 
 
 def test_one_failed_part_uses_the_template_for_that_part(writing_for: Any) -> None:
     script = Script(STOP, STOP, draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict())
     result = run(writing_for(script))
     assert result.source == "mixed"
-    assert "o_hook" in result.script and "Plain" not in result.script["o_hook"]
+    assert "i_intro" in result.script and "Plain" not in result.script["i_intro"]
     assert "Plain" in result.script["e_cta"]
 
 
@@ -173,7 +166,7 @@ def test_failed_fact_check_keeps_the_draft_and_says_so(writing_for: Any) -> None
 def test_failed_revision_keeps_the_last_draft(writing_for: Any) -> None:
     original = lines(PARTS[0])[0]["text"]
     result = run(writing_for(Script(*full(), verdict([ISSUE]), STOP, STOP, verdict())))
-    assert result.script["o_hook"] == original
+    assert result.script["i_intro"] == original
     assert result.source == "mixed"
 
 

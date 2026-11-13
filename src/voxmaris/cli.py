@@ -46,6 +46,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument(
         "--page-url", default="", help="address of the listening page, shown on the end card"
     )
+    run.add_argument(
+        "--note",
+        default="",
+        help="optional: what the recording is (place, date, depth...), shown and said as given",
+    )
     run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
     run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
     run.add_argument(
@@ -77,6 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "title": args.title or args.id,
             "agent": args.agent,
             "script_from": args.script_from,
+            "note": args.note,
         }
         manifest = build_manifest(repo, commit, settings, Path(__file__).resolve().parent)
         if agent is not None:
@@ -89,6 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             voice=args.voice,
             speech_python=args.speech_python,
             ming_dir=args.ming_dir,
+            note=args.note,
             title=args.title or args.id,
             script_from=args.script_from or "",
             page_url=args.page_url,

@@ -21,67 +21,44 @@ from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.runner import idempotency_key
 from voxmaris.store import RunStore
-from voxmaris.story import template_script
 from voxmaris.storyboard import script_issues
+from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "19"
+PROMPT_VERSION = "20"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
 WRITER = """\
-You write the spoken narration for a calm, educational video that takes a curious viewer
-through one long underwater recording. They hear the sounds and see them drawn on screen while
-you talk. Write the way a good nature documentary or science explainer is narrated: a person
-explaining, clearly and warmly, to one listener. Never lie or exaggerate to hold attention.
+You write the spoken narration for a one-minute teaser of one long underwater recording. The
+viewer hears short clips and sees them drawn on screen while you talk. The aim is to make them
+curious enough to open the page where every sound can be heard. Calm, clear and plain, like a
+good science explainer. Never lie or exaggerate to hold attention.
 
 How to write:
-- Full, connected sentences that sound natural read aloud. Never a list of notes or fragments
-  such as "Same pitch. Same length. Two hours apart."
-- One idea per sentence, and one main idea per line.
-- Tell the viewer what to listen for before or while the sound plays; then let the sound speak.
-- Explain, do not only label: use background and how_we_know to say why the sound is like it is.
-- Mention at most one measurement (pitch, lasts, found_apart_by) in a line, and only if it
-  helps the viewer hear something.
-- If played_faster is given, say plainly, once, that the sound was sped up so it can be heard.
-- Ask a question only if the narration then answers it, or the viewer can answer it by listening.
-- When this_part_is_about is given, the viewer is starting a new part: open the line by
-  introducing it in a few words, without naming its source. Never announce later parts.
+- Full, natural sentences. Never notes or fragments.
+- Short: one idea per line. The pictures and the numbers on screen carry the detail.
+- Use only the facts given for each segment. Numbers in words only, as the facts give them.
 
 Write one line for each segment you are given. Each has a job:
-- hook: the viewer has just heard a sound, cold. In one or two sentences, make them curious
-  about it. Do not name what made it, and do not say whether it is known. If
-  this_tool_could_not_name_it, never suggest an answer is coming. Do not introduce the video.
-- map: the whole recording in one picture. Say in plain words how to read it
-  (how_to_read_the_picture), then what the next minutes hold: one or two of
-  you_may_mention_one_or_two in your own words; never the full list.
-- listen: one short sentence that introduces this_part_is_about. The sound plays right after
-  you speak, so do not describe it yet.
-- reveal: what this sound probably or possibly is, how we know, and what is known about such
-  sounds (background).
-- examples, more: more sounds like the one just named are played. Give the viewer listen_for
-  as something to notice, and say how far apart in the recording they were found.
-- scene: what this background sound is, how it is made (background), what to listen for.
-- compare: what to listen for between before and after.
-- dots: how often this sound returns across the recording, as the dots show.
-- game: a short invitation to compare the two sounds. Then the viewer listens and thinks.
-- game_answer: what they should have noticed.
-- rise: what happens over these minutes, and what makes such a sound (background).
-- close: bring back the opening sound, described only with the facts given. Say once, in one
-  sentence, what this tool could not name.
+- intro: the busiest few seconds have just played over a picture of the whole recording. Say
+  what the recording is, using about_this_recording exactly as given if it is there, and how
+  long it is.
+- count: how many separate sounds were found, and in how many kinds.
+- type: introduce this kind of sound (this_is) and how many like it there are. Its example
+  plays right after you speak, so do not describe how it sounds.
+- parts: name the parts of the recording that differ and what is commoner in each; a typical
+  sound from each part plays after you speak.
+- summary: how varied the sounds are, then what points to animals and what points to boats,
+  each with the word probably or possibly as the facts give it. If neither, say so.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
 
 Rules:
-- Never call a sound "the sound from the start"; that line is added for you where it is true.
-- Never tell the viewer a sound is interesting or worth tracking; say what to listen for.
-- Never use digits, hertz, clock times, decimals, percentages or scores. Numbers in words are
-  fine where the facts give them.
-- Name a source only where the facts give one: "probably" or "possibly" as the facts say.
-  Name nothing else: no other animals, ice, weather or places.
-- Use only the facts. Do not invent how something sounds or what caused it.
+- Never use digits, hertz, clock times, decimals, percentages or scores.
+- Name a source only where the facts give one, with "probably" or "possibly" as given. Name
+  nothing else: no other animals, ice, weather or places beyond about_this_recording.
 - Never use hype: shocking, incredible, terrifying, eerie, secret, strangest.
-- Never say what people do or do not know ("nobody knows", "no person has checked"). You only
-  know what this tool could or could not name.
+- Never say what people do or do not know. You only know what this tool found and named.
 - Never bait: no "will surprise you", no promises the video does not keep.
 - Vary how lines start. Never reuse a phrase already written.
 - Stay within the word budget.
@@ -257,7 +234,7 @@ def _write_part(
             return
     notes.append(f"{ids[0]}: {failure}")
     if not all(i in script for i in ids):
-        fallback = template_script(plan, facts)
+        fallback = template_script(plan)
         script.update({i: fallback[i] for i in ids})
 
 
@@ -268,7 +245,7 @@ def _write(plan: dict[str, Any], facts: dict[str, Any], writing: Writing) -> Scr
     for ids in parts:
         _write_part(plan, facts, ids, script, [], writing, notes)
     if len(notes) == len(parts):
-        return ScriptResult(template_script(plan, facts), "template", tuple(notes), 0)
+        return ScriptResult(template_script(plan), "template", tuple(notes), 0)
     revisions = 0
     feedback: list[str] = []
     for round_number in range(writing.limits.script_revisions + 1):
@@ -313,9 +290,7 @@ def write_script(plan: dict[str, Any], facts: dict[str, Any], writing: Writing) 
         try:
             result = _write(plan, facts, writing)
         except (AgentStoppedError, BudgetRefusedError) as exc:
-            return ScriptResult(
-                template_script(plan, facts), "template", (f"writer stopped: {exc}",), 0
-            )
+            return ScriptResult(template_script(plan), "template", (f"writer stopped: {exc}",), 0)
         writing.store.ledger_put(
             LedgerEntry(
                 key=key,
