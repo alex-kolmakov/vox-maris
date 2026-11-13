@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from voxmaris.provenance import DirtyRepositoryError, build_manifest, file_sha, require_committed
+
+
+@pytest.fixture(autouse=True)
+def own_repository_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inside a git hook, GIT_DIR and friends point at the real repository; a test that runs
+    git must never inherit them, or its init, config and commit land in the real one."""
+    for name in [n for n in os.environ if n.startswith("GIT_")]:
+        monkeypatch.delenv(name)
 
 
 def repository(tmp_path: Path) -> Path:

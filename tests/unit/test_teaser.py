@@ -109,6 +109,8 @@ def test_each_recognised_source_gets_a_row_only_when_its_claim_survived() -> Non
     kept = plan([*song, *calls((400, 600, 800))], runs=runs, names=[["humpback whale song"]])
     named = next(r for r in rows(kept) if r["label"] == "humpback")
     assert named["facts"]["this_row"] == "probably humpback whale song"
+    assert named["facts"]["how_often"] == "once"  # counted in times, not "stretches"
+    assert kept["rows"][0]["detail"] == "1 time"
     assert 100.0 <= named["examples"][0]["t0"] <= 150.0
     unnamed = next(r for r in rows(kept) if r["label"] == "")
     assert all(not 100.0 <= c["t0"] <= 150.0 for c in unnamed["examples"])

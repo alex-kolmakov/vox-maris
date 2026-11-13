@@ -204,10 +204,8 @@ def _rows(
                 "label": key,
                 "spoken": f"{detector.claim} {detector.spoken}",
                 "screen": detector.screen,
-                "detail": _plural(len(items), "stretch", "stretches"),
-                "said_detail": f"in {about_words(len(items))} stretches"
-                if len(items) != 1
-                else "in one stretch",
+                "detail": _plural(len(items), "time", "times"),
+                "said_detail": f"{about_words(len(items))} times" if len(items) != 1 else "once",
                 "clips": [_box(best)],
             }
         )

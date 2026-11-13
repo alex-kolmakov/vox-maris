@@ -25,7 +25,7 @@ from voxmaris.storyboard import script_issues
 from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "22"
+PROMPT_VERSION = "23"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -49,7 +49,7 @@ Write one line for each segment you are given. Each has a job:
 - found: how many separate sounds were picked out, and what the detectors recognised
   (recognised), in a few words. If nothing was recognised, say so plainly.
 - row: one short, complete sentence naming this_row and how_often, for example "Possibly a
-  fin whale pulse, in more than fifty stretches." Its sound plays right after you speak, so
+  fin whale pulse, more than fifty times." Its sound plays right after you speak, so
   do not describe it. For sounds no detector recognised, do not guess what they are.
 - parts: name the busy stretches and how much busier they are; a sound from each plays next.
 - cta: invite them to the page to listen to every sound and mark what they think it is.
