@@ -67,6 +67,7 @@ def analysis_rate_for(rate: int) -> int:
 
 
 def chunk_name(index: int) -> str:
+    """The artifact name of one chunk's detections."""
     return f"chunk-{index:06d}.json"
 
 

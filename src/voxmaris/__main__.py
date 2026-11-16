@@ -1,3 +1,5 @@
+"""`python -m voxmaris` runs the same command line as the `voxmaris` script."""
+
 import sys
 
 from voxmaris.cli import main

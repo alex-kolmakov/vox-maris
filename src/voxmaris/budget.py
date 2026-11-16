@@ -58,6 +58,7 @@ class Budget:
         return self._spent[resource]
 
     def reserve(self, resource: Resource, amount: float, label: str = "") -> str:
+        """Hold `amount` against the cap before work starts; refuse if it would not fit."""
         _check_amount(amount)
         with self._lock:
             held = sum(e.amount for e in self._open.values() if e.resource is resource)
@@ -95,4 +96,5 @@ class Budget:
         return self._settle(reservation_id, "commit", actual)
 
     def release(self, reservation_id: str) -> None:
+        """Give back a reservation unused, e.g. when the call failed before costing anything."""
         self._settle(reservation_id, "release", 0.0)

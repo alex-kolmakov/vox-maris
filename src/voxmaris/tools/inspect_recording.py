@@ -142,6 +142,49 @@ def _clipped_fraction(values: NDArray[np.float64], peak: float) -> float:
     return float(np.mean(values >= rail))
 
 
+def _signal_stats(blocks: list[NDArray[np.float64]], values: NDArray[np.float64]) -> _Stats:
+    """Level, peak, clipping and silence, measured over the finite samples (as magnitudes)."""
+    peak = float(values.max()) if values.size else 0.0
+    power = float(np.mean(values**2)) if values.size else 0.0
+    return {
+        "rms_dbfs": 10 * np.log10(power) if power > 0 else None,
+        "peak": peak,
+        "clipped_fraction": _clipped_fraction(values, peak),
+        "silent_block_fraction": sum(1 for b in blocks if not np.nan_to_num(b).any()) / len(blocks),
+    }
+
+
+def _level_findings(stats: _Stats, limits: Limits) -> list[Finding]:
+    """What the measured level says about the recording, silence first."""
+    if stats["peak"] == 0.0:
+        return [Finding(code="all_silent", detail="every sample is zero", severity="reject")]
+    findings: list[Finding] = []
+    silent = stats["silent_block_fraction"]
+    if silent >= _PARTIAL_SILENCE_MIN:
+        findings.append(
+            Finding(
+                code="partial_silence",
+                detail=f"{silent:.0%} of sampled blocks are digital silence",
+                severity="difficult",
+            )
+        )
+    clipped = stats["clipped_fraction"]
+    if clipped > limits.heavy_clip_fraction:
+        findings.append(
+            Finding(
+                code="heavy_clipping", detail=f"{clipped:.1%} of samples clip", severity="difficult"
+            )
+        )
+    rms_dbfs = stats["rms_dbfs"]
+    if rms_dbfs is not None and rms_dbfs < limits.quiet_rms_dbfs:
+        findings.append(
+            Finding(
+                code="very_quiet", detail="level is near the recorder's floor", severity="difficult"
+            )
+        )
+    return findings
+
+
 def _content_findings(
     blocks: list[NDArray[np.float64]], failed: int, limits: Limits
 ) -> tuple[list[Finding], _Stats]:
@@ -155,13 +198,10 @@ def _content_findings(
             )
         )
     if not blocks:
-        return (
-            [
-                *findings,
-                Finding(code="unreadable", detail="no audio could be decoded", severity="reject"),
-            ],
-            {},
+        unreadable = Finding(
+            code="unreadable", detail="no audio could be decoded", severity="reject"
         )
+        return [*findings, unreadable], {}
     samples = np.concatenate(blocks, axis=0)
     finite = np.isfinite(samples)
     if not finite.all():
@@ -170,44 +210,8 @@ def _content_findings(
                 code="non_finite_samples", detail="contains NaN or infinity", severity="difficult"
             )
         )
-    values = np.abs(samples[finite])
-    silent = sum(1 for block in blocks if not np.nan_to_num(block).any()) / len(blocks)
-    peak = float(values.max()) if values.size else 0.0
-    power = float(np.mean(values**2)) if values.size else 0.0
-    rms_dbfs = 10 * np.log10(power) if power > 0 else None
-    clipped = _clipped_fraction(values, peak)
-    stats: _Stats = {
-        "rms_dbfs": rms_dbfs,
-        "peak": peak,
-        "clipped_fraction": clipped,
-        "silent_block_fraction": silent,
-    }
-    if peak == 0.0:
-        findings.append(
-            Finding(code="all_silent", detail="every sample is zero", severity="reject")
-        )
-        return findings, stats
-    if silent >= _PARTIAL_SILENCE_MIN:
-        findings.append(
-            Finding(
-                code="partial_silence",
-                detail=f"{silent:.0%} of sampled blocks are digital silence",
-                severity="difficult",
-            )
-        )
-    if clipped > limits.heavy_clip_fraction:
-        findings.append(
-            Finding(
-                code="heavy_clipping", detail=f"{clipped:.1%} of samples clip", severity="difficult"
-            )
-        )
-    if rms_dbfs is not None and rms_dbfs < limits.quiet_rms_dbfs:
-        findings.append(
-            Finding(
-                code="very_quiet", detail="level is near the recorder's floor", severity="difficult"
-            )
-        )
-    return findings, stats
+    stats = _signal_stats(blocks, np.abs(samples[finite]))
+    return [*findings, *_level_findings(stats, limits)], stats
 
 
 def inspect_file(path: Path, limits: Limits) -> InspectReport:

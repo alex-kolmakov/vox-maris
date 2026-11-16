@@ -44,6 +44,7 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 def append_line(path: Path, line: str) -> None:
+    """Append one line and fsync, so a crash loses at most a torn final line."""
     with path.open("ab") as handle:
         handle.write(line.encode() + b"\n")
         handle.flush()
@@ -87,12 +88,14 @@ class RunStore:
         atomic_write(self.record_path, self._dump(record))
 
     def ledger_get(self, key: str) -> LedgerEntry | None:
+        """The recorded result of a finished tool call, or None if it has not run."""
         path = self.ledger_dir / f"{_check_name(key)}.json"
         if not path.exists():
             return None
         return LedgerEntry.model_validate_json(path.read_bytes())
 
     def ledger_put(self, entry: LedgerEntry) -> None:
+        """Record a finished tool call atomically."""
         atomic_write(self.ledger_dir / f"{_check_name(entry.key)}.json", self._dump(entry))
 
     def ledger_all(self) -> list[LedgerEntry]:
@@ -105,6 +108,7 @@ class RunStore:
         append_line(self.budget_path, entry.model_dump_json())
 
     def budget_entries(self) -> list[BudgetEntry]:
+        """Every budget entry written so far, in order, for a resumed run to replay."""
         if not self.budget_path.exists():
             return []
         return [

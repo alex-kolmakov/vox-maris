@@ -74,6 +74,7 @@ class Tool[I: BaseModel, O: BaseModel](ABC):
 
 
 def idempotency_key(tool_name: str, tool_version: str, inp: BaseModel) -> str:
+    """The ledger key: the same tool, version and input always map to the same key."""
     canonical = json.dumps(
         {"tool": tool_name, "version": tool_version, "input": inp.model_dump(mode="json")},
         sort_keys=True,

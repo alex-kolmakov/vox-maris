@@ -41,6 +41,7 @@ Image.MAX_IMAGE_PIXELS = None  # the pinned map is 10800 x 5400
 
 
 def map_dir() -> Path:
+    """Where the pinned map data lives: $VOXMARIS_MAP_DIR, else the data folder's maps."""
     return Path(os.environ.get("VOXMARIS_MAP_DIR") or maps_dir())
 
 

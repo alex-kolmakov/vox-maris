@@ -15,6 +15,7 @@ DATA_ENV = "VOXMARIS_DATA"
 
 
 def data_root() -> Path:
+    """The data folder: $VOXMARIS_DATA, else `vox-maris-data` next to the repository."""
     value = os.environ.get(DATA_ENV)
     if value:
         return Path(value).expanduser()

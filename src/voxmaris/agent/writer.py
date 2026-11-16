@@ -88,6 +88,7 @@ class ScriptDraft(BaseModel):
     lines: list[Line]
 
     def as_script(self) -> dict[str, str]:
+        """The lines as {segment: text}, the shape the checks and narration take."""
         return {line.segment: line.text.strip() for line in self.lines}
 
 

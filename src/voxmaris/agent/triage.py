@@ -77,6 +77,7 @@ class TriageFacts(BaseModel):
 def build_facts(
     source_sha256: str, report: InspectReport, levels: list[ChunkStats], chunks_total: int
 ) -> TriageFacts:
+    """The compact, model-readable summary of what inspection and measurement found."""
     return TriageFacts(
         source_sha256=source_sha256,
         finding_codes=tuple(finding.code for finding in report.findings),

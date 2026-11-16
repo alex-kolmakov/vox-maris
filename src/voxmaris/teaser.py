@@ -176,19 +176,16 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def _rows(
-    sections: list[Section],
-    clear: list[dict[str, Any]],
+Row = dict[str, Any]
+
+
+def _detector_rows(
+    said: set[str],
     every: list[dict[str, Any]],
     runs: dict[str, list[tuple[float, float]]],
-    passages: list[tuple[float, float, float]],
-    names: list[list[str]],
-    found: int,
-    capped: bool,
-) -> list[dict[str, Any]]:
-    """One row per thing a detector recognised, then one for everything nothing recognised."""
-    said = {n for here in names for n in here}
-    rows: list[dict[str, Any]] = []
+) -> tuple[list[Row], list[tuple[float, float]]]:
+    """A row for each model detector that ran, and the stretches they claim."""
+    rows: list[Row] = []
     claimed: list[tuple[float, float]] = []
     for key, items in runs.items():
         detector = REG[key]
@@ -209,56 +206,84 @@ def _rows(
                 "clips": [_box(best)],
             }
         )
-    if SHRIMP in said:
-        here = [s for s, n in zip(sections, names, strict=False) if SHRIMP in n]
-        section = max(here, key=lambda s: s.end_s - s.start_s)
-        t0 = max(section.start_s, min(section.ambience_s, section.end_s - SHRIMP_CLIP_S))
-        floor = REG[SHRIMP_ID].min_closeup_hz or 2000.0
-        rows.append(
-            {
-                "label": SHRIMP_ID,
-                "spoken": f"probably {REG[SHRIMP_ID].spoken}",
-                "screen": REG[SHRIMP_ID].screen,
-                "detail": f"in {len(here)} of {len(sections)} parts",
-                "said_detail": f"in {about_words(len(here))} of the "
-                f"{about_words(len(sections))} parts of the recording",
-                "clips": [{"t0": t0, "t1": t0 + SHRIMP_CLIP_S, "f_lo": floor, "f_hi": 1e9}],
-            }
-        )
-    if VESSEL in said and passages:
-        start, end, loudest = max(passages, key=lambda p: p[1] - p[0])
-        middle = loudest + COLUMN_S / 2
-        t0 = max(start, min(middle - VESSEL_CLIP_S / 2, end - VESSEL_CLIP_S))
-        low, high = REG[VESSEL_ID].band_hz or (20.0, 1000.0)
-        rows.append(
-            {
-                "label": VESSEL_ID,
-                "spoken": "possibly passing vessels"
-                if len(passages) > 1
-                else "possibly a passing vessel",
-                "screen": REG[VESSEL_ID].screen,
-                "detail": _plural(len(passages), "pass", "passes"),
-                "said_detail": f"{about_words(len(passages))} times"
-                if len(passages) > 1
-                else "once",
-                "clips": [{"t0": t0, "t1": t0 + VESSEL_CLIP_S, "f_lo": low, "f_hi": high}],
-            }
-        )
+    return rows, claimed
+
+
+def _shrimp_row(sections: list[Section], names: list[list[str]]) -> Row:
+    """The crackle, played from the longest part where it was named."""
+    here = [s for s, n in zip(sections, names, strict=False) if SHRIMP in n]
+    section = max(here, key=lambda s: s.end_s - s.start_s)
+    t0 = max(section.start_s, min(section.ambience_s, section.end_s - SHRIMP_CLIP_S))
+    floor = REG[SHRIMP_ID].min_closeup_hz or 2000.0
+    return {
+        "label": SHRIMP_ID,
+        "spoken": f"probably {REG[SHRIMP_ID].spoken}",
+        "screen": REG[SHRIMP_ID].screen,
+        "detail": f"in {len(here)} of {len(sections)} parts",
+        "said_detail": f"in {about_words(len(here))} of the "
+        f"{about_words(len(sections))} parts of the recording",
+        "clips": [{"t0": t0, "t1": t0 + SHRIMP_CLIP_S, "f_lo": floor, "f_hi": 1e9}],
+    }
+
+
+def _vessel_row(passages: list[tuple[float, float, float]]) -> Row:
+    """The longest passage, centred on its loudest column."""
+    start, end, loudest = max(passages, key=lambda p: p[1] - p[0])
+    middle = loudest + COLUMN_S / 2
+    t0 = max(start, min(middle - VESSEL_CLIP_S / 2, end - VESSEL_CLIP_S))
+    low, high = REG[VESSEL_ID].band_hz or (20.0, 1000.0)
+    several = len(passages) > 1
+    return {
+        "label": VESSEL_ID,
+        "spoken": "possibly passing vessels" if several else "possibly a passing vessel",
+        "screen": REG[VESSEL_ID].screen,
+        "detail": _plural(len(passages), "pass", "passes"),
+        "said_detail": f"{about_words(len(passages))} times" if several else "once",
+        "clips": [{"t0": t0, "t1": t0 + VESSEL_CLIP_S, "f_lo": low, "f_hi": high}],
+    }
+
+
+def _unrecognised_row(
+    clear: list[dict[str, Any]],
+    claimed: list[tuple[float, float]],
+    passages: list[tuple[float, float, float]],
+    found: int,
+    capped: bool,
+) -> Row | None:
     unnamed = [r for r in clear if not _inside(r, claimed) and not _in_passage(r, passages)]
     examples = _unnamed_examples(unnamed)
-    if examples:
-        rest = found - sum(1 for r in clear if _inside(r, claimed))
-        rows.append(
-            {
-                "label": "",
-                "spoken": "sounds no detector recognised",
-                "screen": "Not recognised",
-                "detail": f"{'at least ' if capped else ''}{rest:,} sounds",
-                "said_detail": at_least(rest, capped),
-                "clips": [_box(r) for r in examples],
-            }
-        )
-    return rows
+    if not examples:
+        return None
+    rest = found - sum(1 for r in clear if _inside(r, claimed))
+    return {
+        "label": "",
+        "spoken": "sounds no detector recognised",
+        "screen": "Not recognised",
+        "detail": f"{'at least ' if capped else ''}{rest:,} sounds",
+        "said_detail": at_least(rest, capped),
+        "clips": [_box(r) for r in examples],
+    }
+
+
+def _rows(
+    sections: list[Section],
+    clear: list[dict[str, Any]],
+    every: list[dict[str, Any]],
+    runs: dict[str, list[tuple[float, float]]],
+    passages: list[tuple[float, float, float]],
+    names: list[list[str]],
+    found: int,
+    capped: bool,
+) -> list[Row]:
+    """One row per thing a detector recognised, then one for everything nothing recognised."""
+    said = {n for here in names for n in here}
+    rows, claimed = _detector_rows(said, every, runs)
+    if SHRIMP in said:
+        rows.append(_shrimp_row(sections, names))
+    if VESSEL in said and passages:
+        rows.append(_vessel_row(passages))
+    unrecognised = _unrecognised_row(clear, claimed, passages, found, capped)
+    return [*rows, unrecognised] if unrecognised else rows
 
 
 def _busy_parts(
@@ -290,6 +315,90 @@ def _busy_parts(
     return parts
 
 
+def _prelude_segment(meta: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": "m_prelude",
+        "kind": "prelude",
+        "words": WORDS["prelude"],
+        "facts": {
+            **{k: meta[k] for k in ("place", "date", "note") if k in meta},
+            **(depth_words(meta["depth_m"]) if "depth_m" in meta else {}),
+        },
+    }
+
+
+def _intro_segment(
+    meta: dict[str, Any], opens_video: bool, busiest: dict[str, float], total_s: float
+) -> dict[str, Any]:
+    note = {"about_this_recording": meta["note"]} if "note" in meta and opens_video else {}
+    return {
+        "id": "i_intro",
+        "kind": "intro",
+        "words": WORDS["intro"],
+        "clip": busiest,
+        "facts": {
+            **note,
+            "recording_length": span_words(total_s),
+            "playing_now": "the busiest few seconds of the recording",
+        },
+    }
+
+
+def _found_segment(rows: list[Row], found: int, capped: bool) -> dict[str, Any]:
+    return {
+        "id": "i_found",
+        "kind": "found",
+        "words": WORDS["found"],
+        "facts": {
+            "separate_sounds_found": at_least(found, capped),
+            "recognised": "; ".join(r["spoken"] for r in rows if r["label"])
+            or "nothing that the detectors could name",
+        },
+    }
+
+
+def _row_segment(number: int, row: Row) -> dict[str, Any]:
+    return {
+        "id": f"r{number}_row",
+        "kind": "row",
+        "words": WORDS["row"],
+        "row": number - 1,
+        "label": row["label"],
+        "examples": row["clips"],
+        "facts": {"this_row": row["spoken"], "how_often": row["said_detail"]},
+    }
+
+
+def _parts_segment(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "id": "p_parts",
+        "kind": "parts",
+        "words": WORDS["parts"],
+        "examples": [p["sample"] for p in parts],
+        "labels": [f"{p['when']}: {p['times_busier']} times busier" for p in parts],
+        "facts": {
+            "busy_stretches": "; ".join(
+                f"{p['when']}, for {p['lasts']}, about {p['times_busier']} times as many "
+                "sounds a minute as usual"
+                for p in parts
+            ),
+            "playing": "a sound from each busy stretch",
+        },
+    }
+
+
+def _cta_segment(found: int, capped: bool) -> dict[str, Any]:
+    return {
+        "id": "e_cta",
+        "kind": "cta",
+        "words": WORDS["cta"],
+        "facts": {
+            "sounds_on_the_page": at_least(found, capped),
+            "what_viewers_can_do": "listen to every sound, and mark what they think it is",
+        },
+    }
+
+
 def build_teaser(
     sections: list[Section],
     clear: list[dict[str, Any]],
@@ -307,91 +416,18 @@ def build_teaser(
     found = len(clear) + len(percussive)
     capped = len(percussive) >= BAND_KEEP_PER_CHUNK * max(1, round(total_s / 60 / CHUNK_MINUTES))
     rows = _rows(sections, clear, every, runs, passages, names, found, capped)
-    segments: list[dict[str, Any]] = []
-    located = "lat" in meta and "lon" in meta
-    if located or "depth_m" in meta:
-        segments.append(
-            {
-                "id": "m_prelude",
-                "kind": "prelude",
-                "words": WORDS["prelude"],
-                "facts": {
-                    **{k: meta[k] for k in ("place", "date", "note") if k in meta},
-                    **(depth_words(meta["depth_m"]) if "depth_m" in meta else {}),
-                },
-            }
-        )
+    placed = ("lat" in meta and "lon" in meta) or "depth_m" in meta
     away = [r for r in [*clear, *percussive] if not _in_passage(r, passages)]
-    segments += [
-        {
-            "id": "i_intro",
-            "kind": "intro",
-            "words": WORDS["intro"],
-            "clip": _busiest(away, total_s),
-            "facts": {
-                **(
-                    {"about_this_recording": meta["note"]}
-                    if "note" in meta and not segments
-                    else {}
-                ),
-                "recording_length": span_words(total_s),
-                "playing_now": "the busiest few seconds of the recording",
-            },
-        },
-        {
-            "id": "i_found",
-            "kind": "found",
-            "words": WORDS["found"],
-            "facts": {
-                "separate_sounds_found": at_least(found, capped),
-                "recognised": "; ".join(r["spoken"] for r in rows if r["label"])
-                or "nothing that the detectors could name",
-            },
-        },
-    ]
-    for number, row in enumerate(rows, start=1):
-        segments.append(
-            {
-                "id": f"r{number}_row",
-                "kind": "row",
-                "words": WORDS["row"],
-                "row": number - 1,
-                "label": row["label"],
-                "examples": row["clips"],
-                "facts": {"this_row": row["spoken"], "how_often": row["said_detail"]},
-            }
-        )
     parts = _busy_parts(sections, clear, total_s)
-    if parts:
-        segments.append(
-            {
-                "id": "p_parts",
-                "kind": "parts",
-                "words": WORDS["parts"],
-                "examples": [p["sample"] for p in parts],
-                "labels": [f"{p['when']}: {p['times_busier']} times busier" for p in parts],
-                "facts": {
-                    "busy_stretches": "; ".join(
-                        f"{p['when']}, for {p['lasts']}, about {p['times_busier']} times as many "
-                        "sounds a minute as usual"
-                        for p in parts
-                    ),
-                    "playing": "a sound from each busy stretch",
-                },
-            }
-        )
-    segments.append(
-        {
-            "id": "e_cta",
-            "kind": "cta",
-            "words": WORDS["cta"],
-            "facts": {
-                "sounds_on_the_page": at_least(found, capped),
-                "what_viewers_can_do": "listen to every sound, and mark what they think it is",
-            },
-        }
-    )
-    chapters = [{"title": "Where", "segment": "m_prelude"}] if located or "depth_m" in meta else []
+    segments = [
+        *([_prelude_segment(meta)] if placed else []),
+        _intro_segment(meta, not placed, _busiest(away, total_s), total_s),
+        _found_segment(rows, found, capped),
+        *(_row_segment(number, row) for number, row in enumerate(rows, start=1)),
+        *([_parts_segment(parts)] if parts else []),
+        _cta_segment(found, capped),
+    ]
+    chapters = [{"title": "Where", "segment": "m_prelude"}] if placed else []
     chapters.append({"title": "What was found", "segment": "i_found"})
     if parts:
         chapters.append({"title": "Busy stretches", "segment": "p_parts"})

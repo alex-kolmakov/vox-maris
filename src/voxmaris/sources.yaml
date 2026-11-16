@@ -9,7 +9,6 @@ selection:
   # others like it.
   show_min_tonal_frames: 0.5
   show_alone_min_s: 0.8
-  show_group_size: 3
   # Smooth sounds that move in pitch are probably biological, and are shown first.
   # Pulsing bursts wobble in level from frame to frame; calls hold steady.
   contour_max_level_jump_db: 1.0
@@ -17,16 +16,6 @@ selection:
   call_min_range_octaves: 0.15
   # A quiet stretch this long inside a box means two sounds were merged into it, not one call.
   contour_max_gap_s: 0.2
-  biological_closeups_per_section: 2
-  # A sound shorter than this is shown only if it clearly repeats through the recording.
-  short_sound_s: 1.0
-  short_min_repeats: 6
-  repeat_pitch_octaves: 0.125
-  repeat_length_ratio: 1.25
-  repeat_min_gap_s: 5.0
-  repeat_similarity: 0.75
-  repeat_candidates_per_section: 20
-  repeat_pool_per_candidate: 120
 detectors:
   snapping_shrimp:
     spoken: the crackle of snapping shrimp

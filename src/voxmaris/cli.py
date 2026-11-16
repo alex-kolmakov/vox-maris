@@ -28,6 +28,7 @@ _FAILED = {RunStatus.FAILED, RunStatus.STOPPED}
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """The `voxmaris` command line; `run` runs or resumes one recording."""
     parser = argparse.ArgumentParser(prog="voxmaris")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run or resume one recording")
@@ -75,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run one recording and print its summary. Exits 1 if it failed or stopped, 2 if dirty."""
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     args = build_parser().parse_args(argv)
     record = Record(id=args.id, source_path=str(args.source))
@@ -105,7 +107,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             python=args.media_python,
             worker=str(WORKERS / "narrate.py"),
             whales_worker=str(WORKERS / "whales.py"),
-            similar_worker=str(WORKERS / "similar.py"),
             voice=args.voice,
             speech_python=args.speech_python,
             ming_dir=args.ming_dir,

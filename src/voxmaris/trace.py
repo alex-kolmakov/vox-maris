@@ -33,6 +33,7 @@ class Span:
         self.attrs: dict[str, Any] = {}
 
     def set(self, **attrs: Any) -> None:
+        """Attach attributes to the span; only leaf spans may carry cost."""
         if self.kind not in LEAF_KINDS and any(field in attrs for field in _COST_FIELDS):
             raise ValueError(f"{self.kind} spans cannot carry cost; put it on a leaf span")
         self.attrs.update(attrs)
@@ -67,6 +68,7 @@ class Tracer:
 
     @contextmanager
     def span(self, kind: SpanKind, name: str, **attrs: Any) -> Iterator[Span]:
+        """Open a span, nested under the current one, and close it with its outcome."""
         span = Span(uuid.uuid4().hex, kind)
         span.set(**attrs)
         parent_id = self._stack[-1] if self._stack else None
@@ -89,6 +91,7 @@ class Tracer:
 
 
 def read_events(path: Path) -> list[Event]:
+    """Every event in a trace file, in the order written."""
     return [Event.model_validate_json(line) for line in path.read_text().splitlines()]
 
 

@@ -13,7 +13,7 @@ from voxmaris.agent.writer import Writing, write_script
 from voxmaris.budget import Budget
 from voxmaris.contracts import Resource, SpanKind
 from voxmaris.limits import Limits
-from voxmaris.sections import Difference, Section
+from voxmaris.sections import Section
 from voxmaris.store import RunStore
 from voxmaris.teaser import build_teaser, build_teaser_facts
 from voxmaris.trace import Tracer, check_trace
@@ -22,7 +22,7 @@ CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0,
 
 
 def plan_facts() -> tuple[dict[str, Any], dict[str, Any]]:
-    section = Section(1, 0.0, 600.0, 100.0, (Difference("clicks", 1.0),), 1.0)
+    section = Section(1, 0.0, 600.0, 100.0)
     clear = [{**CLEAR[0], "t0": t, "t1": t + 1.0} for t in (10.0, 100.0, 200.0)]
     plan = build_teaser([section], clear, [], clear, {}, [], [[]], 600.0)
     return plan, build_teaser_facts(plan)

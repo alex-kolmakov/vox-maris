@@ -39,6 +39,7 @@ def require_committed(repo: Path) -> str:
 
 
 def file_sha(path: Path) -> str | None:
+    """SHA-256 of a file, or None if it does not exist."""
     if not path.is_file():
         return None
     digest = hashlib.sha256()
@@ -71,6 +72,7 @@ def lm_model_fingerprint(model: str) -> dict[str, Any]:
 def build_manifest(
     repo: Path, commit: str, settings: dict[str, Any], package: Path
 ) -> dict[str, Any]:
+    """What a result was made from: commit, settings, lock and config hashes, model revisions."""
     return {
         "commit": commit,
         "settings": settings,

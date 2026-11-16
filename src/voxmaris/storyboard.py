@@ -1,24 +1,17 @@
-"""Turn sections and sounds into a video plan, plain-word facts, and checks on the script."""
+"""Which sounds may be named, the checks on a spoken script, and the rules that attribute sounds."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
 from typing import Any
 
 import numpy as np
 from scipy import ndimage
 
-from voxmaris.sections import Section, SectionStats
+from voxmaris.sections import Section
 from voxmaris.sources import Detector, registry
 
-AMBIENCE_S = 20.0
-MAX_CLOSEUPS = 3
-SHORT_SOUND_S = 2.7
-MAX_EXAMPLES = 4
-EXAMPLE_GAP_S = 30.0
 LOW_SOUND_HZ = 250.0
-WORDS = {"intro": 100, "section": 48, "closeup": 24, "outro": 70}
 MAX_OVER_BUDGET = 1.6
 
 BANNED_TECHNICAL = {
@@ -66,35 +59,19 @@ BIOLOGICAL_ID = "biological_call"
 BIOLOGICAL = REG[BIOLOGICAL_ID].spoken
 SHRIMP_ID, HUMPBACK_ID, VESSEL_ID = "snapping_shrimp", "humpback", "vessel"
 SHRIMP, HUMPBACK, VESSEL = REG[SHRIMP_ID].spoken, REG[HUMPBACK_ID].spoken, REG[VESSEL_ID].spoken
-SOURCE_WORDS = {d.spoken: set(d.words) for d in REG.values()}
-POSSIBLE_ONLY = {d.spoken for d in REG.values() if d.claim == "possibly"}
 HEDGED_WORDS = {w for d in REG.values() if d.claim == "possibly" for w in d.words} - {
     "whale",
     "whales",
 }
 HEDGES = ("possibly", "perhaps", "might", "may ", "could")
 COLUMN_S = 10.0
-MUCH_DB = 8.0
-CHANGE_DB = 3.0
-TREND_DB = 4.0
-SWING_DB = 4.0
-RATE_RATIO = 1.5
 _DIGIT = re.compile(r"\d")
 _WORD = re.compile(r"[a-zA-Z']+")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
-def pitch_word(hz: float) -> str:
-    bands = ((100, "very low"), (500, "low"), (2000, "middle"), (8000, "high"))
-    return next((word for limit, word in bands if hz < limit), "very high")
-
-
-def length_word(seconds: float) -> str:
-    bands = ((0.5, "a split second"), (2, "about a second"), (8, "a few seconds"))
-    return next((word for limit, word in bands if seconds < limit), "many seconds")
-
-
 def span_words(seconds: float) -> str:
+    """A length of time as a rough phrase; the video never says exact numbers."""
     minutes = seconds / 60
     bands = (
         (3, "a couple of minutes"), (20, "several minutes"), (40, "about half an hour"),
@@ -107,6 +84,7 @@ _ORDINAL = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "
 
 
 def when_words(start_s: float, total_s: float) -> str:
+    """Where in the recording a time falls, in words."""
     if total_s >= 3600:
         hour = int(start_s // 3600)
         return f"in the {_ORDINAL[hour]} hour" if hour < len(_ORDINAL) else "much later on"
@@ -116,98 +94,8 @@ def when_words(start_s: float, total_s: float) -> str:
     )
 
 
-def count_words(n: int) -> str:
-    bands = ((1, "none"), (2, "one"), (10, "a few"), (50, "dozens"), (1000, "hundreds"))
-    return next((word for limit, word in bands if n < limit), "thousands")
-
-
-def _of(amount: str) -> str:
-    return f"{amount} of" if amount in {"dozens", "hundreds", "thousands"} else amount
-
-
-def _describe(difference: dict[str, Any]) -> str:
-    feature, amount = str(difference["feature"]), float(difference["amount"])
-    if feature.startswith("level:"):
-        pitch = pitch_word(float(feature.split(":")[1]))
-        return f"{'louder' if amount > 0 else 'quieter'} than usual at {pitch} pitches"
-    more = "more" if amount > 0 else "fewer"
-    names = {"low_sounds": "low sounds", "higher_sounds": "higher sounds", "clicks": "clicks"}
-    return f"{more} {names[feature]} than usual"
-
-
 def _centre(row: dict[str, Any]) -> float:
     return float(np.sqrt(max(row["f_lo"], 5.0) * row["f_hi"]))
-
-
-def _is_distinct(row: dict[str, Any], picked: list[dict[str, Any]]) -> bool:
-    length = max(row["t1"] - row["t0"], 0.02)
-    return all(
-        abs(np.log2(_centre(row) / _centre(other))) >= 0.5
-        or abs(np.log2(length / max(other["t1"] - other["t0"], 0.02))) >= 1
-        for other in picked
-    )
-
-
-def _similar_examples(row: dict[str, Any], pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Others close in pitch and length. A hint of similarity, never a claim of sameness."""
-    length = row["t1"] - row["t0"]
-    examples = [row]
-    if length > SHORT_SOUND_S:
-        return examples
-    for other in sorted(pool, key=lambda s: s["peak_db"], reverse=True):
-        other_length = max(other["t1"] - other["t0"], 0.02)
-        if (
-            abs(np.log2(_centre(other) / _centre(row))) <= 0.25
-            and abs(np.log2(other_length / max(length, 0.02))) <= np.log2(1.5)
-            and all(abs(other["t0"] - e["t0"]) >= EXAMPLE_GAP_S for e in examples)
-        ):
-            examples.append(other)
-        if len(examples) == MAX_EXAMPLES:
-            break
-    return examples
-
-
-def _similar_in(row: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    length = max(row["t1"] - row["t0"], 0.02)
-    return [
-        other
-        for other in rows
-        if other is not row
-        and abs(np.log2(_centre(other) / _centre(row))) <= 0.25
-        and abs(np.log2(max(other["t1"] - other["t0"], 0.02) / length)) <= np.log2(1.5)
-    ]
-
-
-def _commonness(
-    row: dict[str, Any], rows: list[dict[str, Any]], section: Section
-) -> dict[str, str]:
-    alike = _similar_in(row, rows)
-    here = sum(section.start_s <= other["t0"] < section.end_s for other in alike)
-    if not alike:
-        where = "nothing else like it in the recording"
-    elif here / len(alike) >= 0.8:
-        where = "almost all of them in this part of the recording"
-    elif here / len(alike) < 0.3:
-        where = "most of them elsewhere in the recording"
-    else:
-        where = "spread through the recording"
-    return {"others_like_it": count_words(len(alike)), "where_they_are": where}
-
-
-def _prominence(peak_db: float) -> str:
-    if peak_db >= 40:
-        return "far above the background"
-    return "clearly above the background" if peak_db >= 25 else "only just above the background"
-
-
-def _character(row: dict[str, Any]) -> str | None:
-    measures = row.get("measures")
-    if not measures:
-        return None
-    entropy = float(measures["entropy"])
-    if entropy < 0.45:
-        return "narrow and tone-like"
-    return "spread over a wide range of pitches" if entropy > 0.8 else "fairly focused in pitch"
 
 
 def _box(row: dict[str, Any]) -> dict[str, float]:
@@ -240,346 +128,6 @@ def contour_kind(row: dict[str, Any]) -> str | None:
     ):
         return None
     return "call" if contour["range_octaves"] >= RULES.call_min_range_octaves else None
-
-
-def confident_repeats(row: dict[str, Any], pool: list[dict[str, Any]]) -> int:
-    """How many other sounds tightly match in pitch and length, spaced apart in time."""
-    length = max(row["t1"] - row["t0"], 0.02)
-    matches = sorted(
-        other["t0"]
-        for other in pool
-        if other is not row
-        and abs(np.log2(_centre(other) / _centre(row))) <= RULES.repeat_pitch_octaves
-        and abs(np.log2(max(other["t1"] - other["t0"], 0.02) / length))
-        <= np.log2(RULES.repeat_length_ratio)
-        and abs(other["t0"] - row["t0"]) >= RULES.repeat_min_gap_s
-    )
-    count, last = 0, float("-inf")
-    for when in matches:
-        if when - last >= RULES.repeat_min_gap_s:
-            count += 1
-            last = when
-    return count
-
-
-def showable(row: dict[str, Any], pool: list[dict[str, Any]]) -> bool:
-    """Short one-off sounds are not shown unless they clearly recur."""
-    if row["t1"] - row["t0"] >= RULES.short_sound_s:
-        return True
-    return repeat_count(row, pool) >= RULES.short_min_repeats
-
-
-def repeat_count(row: dict[str, Any], pool: list[dict[str, Any]]) -> int:
-    """The model's count when it has checked this sound, otherwise the looser pitch-length count."""
-    confirmed = row.get("confirmed_repeats")
-    return int(confirmed) if confirmed is not None else confident_repeats(row, pool)
-
-
-def repeat_candidates(
-    sections: list[Section],
-    clear: list[dict[str, Any]],
-    percussive: list[dict[str, Any]],
-    every: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """The short sounds worth checking, and the rows to compare each one against."""
-    pool = [*every, *percussive]
-    anchors: list[dict[str, Any]] = []
-    for section in sections:
-        for route, rank in ((clear, "peak_db"), (percussive, "score")):
-            short = [
-                r
-                for r in route
-                if section.start_s <= r["t0"] < section.end_s
-                and r["t1"] - r["t0"] < RULES.short_sound_s
-            ]
-            short.sort(key=lambda r: r[rank], reverse=True)
-            anchors += short[: RULES.repeat_candidates_per_section]
-    boxes: list[dict[str, Any]] = []
-    index: dict[tuple[float, float, float], int] = {}
-
-    def position(row: dict[str, Any]) -> int:
-        key = (round(row["t0"], 3), round(row["f_lo"], 1), round(row["f_hi"], 1))
-        if key not in index:
-            index[key] = len(boxes)
-            boxes.append(_box(row))
-        return index[key]
-
-    groups: list[dict[str, Any]] = []
-    for anchor in anchors:
-        length = max(anchor["t1"] - anchor["t0"], 0.02)
-        alike = sorted(
-            (
-                other
-                for other in pool
-                if other is not anchor
-                and abs(np.log2(_centre(other) / _centre(anchor))) <= RULES.repeat_pitch_octaves
-                and abs(np.log2(max(other["t1"] - other["t0"], 0.02) / length))
-                <= np.log2(RULES.repeat_length_ratio)
-                and abs(other["t0"] - anchor["t0"]) >= RULES.repeat_min_gap_s
-            ),
-            key=lambda r: r["peak_db"],
-            reverse=True,
-        )[: RULES.repeat_pool_per_candidate]
-        groups.append({"anchor": position(anchor), "others": [position(o) for o in alike]})
-    return anchors, boxes, groups
-
-
-def _same_moment(first: dict[str, Any], second: dict[str, Any]) -> bool:
-    a, b = first["examples"][0], second["examples"][0]
-    return bool(a["t0"] < b["t1"] and b["t0"] < a["t1"])
-
-
-def _burst_closeup(
-    section: Section, percussive: list[dict[str, Any]], pool: list[dict[str, Any]], shrimp: bool
-) -> dict[str, Any] | None:
-    bursts_all = percussive
-    inside = lambda row: section.start_s <= row["t0"] < section.end_s  # noqa: E731
-    bursts = sorted(filter(inside, percussive), key=lambda s: s["score"], reverse=True)
-    if shrimp:
-        floor = REG[SHRIMP_ID].min_closeup_hz or 0.0
-        bursts = [b for b in bursts if b["f_lo"] >= floor]
-    bursts = [b for b in bursts if showable(b, pool)]
-    if bursts:
-        same_band = [b for b in bursts if abs(b["band"] - bursts[0]["band"]) <= 1]
-        chosen: list[dict[str, Any]] = []
-        for burst in same_band:
-            if all(abs(burst["t0"] - c["t0"]) >= EXAMPLE_GAP_S for c in chosen):
-                chosen.append(burst)
-            if len(chosen) == MAX_EXAMPLES:
-                break
-        return {
-            "label": SHRIMP_ID if shrimp else "click",
-            "repeats": repeat_count(bursts[0], pool),
-            "examples": [_box(c) for c in chosen],
-            "why": "a clear snap from a section full of them"
-            if shrimp
-            else "the most prominent short burst in this section",
-            "prominence": _prominence(bursts[0]["peak_db"]),
-            "character": None,
-            **_commonness(bursts[0], bursts_all, section),
-        }
-    return None
-
-
-def pick_closeups(
-    section: Section, clear: list[dict[str, Any]], percussive: list[dict[str, Any]],
-    every: list[dict[str, Any]], shrimp: bool = False,
-) -> list[dict[str, Any]]:  # fmt: skip
-    """Up to three per section: the clearest distinct sounds, then a group of short bursts."""
-    inside = lambda row: section.start_s <= row["t0"] < section.end_s  # noqa: E731
-    pool = [*every, *percussive]
-    candidates = [
-        row
-        for row in sorted(filter(inside, clear), key=lambda s: s["peak_db"], reverse=True)
-        if showable(row, pool)
-    ]
-    picked: list[dict[str, Any]] = []
-    reasons: list[str] = []
-    for row in candidates:
-        if len(picked) == RULES.biological_closeups_per_section:
-            break
-        if contour_kind(row) and _is_distinct(row, picked):
-            picked.append(row)
-            reasons.append("a smooth call, moving in pitch")
-    for row in candidates:
-        if len(picked) == MAX_CLOSEUPS - 1:
-            break
-        if row not in picked and _is_distinct(row, picked):
-            picked.append(row)
-            reasons.append("one of the clearest, most distinct sounds in this section")
-    if not picked:
-        loud = [
-            s for s in filter(inside, every) if 0.4 <= s["t1"] - s["t0"] <= 30 and showable(s, pool)
-        ]
-        for row in sorted(loud, key=lambda s: s["peak_db"], reverse=True)[:1]:
-            picked.append(row)
-            reasons.append("the loudest sound here, though it did not pass the clear-sound test")
-    plans: list[dict[str, Any]] = [
-        {
-            "label": BIOLOGICAL_ID if contour_kind(row) else "sound",
-            "contour": contour_kind(row),
-            "examples": [_box(e) for e in _similar_examples(row, list(filter(inside, clear)))],
-            "why": why,
-            "prominence": _prominence(row["peak_db"]),
-            "character": _character(row),
-            **_commonness(row, every, section),
-        }
-        for row, why in zip(picked, reasons, strict=True)
-    ]
-    burst_plan = _burst_closeup(section, percussive, pool, shrimp)
-    if burst_plan:
-        plans.append(burst_plan)
-    return plans[:MAX_CLOSEUPS]
-
-
-def build_plan(
-    sections: list[Section], clear: list[dict[str, Any]], percussive: list[dict[str, Any]],
-    every: list[dict[str, Any]], total_s: float,
-    runs: dict[str, list[tuple[float, float]]] | None = None,
-    passages: tuple[tuple[float, float, float], ...] = (),
-    names: list[list[str]] | None = None,
-) -> dict[str, Any]:  # fmt: skip
-    """The ordered list of video segments. Timing comes only from the detected sounds."""
-    segments: list[dict[str, Any]] = [{"id": "intro", "kind": "map", "words": WORDS["intro"]}]
-    for section in sections:
-        start = max(section.start_s, min(section.ambience_s + 20.0, section.end_s - AMBIENCE_S))
-        segments.append(
-            {
-                "id": f"s{section.number}",
-                "kind": "ambience",
-                "section": section.number,
-                "t0": start,
-                "t1": start + AMBIENCE_S,
-                "words": WORDS["section"],
-            }
-        )
-        allowed = names[section.number - 1] if names is not None else None
-        shrimp = allowed is not None and SHRIMP in allowed
-        picks = pick_closeups(section, clear, percussive, every, shrimp)
-        known = [
-            item
-            for item in (
-                vessel_closeup(section, list(passages)),
-                *[whale_closeup(section, every, key, items) for key, items in (runs or {}).items()],
-                *[p for p in picks if p["label"] == SHRIMP_ID],
-            )
-            if item and (allowed is None or REG[item["label"]].spoken in allowed)
-        ]
-        biological = [
-            p
-            for p in picks
-            if p["label"] == BIOLOGICAL_ID and not any(_same_moment(p, item) for item in known)
-        ]
-        rest = [p for p in picks if p["label"] not in {SHRIMP_ID, BIOLOGICAL_ID}]
-        chosen = [*biological, *known, *rest][:MAX_CLOSEUPS]
-        for k, closeup in enumerate(chosen, start=1):
-            segments.append(
-                {
-                    "id": f"s{section.number}_{k}",
-                    "kind": "closeup",
-                    "section": section.number,
-                    "words": WORDS["closeup"],
-                    **closeup,
-                }
-            )
-    segments.append({"id": "outro", "kind": "summary", "words": WORDS["outro"]})
-    return {
-        "total_s": total_s,
-        "sections": [asdict(section) for section in sections],
-        "segments": segments,
-    }
-
-
-@dataclass(frozen=True)
-class StoryContext:
-    """Measurements behind the words. Optional so a plan can be described without them."""
-
-    stats: tuple[SectionStats, ...]
-
-
-_PITCH_ORDER = ("very low", "low", "middle", "high", "very high")
-
-
-def _by_pitch(stats: SectionStats) -> dict[str, float]:
-    groups: dict[str, list[float]] = {}
-    for centre, level in zip(stats.centres_hz, stats.band_db, strict=True):
-        groups.setdefault(pitch_word(centre), []).append(level)
-    return {word: float(np.mean(values)) for word, values in groups.items()}
-
-
-def _change_from(previous: SectionStats, current: SectionStats) -> list[str]:
-    before, after = _by_pitch(previous), _by_pitch(current)
-    moves = sorted(
-        ((after[w] - before[w], w) for w in after if w in before),
-        key=lambda item: abs(item[0]),
-        reverse=True,
-    )
-    changes = [
-        f"{'much ' if abs(delta) >= MUCH_DB else ''}{'louder' if delta > 0 else 'quieter'} "
-        f"at {word} pitches"
-        for delta, word in moves[:2]
-        if abs(delta) >= CHANGE_DB
-    ]
-    ratio = (current.clicks_per_min + 1) / (previous.clicks_per_min + 1)
-    if ratio >= RATE_RATIO:
-        changes.append("many more clicks")
-    elif ratio <= 1 / RATE_RATIO:
-        changes.append("far fewer clicks")
-    return changes
-
-
-def _over_time(stats: SectionStats) -> str:
-    if stats.trend_db >= TREND_DB:
-        return "gets steadily louder towards its end"
-    if stats.trend_db <= -TREND_DB:
-        return "fades towards its end"
-    return "swings up and down in level" if stats.swing_db >= SWING_DB else "holds a steady level"
-
-
-def _superlatives(all_stats: tuple[SectionStats, ...], index: int) -> list[str]:
-    """Only a clear winner counts: a tie says nothing about this section."""
-    if len(all_stats) < 3:
-        return []
-    found: list[str] = []
-    levels = [_by_pitch(item) for item in all_stats]
-    for word in _PITCH_ORDER:
-        if word not in levels[0]:
-            continue
-        values = [level[word] for level in levels]
-        ordered = sorted(values)
-        if values[index] == ordered[-1] and ordered[-1] - ordered[-2] >= CHANGE_DB:
-            found.append(f"the loudest part of the recording at {word} pitches")
-        if values[index] == ordered[0] and ordered[1] - ordered[0] >= CHANGE_DB:
-            found.append(f"the quietest part of the recording at {word} pitches")
-    rates = [item.clicks_per_min for item in all_stats]
-    ranked = sorted(rates)
-    if rates[index] == ranked[-1] and ranked[-1] >= RATE_RATIO * (ranked[-2] + 1):
-        found.append("the busiest part of the recording for clicks")
-    return found[:2]
-
-
-def _measured_section(context: StoryContext | None, index: int) -> dict[str, Any]:
-    if context is None:
-        return {}
-    stats = context.stats[index]
-    facts: dict[str, Any] = {
-        "how_it_develops": _over_time(stats),
-        "what_makes_it_stand_out": _superlatives(context.stats, index),
-    }
-    if index:
-        facts["what_changed_when_it_began"] = _change_from(context.stats[index - 1], stats)
-    return facts
-
-
-def _overview(plan: dict[str, Any], context: StoryContext | None) -> dict[str, Any]:
-    sections = plan["sections"]
-    if context is None or len(sections) < 2:
-        return {}
-    jumps = [
-        sum(
-            abs(a - b)
-            for a, b in zip(context.stats[i].band_db, context.stats[i + 1].band_db, strict=True)
-        )
-        for i in range(len(sections) - 1)
-    ]
-    biggest = int(np.argmax(jumps))
-    unusual = int(np.argmax([s["unusualness"] for s in sections]))
-    overview = {
-        "biggest_change_comes": when_words(
-            sections[biggest + 1]["start_s"], float(plan["total_s"])
-        ),
-        "most_unlike_the_rest": when_words(sections[unusual]["start_s"], float(plan["total_s"])),
-    }
-    halves = len(context.stats) // 2
-    first = np.mean([np.mean(s.band_db) for s in context.stats[:halves]])
-    second = np.mean([np.mean(s.band_db) for s in context.stats[halves:]])
-    if abs(second - first) >= CHANGE_DB:
-        overview["overall_shape"] = (
-            "the second half is louder than the first"
-            if second > first
-            else "the first half is louder than the second"
-        )
-    return overview
 
 
 def find_vessel_passages(found: list[dict[str, Any]]) -> list[tuple[float, float, float]]:
@@ -683,96 +231,6 @@ def attribute(
     return names
 
 
-def vessel_closeup(
-    section: Section, passages: list[tuple[float, float, float]]
-) -> dict[str, Any] | None:
-    inside = [p for p in passages if section.start_s <= p[2] < section.end_s]
-    band = REG[VESSEL_ID].band_hz
-    if not inside or band is None:
-        return None
-    start, end, loudest = max(inside, key=lambda p: p[1] - p[0])
-    t0 = max(section.start_s, loudest - 10.0)
-    return {
-        "label": VESSEL_ID,
-        "examples": [{"t0": t0, "t1": t0 + 20.0, "f_lo": band[0], "f_hi": band[1]}],
-        "why": "the loudest moment of a long rise in low sound",
-        "prominence": "far above the background",
-        "character": None,
-        "others_like_it": count_words(len(passages) - 1),
-        "where_they_are": "spread through the recording",
-        "lasts": span_words(end - start),
-    }
-
-
-def whale_closeup(
-    section: Section,
-    every: list[dict[str, Any]],
-    key: str,
-    runs: list[tuple[float, float]],
-) -> dict[str, Any] | None:
-    """The loudest sound of the right shape inside a confident stretch, if there is one."""
-    detector = REG[key]
-    held = [
-        row
-        for row in every
-        if section.start_s <= row["t0"] < section.end_s
-        and any(a <= row["t0"] and row["t1"] <= b for a, b in runs)
-        and _matches_shape(row, detector)
-    ]
-    if not held:
-        return None
-    row = max(held, key=lambda s: s["peak_db"])
-    return {
-        "label": key,
-        "examples": [_box(row)],
-        "why": detector.how_we_know,
-        "prominence": _prominence(row["peak_db"]),
-        "character": _character(row),
-        **_commonness(row, every, section),
-    }
-
-
-QUIET_PROMINENCE = "only just above the background"
-RARE_COUNTS = {"none", "one", "a few"}
-NOTABLE_PLACES = {
-    "almost all of them in this part of the recording",
-    "nothing else like it in the recording",
-}
-LABEL_WORDS = {"sound": "a sound", "click": "a short burst"}
-
-
-def _closeup_fact(item: dict[str, Any], say_sped_up: bool) -> dict[str, Any]:
-    first = item["examples"][0]
-    centre = float(np.sqrt(max(first["f_lo"], 5.0) * first["f_hi"]))
-    fact = {
-        "segment": item["id"],
-        "kind": LABEL_WORDS.get(item["label"]) or REG[item["label"]].spoken,
-        "pitch": pitch_word(centre),
-        "length": length_word(first["t1"] - first["t0"]),
-    }
-    if item["prominence"] == QUIET_PROMINENCE:
-        fact["how_loud_against_its_surroundings"] = item["prominence"]
-    if item["others_like_it"] in RARE_COUNTS or item["where_they_are"] in NOTABLE_PLACES:
-        fact["others_like_it"] = item["others_like_it"]
-        fact["where_they_are"] = item["where_they_are"]
-    if item.get("character"):
-        fact["shape"] = item["character"]
-    if item.get("contour"):
-        fact["sounds_like"] = f"a {item['contour']}: smooth, and moving in pitch"
-    if item.get("repeats"):
-        fact["repeats_through_the_recording"] = count_words(int(item["repeats"]))
-    if item["label"] in REG:
-        fact["how_we_know"] = REG[item["label"]].how_we_know
-        fact["claim"] = REG[item["label"]].claim
-        if REG[item["label"]].claim == "possibly":
-            fact["must_say_possibly"] = True
-    if "lasts" in item:
-        fact["lasts_about"] = item["lasts"]
-    if say_sped_up:
-        fact["say_once_that_low_sounds_are_sped_up"] = True
-    return fact
-
-
 def list_claims(
     sections: list[Section], names: list[list[str]], total_s: float
 ) -> list[dict[str, Any]]:
@@ -794,91 +252,12 @@ def list_claims(
 
 
 def apply_decision(names: list[list[str]], drop: list[str]) -> list[list[str]]:
+    """Remove the claims the deliberation dropped, keyed `s<part>:<name>`."""
     gone = set(drop)
     return [
         [name for name in here if f"s{number}:{name}" not in gone]
         for number, here in enumerate(names, start=1)
     ]
-
-
-def _widespread(names: list[list[str]]) -> set[str]:
-    """A source in most sections is said once for the whole recording, not section by section."""
-    if len(names) < 2:
-        return set()
-    counts: dict[str, int] = {}
-    for here in names:
-        for name in here:
-            counts[name] = counts.get(name, 0) + 1
-    return {name for name, count in counts.items() if count * 2 >= len(names) and count >= 2}
-
-
-def _named_here(names: list[str]) -> dict[str, list[str]]:
-    likely = [n for n in names if n not in POSSIBLE_ONLY]
-    possible = [n for n in names if n in POSSIBLE_ONLY]
-    return {
-        **({"likely_sources_here": likely} if likely else {}),
-        **({"possible_sources_here": possible} if possible else {}),
-    }
-
-
-def build_facts(
-    plan: dict[str, Any],
-    clear_count: int,
-    percussive_count: int,
-    context: StoryContext | None = None,
-    names: list[list[str]] | None = None,
-    lead: str | None = None,
-) -> dict[str, Any]:
-    """Everything the writer may say, in words. No digits, no file names, no metadata."""
-    total = float(plan["total_s"])
-    by_section: dict[int, list[dict[str, Any]]] = {}
-    for segment in plan["segments"]:
-        if segment["kind"] == "closeup":
-            by_section.setdefault(segment["section"], []).append(segment)
-    widespread = _widespread(names or [])
-    sections = []
-    told_about_speed = False
-    for index, section in enumerate(plan["sections"]):
-        closeups = []
-        for item in by_section.get(section["number"], []):
-            low = item["examples"][0]["f_hi"] < LOW_SOUND_HZ
-            closeups.append(_closeup_fact(item, low and not told_about_speed))
-            told_about_speed = told_about_speed or low
-        sections.append(
-            {
-                "segment": f"s{section['number']}",
-                "when": when_words(section["start_s"], total),
-                "lasts": span_words(section["end_s"] - section["start_s"]),
-                "differs_from_the_rest": list(
-                    dict.fromkeys(_describe(d) for d in section["differences"])
-                )[:3],
-                **_measured_section(context, index),
-                **_named_here([n for n in (names[index] if names else []) if n not in widespread]),
-                "closeups": closeups,
-            }
-        )
-    return {
-        "recording": {
-            "length": span_words(total),
-            "parts": count_words(len(sections)),
-            "clear_sounds_found": count_words(clear_count),
-            "short_bursts_listed": count_words(percussive_count),
-        },
-        "overview": {
-            **_overview(plan, context),
-            **({"lead_with": lead} if lead else {}),
-            **({"heard_throughout": sorted(widespread)} if widespread else {}),
-        },
-        "limits": (
-            ("Apart from what is named, none" if any(names or []) else "None")
-            + " of these sounds was named by this tool. Sounds "
-            "played together are alike in pitch and length, which does not prove a shared source."
-        ),
-        "sections": sections,
-        "allowed_source_words": sorted(
-            {w for group in (names or []) for name in group for w in SOURCE_WORDS[name]}
-        ),
-    }
 
 
 def _wording_issues(sid: str, text: str, words: list[str], allowed: frozenset[str]) -> list[str]:
@@ -956,7 +335,7 @@ _TOTAL_COUNT = re.compile(r"\b(?:dozens|hundreds|thousands|millions) of sounds\b
 
 
 def _grounding_issues(sid: str, text: str, plan: dict[str, Any]) -> list[str]:
-    """Story scripts only: describe a sound only with words from its own act's facts."""
+    """Teaser scripts only: describe a sound only with words from its own act's facts."""
     segments = {seg["id"]: seg for seg in plan["segments"]}
     segment = segments[sid]
     act = segment.get("act")
@@ -1024,26 +403,3 @@ def script_issues(
         if len(words) > budgets[sid] * MAX_OVER_BUDGET:
             issues.append(f"{sid}: {len(words)} words, budget is about {budgets[sid]}; shorten it")
     return issues
-
-
-def template_script(plan: dict[str, Any], facts: dict[str, Any]) -> dict[str, str]:
-    """Plain narration with no model, so a video can always be produced."""
-    record = facts["recording"]
-    script = {
-        "intro": f"This lasts {record['length']} and divides into {record['parts']} parts.",
-        "outro": (
-            f"In all there were {_of(record['clear_sounds_found'])} clear sounds and "
-            f"{_of(record['short_bursts_listed'])} short bursts. {facts['limits']}"
-        ),
-    }
-    for section in facts["sections"]:
-        differs = " and ".join(section["differs_from_the_rest"][:2])
-        script[section["segment"]] = (
-            f"{section['when'].capitalize()}, for {section['lasts']}: {differs}."
-        )
-        for item in section["closeups"]:
-            claim = f"{item['claim'].capitalize()} " if item.get("claim") else ""
-            script[item["segment"]] = (
-                f"{claim}{item['kind']}, at a {item['pitch']} pitch, {item['length']} long."
-            )
-    return script

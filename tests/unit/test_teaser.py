@@ -7,11 +7,11 @@ from typing import Any
 
 from voxmaris import teaser
 from voxmaris.detection import BAND_KEEP_PER_CHUNK
-from voxmaris.sections import Difference, Section
+from voxmaris.sections import Section
 from voxmaris.storyboard import SHRIMP, VESSEL
 from voxmaris.teaser import build_teaser, build_teaser_facts, template_script
 
-ONE = [Section(1, 0.0, 1200.0, 100.0, (Difference("clicks", 1.0),), 1.0)]
+ONE = [Section(1, 0.0, 1200.0, 100.0)]
 CALL = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_frames": 1.0}
 MONTEREY = {"place": "Smooth Ridge, Monterey Bay", "lat": 36.71, "lon": -122.19, "depth_m": 900}
 
@@ -138,10 +138,7 @@ def test_capped_clicks_are_counted_as_at_least() -> None:
 
 
 def test_busy_stretches_appear_only_when_sounds_crowd_together() -> None:
-    three = [
-        Section(n, a, a + 400.0, a + 50.0, (Difference("clicks", 1.0),), 1.0)
-        for n, a in ((1, 0.0), (2, 400.0), (3, 800.0))
-    ]
+    three = [Section(n, a, a + 400.0, a + 50.0) for n, a in ((1, 0.0), (2, 400.0), (3, 800.0))]
     even = calls((100, 200, 500, 600, 900, 1000))
     assert "parts" not in kinds(plan(even, sections=three))
     crowded = calls((100, 500, *range(810, 1190, 20)))

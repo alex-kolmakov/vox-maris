@@ -48,11 +48,10 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RET", "PTH", "S", "BLE", 
 ignore = ["PLR0913", "PLR0917", "PLR2004", "S301"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/voxmaris/tools/render_video.py" = ["E501", "RUF001", "RUF028", "PLC0415", "S603", "S607", "PLR0915"]
-"tests/**" = ["S101", "S603", "S607", "PLR0915", "SLF001", "E501"]
-"scripts/**" = ["T20", "S603", "S607", "E501"]
-"workers/**" = ["T20", "E501", "S603", "S607", "ANN", "PTH"]
-"evals/**" = ["T20", "E501", "SLF001", "S603", "S607", "PLR0915"]
+"tests/**" = ["S101", "S603", "S607", "SLF001", "E501"]
+"scripts/**" = ["T20", "E501"]
+"workers/**" = ["T20", "E501", "S603", "S607", "ANN"]
+"evals/**" = ["T20", "E501", "SLF001", "S603"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -35,6 +35,7 @@ class _ProfileFile(BaseModel):
 
 
 def load_profile(name: str) -> ModelProfile:
+    """A named model profile from models.yaml; unknown names list the known ones."""
     text = resources.files("voxmaris").joinpath("models.yaml").read_text()
     profiles = _ProfileFile.model_validate(yaml.safe_load(text)).profiles
     if name not in profiles:

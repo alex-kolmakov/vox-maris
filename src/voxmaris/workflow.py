@@ -40,7 +40,7 @@ from voxmaris.limits import Limits
 from voxmaris.provenance import file_sha
 from voxmaris.report import rank_sounds, selection_table
 from voxmaris.runner import Tool, ToolRunner
-from voxmaris.sections import build_minutes, find_sections
+from voxmaris.sections import Minutes, build_minutes, find_sections
 from voxmaris.sources import registry
 from voxmaris.store import RunStore
 from voxmaris.storyboard import (
@@ -70,7 +70,6 @@ from voxmaris.tools.inspect_recording import (
 from voxmaris.tools.measure_chunk import ChunkInput, ChunkStats, MeasureChunk
 from voxmaris.tools.narrate import Narrate, NarrateInput, NarrateOutput
 from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
-from voxmaris.tools.repeats import CountRepeats, RepeatCounts, RepeatsInput
 from voxmaris.tools.source import FingerprintInput, FingerprintSource
 from voxmaris.tools.whales import FindWhales, WhaleRuns, WhalesInput
 from voxmaris.trace import Tracer, read_events
@@ -98,7 +97,6 @@ class ToolSet:
     narrate: Tool[NarrateInput, NarrateOutput] = field(default_factory=Narrate)
     render: Tool[RenderInput, VideoReport] = field(default_factory=RenderVideo)
     whales: Tool[WhalesInput, WhaleRuns] = field(default_factory=FindWhales)
-    repeats: Tool[RepeatsInput, RepeatCounts] = field(default_factory=CountRepeats)
 
 
 @dataclass(frozen=True)
@@ -121,7 +119,6 @@ class MediaConfig:
     speech_python: str = ""  # the voice model may need its own environment
     ming_dir: str = ""
     meta: dict[str, Any] = field(default_factory=dict)  # place, position, depth... as uploaded
-    similar_worker: str = ""
     page_url: str = ""
     script_from: str = ""
     manifest: dict[str, Any] = field(default_factory=dict)
@@ -305,23 +302,18 @@ def _whale_runs(
         return {}
 
 
-def _make_video(
+def _plan_teaser(
     deps: _Deps,
+    media: MediaConfig,
+    minutes: Minutes,
     found: list[dict[str, Any]],
     clear: list[dict[str, Any]],
     percussive: list[dict[str, Any]],
     report: InspectReport,
     source: SourceRef,
     outcome: _Outcome,
-) -> None:
-    media = deps.media
-    if media is None:
-        return
-    with deps.tracer.span(SpanKind.STEP, "sections"):
-        minutes = build_minutes(found)
-    if minutes is None:
-        outcome.video_error = "the recording is too short to divide into sections"
-        return
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Decide what may be claimed and what the video shows; write the plan and what it rests on."""
     sections = find_sections(minutes)
     every = [row for chunk in found for row in chunk["sounds"]]
     runs = confirm_runs(_whale_runs(deps, source, report, media), every)
@@ -347,19 +339,32 @@ def _make_video(
         _write_json(deps, FACTS_ARTIFACT, facts),
         _write_json(deps, SOUNDSCAPE_ARTIFACT, _soundscape_artifact(found)),
     )
+    return plan, facts
+
+
+def _settle_script(
+    deps: _Deps, plan: dict[str, Any], facts: dict[str, Any], outcome: _Outcome
+) -> ScriptResult | None:
+    """The script to narrate, checked against the plan; None, with the reason, if it cannot be."""
     result = _script_for(deps, plan, facts)
-    if result.source == "reused" and set(result.script) != {
-        seg["id"] for seg in plan["segments"] if seg["words"]
-    }:
+    spoken = {seg["id"] for seg in plan["segments"] if seg["words"]}
+    if result.source == "reused" and set(result.script) != spoken:
         outcome.video_error = "the supplied script does not match this recording's plan"
-        return
+        return None
     if result.source == "agent":
         result = _repair(result, plan, facts)
     outcome.script_source = result.source
     outcome.script_open_issues = result.open_issues
     outcome.artifacts = (*outcome.artifacts, _write_json(deps, SCRIPT_ARTIFACT, result.script))
+    return result
+
+
+def _narrate_and_render(
+    deps: _Deps, media: MediaConfig, source: SourceRef, script: ScriptResult, outcome: _Outcome
+) -> VideoReport | None:
+    """Voice the script and render the video; a permanent failure ends the video, not the run."""
     narrate = NarrateInput(
-        texts=result.script,
+        texts=script.script,
         voice=media.voice,
         regenerations=deps.limits.voice_regenerations,
         python=media.speech_python or media.python,
@@ -371,7 +376,7 @@ def _make_video(
             narration = deps.runner.call(deps.tools.narrate, narrate)
         outcome.narration_lowest_recall = min(s.recall for s in narration.segments.values())
         with deps.tracer.span(SpanKind.STEP, "render"):
-            video = deps.runner.call(
+            return deps.runner.call(
                 deps.tools.render,
                 RenderInput(
                     source=source,
@@ -387,37 +392,60 @@ def _make_video(
         raise
     except PermanentError as exc:
         outcome.video_error = str(exc)
+        return None
+
+
+def _write_manifest(
+    deps: _Deps, media: MediaConfig, source: SourceRef, script: ScriptResult, video: VideoReport
+) -> None:
+    """Hashes and versions that let the video be reproduced, or shown not to be."""
+    tools = (deps.tools.find, deps.tools.floor, deps.tools.whales, deps.tools.narrate)
+    manifest = {
+        **media.manifest,
+        "source_sha256": source.sha256,
+        "script_sha256": file_sha(deps.store.artifacts_dir / SCRIPT_ARTIFACT),
+        "script_source": script.source,
+        "video_sha256": file_sha(deps.store.artifacts_dir / video.reference),
+        "prompt_versions": {
+            "writer": WRITER_PROMPT,
+            "triage": TRIAGE_PROMPT,
+            "deliberate": DELIBERATE_PROMPT,
+        },
+        "tool_versions": {tool.name: tool.version for tool in (*tools, deps.tools.render)},
+    }
+    deps.store.write_artifact(
+        MANIFEST_ARTIFACT, json.dumps(manifest, indent=1, sort_keys=True).encode()
+    )
+
+
+def _make_video(
+    deps: _Deps,
+    found: list[dict[str, Any]],
+    clear: list[dict[str, Any]],
+    percussive: list[dict[str, Any]],
+    report: InspectReport,
+    source: SourceRef,
+    outcome: _Outcome,
+) -> None:
+    media = deps.media
+    if media is None:
+        return
+    with deps.tracer.span(SpanKind.STEP, "sections"):
+        minutes = build_minutes(found)
+    if minutes is None:
+        outcome.video_error = "the recording is too short to divide into sections"
+        return
+    plan, facts = _plan_teaser(
+        deps, media, minutes, found, clear, percussive, report, source, outcome
+    )
+    script = _settle_script(deps, plan, facts, outcome)
+    if script is None:
+        return
+    video = _narrate_and_render(deps, media, source, script, outcome)
+    if video is None:
         return
     outcome.video = f"artifacts/{video.reference}"
-    deps.store.write_artifact(
-        MANIFEST_ARTIFACT,
-        json.dumps(
-            {
-                **media.manifest,
-                "source_sha256": source.sha256,
-                "script_sha256": file_sha(deps.store.artifacts_dir / SCRIPT_ARTIFACT),
-                "script_source": result.source,
-                "video_sha256": file_sha(deps.store.artifacts_dir / video.reference),
-                "prompt_versions": {
-                    "writer": WRITER_PROMPT,
-                    "triage": TRIAGE_PROMPT,
-                    "deliberate": DELIBERATE_PROMPT,
-                },
-                "tool_versions": {
-                    tool.name: tool.version
-                    for tool in (
-                        deps.tools.find,
-                        deps.tools.floor,
-                        deps.tools.whales,
-                        deps.tools.narrate,
-                        deps.tools.render,
-                    )
-                },
-            },
-            indent=1,
-            sort_keys=True,
-        ).encode(),
-    )
+    _write_manifest(deps, media, source, script, video)
     outcome.video_seconds = video.duration_s
     outcome.video_warnings = tuple(video.warnings)
     outcome.artifacts = (*outcome.artifacts, outcome.video)
@@ -576,24 +604,9 @@ def _pipeline(record: Record, deps: _Deps) -> _Outcome:
     return outcome
 
 
-def run_recording(
-    record: Record,
-    runs_root: Path,
-    *,
-    limits: Limits | None = None,
-    tools: ToolSet | None = None,
-    sleep: Callable[[float], None] = time.sleep,
-    agent: AgentConfig | None = None,
-    media: MediaConfig | None = None,
-) -> RunSummary:
-    """Run or resume one record. Finished tool calls are read back from the ledger."""
-    limits = limits or Limits.load()
-    tools = tools or ToolSet()
-    begun = time.monotonic()
-    store = RunStore(runs_root, record.id)
-    store.save_record(record)
-    tracer = Tracer(store.events_path, run_id=record.id, record_id=record.id)
-    budget = Budget(
+def _new_budget(limits: Limits, store: RunStore) -> Budget:
+    """The run's spending caps, resumed from what earlier sessions of this record already spent."""
+    return Budget(
         {
             Resource.LLM_USD: limits.llm_usd,
             Resource.GPU_USD: limits.gpu_usd,
@@ -602,21 +615,16 @@ def run_recording(
         replay=store.budget_entries(),
         sink=store.budget_append,
     )
-    runner = ToolRunner(store, tracer, budget, limits, sleep=sleep)
-    try:
-        with tracer.span(SpanKind.RUN, "run_recording"):
-            outcome = _pipeline(
-                record, _Deps(runner, tracer, tools, store, budget, limits, agent, media)
-            )
-    except RunStopError as exc:
-        outcome = _Outcome(RunStatus.STOPPED, reason=str(exc))
-    except ToolError as exc:
-        # Includes fixable errors: a deterministic step has no caller who could fix them.
-        outcome = _Outcome(RunStatus.FAILED, reason=str(exc))
+
+
+def _summarise(
+    record: Record, outcome: _Outcome, runner: ToolRunner, budget: Budget, store: RunStore,
+    session_wall_s: float,
+) -> RunSummary:  # fmt: skip
     sessions = sum(
         1 for e in read_events(store.events_path) if e.kind is SpanKind.RUN and e.phase == "start"
     )
-    summary = RunSummary(
+    return RunSummary(
         record_id=record.id,
         status=outcome.status,
         reason=outcome.reason,
@@ -630,7 +638,7 @@ def run_recording(
         gpu_usd=budget.spent(Resource.GPU_USD),
         retries=int(budget.spent(Resource.RETRIES)),
         sessions=sessions,
-        session_wall_s=time.monotonic() - begun,
+        session_wall_s=session_wall_s,
         artifacts=outcome.artifacts,
         triage_action=outcome.triage_action,
         triage_reason=outcome.triage_reason,
@@ -650,5 +658,37 @@ def run_recording(
         claims_dropped=outcome.claims_dropped,
         video_warnings=outcome.video_warnings,
     )
+
+
+def run_recording(
+    record: Record,
+    runs_root: Path,
+    *,
+    limits: Limits | None = None,
+    tools: ToolSet | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    agent: AgentConfig | None = None,
+    media: MediaConfig | None = None,
+) -> RunSummary:
+    """Run or resume one record. Finished tool calls are read back from the ledger."""
+    limits = limits or Limits.load()
+    tools = tools or ToolSet()
+    begun = time.monotonic()
+    store = RunStore(runs_root, record.id)
+    store.save_record(record)
+    tracer = Tracer(store.events_path, run_id=record.id, record_id=record.id)
+    budget = _new_budget(limits, store)
+    runner = ToolRunner(store, tracer, budget, limits, sleep=sleep)
+    try:
+        with tracer.span(SpanKind.RUN, "run_recording"):
+            outcome = _pipeline(
+                record, _Deps(runner, tracer, tools, store, budget, limits, agent, media)
+            )
+    except RunStopError as exc:
+        outcome = _Outcome(RunStatus.STOPPED, reason=str(exc))
+    except ToolError as exc:
+        # Includes fixable errors: a deterministic step has no caller who could fix them.
+        outcome = _Outcome(RunStatus.FAILED, reason=str(exc))
+    summary = _summarise(record, outcome, runner, budget, store, time.monotonic() - begun)
     store.write_summary(summary)
     return summary

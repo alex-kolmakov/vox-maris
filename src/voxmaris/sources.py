@@ -41,20 +41,10 @@ class Selection(BaseModel):
 
     show_min_tonal_frames: float
     show_alone_min_s: float
-    show_group_size: int
     contour_max_level_jump_db: float
     contour_scale: str
     call_min_range_octaves: float
     contour_max_gap_s: float
-    biological_closeups_per_section: int
-    short_sound_s: float
-    short_min_repeats: int
-    repeat_pitch_octaves: float
-    repeat_length_ratio: float
-    repeat_min_gap_s: float
-    repeat_similarity: float
-    repeat_candidates_per_section: int
-    repeat_pool_per_candidate: int
 
 
 class Registry(BaseModel):
@@ -67,6 +57,7 @@ class Registry(BaseModel):
 
 @lru_cache(maxsize=1)
 def registry() -> Registry:
+    """The packaged source registry, loaded and validated once."""
     text = resources.files("voxmaris").joinpath("sources.yaml").read_text()
     return Registry.model_validate(yaml.safe_load(text))
 

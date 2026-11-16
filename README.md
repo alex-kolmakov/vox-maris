@@ -1,10 +1,63 @@
 # Vox Maris
 
-Upload any hydrophone recording. The agent checks what can be done with it, then creates a page, a teaser video and a browsable library of every detected sound.
-
-Status: foundation under construction. Development: `make setup`, then `make check`.
+Upload any hydrophone recording. The agent checks what can be done with it, then finds and ranks the sounds in it, and makes a short narrated teaser video about what it found.
 
 Licence: MIT.
+
+## What a run does
+
+`voxmaris run <recording> --id <name>` runs, or resumes, one recording:
+
+1. Checks the file (format, sample rate, length, silence, clipping). Difficult recordings stop at `needs_triage`, or go to a model with `--agent <profile>`.
+2. Measures and analyses the recording in chunks, finds the sounds, and writes them ranked (`sounds.json`) with a table Raven can open (`selections.txt`).
+3. With `--video`: splits the recording into sections, attributes sounds to the sources in `sources.yaml` only where a detector has evidence, writes a plan and a script, narrates it, and renders `video.mp4` with a `youtube.json` and a thumbnail.
+
+Every step is a tool called through one runner, which gives each call a ledger entry (so an interrupted run resumes without repeating finished work), retries, a timeout, a budget and a trace. Results go in a run folder under the data folder (see below).
+
+## Architecture
+
+Layers, from the bottom; a module may import only from layers below it (enforced by import-linter):
+
+```
+contracts
+limits | errors | paths
+budget | trace | store
+runner | detection | sections | sources | provenance
+report | storyboard
+teaser
+tools
+agent
+workflow
+cli
+```
+
+- `contracts`: the typed records that cross layers (run summary, findings, source reference).
+- `runner`: executes tools with idempotency, retries, timeouts, budget and tracing.
+- `detection`, `sections`, `sources`: sound finding, splitting into sections, the registry of sounds that may be named.
+- `storyboard`: what may be said about a recording, and the checks on a spoken script. `teaser`: the plan the video follows.
+- `tools`: the units of work the runner calls (inspect, measure, find sounds, narrate, render video, ...).
+- `agent`: the only package that imports `pydantic_ai`: triage, claim deliberation and script writing, behind a spend and turn guard.
+- `workflow`: runs the pipeline for one record. `cli`: the `voxmaris` command.
+
+The core stays free of torch, tensorflow and transformers. Models run in the separate `workers/` environment.
+
+## Development
+
+```
+make setup    # uv sync, and install the pre-commit hooks
+make check    # the whole gate: ruff, mypy (strict), import layers, tests with a 90% coverage floor
+make test     # tests with coverage only
+make gate     # tests plus scripts/planted_bugs.py
+make setup-media   # the workers' environment (workers/.venv) for narration and whale models
+```
+
+Python 3.12. `voxmaris run --video` requires the repository to be committed, so a video can be traced to the code that made it.
+
+## evals, scripts, workers
+
+- `evals/`: measurements that need real recordings or a model, kept out of pre-commit. `sources.py` scores every source detector against `corpus.yaml` and writes `evidence/sources.json` (`make eval-sources`); `any_file.py` runs the pipeline on one file from each recording in a manifest; `local_agent.py` runs the triage agent against a local model (`make eval-local`).
+- `scripts/`: `planted_bugs.py` plants known bugs in a throwaway copy and checks that the fast tests catch each one (part of `make gate`).
+- `workers/`: code that runs in its own environment, outside mypy and outside the core: `narrate.py` (speech, checked by listening back with Whisper), `whales.py` (Google whale models), and `wan/` (an unfinished prototype for an AI-generated intro; not called by the pipeline).
 
 ## Layout: code and data
 

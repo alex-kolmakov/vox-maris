@@ -36,7 +36,6 @@ class Limits(BaseModel):
     agent_turns: PositiveInt
     script_revisions: int = Field(ge=0)
     voice_regenerations: int = Field(ge=0)
-    disk_gb: PositiveFloat
     max_sounds: PositiveInt
 
     @classmethod

@@ -19,7 +19,6 @@ from voxmaris.sources import model_runs, sustained_runs
 from voxmaris.tools import render_video
 from voxmaris.tools.narrate import Narrate, NarrateInput
 from voxmaris.tools.render_video import check_video
-from voxmaris.tools.repeats import CountRepeats, RepeatCounts, RepeatsInput
 from voxmaris.tools.whales import FindWhales, WhaleRuns, WhalesInput
 from voxmaris.workflow import MediaConfig, ToolSet, run_recording
 
@@ -91,12 +90,6 @@ def test_whole_video_is_made_and_passes_its_checks(
         def run(self, inp: WhalesInput, ctx: ToolContext) -> ToolResult[WhaleRuns]:
             return ToolResult(WhaleRuns(runs={}))
 
-    class NoRepeats(CountRepeats):
-        isolation = Isolation.INLINE
-
-        def run(self, inp: RepeatsInput, ctx: ToolContext) -> ToolResult[RepeatCounts]:
-            return ToolResult(RepeatCounts(counts=[0] * len(inp.groups)))
-
     class InlineRender(render_video.RenderVideo):
         isolation = Isolation.INLINE
 
@@ -105,7 +98,7 @@ def test_whole_video_is_made_and_passes_its_checks(
         tmp_path / "runs",
         limits=limits.model_copy(update={"chunk_s": 60.0}),
         media=media,
-        tools=ToolSet(render=InlineRender(), whales=NoWhales(), repeats=NoRepeats()),
+        tools=ToolSet(render=InlineRender(), whales=NoWhales()),
     )
     assert summary.status is RunStatus.COMPLETED, summary.reason
     assert summary.video_error == ""

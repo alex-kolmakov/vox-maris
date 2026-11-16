@@ -121,6 +121,7 @@ class GuardedModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
+        """Reserve the cost, call the model; stop at the turn cap, a cut-off answer or a repeat."""
         self.turns += 1
         if self.turns > self._limits.agent_turns:
             raise AgentStoppedError(f"turn limit of {self._limits.agent_turns} reached")

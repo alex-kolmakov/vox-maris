@@ -20,14 +20,7 @@ SHORTEST_MIN_SECTION = 2
 MIN_K = 4
 MAX_K = 7
 MAX_SEARCH_K = 8
-TOP_DIFFERENCES = 4
 _EPS = 1e-9
-
-
-@dataclass(frozen=True)
-class Difference:
-    feature: str
-    amount: float
 
 
 @dataclass(frozen=True)
@@ -36,15 +29,12 @@ class Section:
     start_s: float
     end_s: float
     ambience_s: float
-    differences: tuple[Difference, ...]
-    unusualness: float
 
 
 @dataclass(frozen=True)
 class Minutes:
     starts: Matrix
     features: Matrix
-    names: tuple[str, ...]
 
 
 def _per_minute_bands(chunk: dict[str, Any]) -> tuple[Matrix, Matrix]:
@@ -72,12 +62,6 @@ def _per_minute_bands(chunk: dict[str, Any]) -> tuple[Matrix, Matrix]:
     return rows, chunk["start_s"] + np.arange(whole) * 60.0
 
 
-def _band_names(chunk: dict[str, Any]) -> list[str]:
-    edges = chunk["soundscape"]["edges"]
-    coarse = np.geomspace(edges[0], edges[-1], BAND_COUNT + 1)
-    return [f"level:{np.sqrt(a * b):.1f}" for a, b in pairwise(coarse)]
-
-
 def _count(times: Matrix, starts: Matrix) -> Matrix:
     index = np.searchsorted(starts, times, side="right") - 1
     valid = (index >= 0) & (times < starts[index.clip(0)] + 60.0)
@@ -97,9 +81,7 @@ def build_minutes(chunks: list[dict[str, Any]]) -> Minutes | None:
     clicks = np.array([t for chunk in chunks for t in chunk["short_times"]], float)
     counts = np.column_stack([np.log1p(_count(values, starts)) for values in (low, main, clicks)])
     anomalies = bands - np.median(bands, axis=0, keepdims=True)
-    named = next(c for c in chunks if np.asarray(c["soundscape"]["db"]).size)
-    names = (*_band_names(named), "low_sounds", "higher_sounds", "clicks")
-    return Minutes(starts, np.column_stack([anomalies, counts]), names)
+    return Minutes(starts, np.column_stack([anomalies, counts]))
 
 
 def robust_z(features: Matrix) -> Matrix:
@@ -159,18 +141,16 @@ def _elbow(costs: Matrix, k_limit: int) -> int:
 
 
 def find_sections(minutes: Minutes) -> list[Section]:
+    """Split the minutes into stretches of consistent soundscape, with a typical minute for each."""
     z = robust_z(minutes.features)
     binned, size = _binned(z)
     min_minutes = int(np.clip(len(z) // 10, SHORTEST_MIN_SECTION, LONGEST_MIN_SECTION))
     cuts = partition(binned, max(1, min_minutes // size))
-    overall = z.mean(axis=0)
     sections: list[Section] = []
     for number, (a_bin, b_bin) in enumerate(cuts, start=1):
         a, b = a_bin * size, min(b_bin * size, len(z)) if b_bin < len(binned) else len(z)
         part = z[a:b]
         mean = part.mean(axis=0)
-        difference = mean - overall
-        order = np.argsort(-np.abs(difference))[:TOP_DIFFERENCES]
         typical = a + int(np.argmin(((part - mean) ** 2).sum(axis=1)))
         sections.append(
             Section(
@@ -178,23 +158,6 @@ def find_sections(minutes: Minutes) -> list[Section]:
                 start_s=float(minutes.starts[a]),
                 end_s=float(minutes.starts[b - 1] + 60.0),
                 ambience_s=float(minutes.starts[typical]),
-                differences=tuple(
-                    Difference(minutes.names[j], round(float(difference[j]), 2)) for j in order
-                ),
-                unusualness=float(np.sqrt((difference**2).mean())),
             )
         )
     return sections
-
-
-@dataclass(frozen=True)
-class SectionStats:
-    """What a section measures like, for describing it. Levels are dB against the recording."""
-
-    centres_hz: tuple[float, ...]
-    band_db: tuple[float, ...]
-    low_per_min: float
-    higher_per_min: float
-    clicks_per_min: float
-    trend_db: float
-    swing_db: float

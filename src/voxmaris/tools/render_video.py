@@ -6,6 +6,8 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
 from math import gcd
 from pathlib import Path
 from typing import Any
@@ -58,6 +60,39 @@ TEXT = "#e8eef5"
 ACCENT = "#00e5ff"
 COLOURS = ["#4fd1ff", "#ffcf6b", "#7be495", "#ff8a7a", "#c792ea", "#f78c6c", "#89ddff"]
 _FFMPEG_LOG = ["-y", "-loglevel", "error"]
+_ENCODE_ARGS = (
+    *("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-threads", "1"),
+    *("-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE)),
+)
+
+Track = tuple[float, Audio]  # when a sound starts in the segment, and the sound
+Draw = Callable[[Figure], Axes | None]
+Stages = Callable[[float], list[tuple[float, Draw]]]  # when each picture appears, given voice time
+
+
+@dataclass(frozen=True)
+class ClipView:
+    """A clip as seen and heard: samples at `rate`, the band kept, and how much slower it is."""
+
+    speed: int
+    rate: int
+    f_lo: float
+    f_hi: float
+    seconds: float
+    samples: Audio
+    is_low: bool
+
+
+@dataclass(frozen=True)
+class Voice:
+    """One segment's narration. `narrated` is false when the plan gives it no line at all."""
+
+    speech: Audio
+    narrated: bool
+
+    @property
+    def seconds(self) -> float:
+        return len(self.speech) / AUDIO_RATE
 
 
 class RenderInput(BaseModel):
@@ -89,9 +124,9 @@ class VideoReport(BaseModel):
 
 
 def _ffmpeg(*arguments: str) -> None:
-    command = ["ffmpeg", *_FFMPEG_LOG, *arguments]
+    command = ["ffmpeg", *_FFMPEG_LOG, *arguments]  # the tools are on PATH, the arguments ours
     try:
-        subprocess.run(command, check=True, capture_output=True, text=True)
+        subprocess.run(command, check=True, capture_output=True, text=True)  # noqa: S603
     except subprocess.CalledProcessError as exc:
         raise PermanentError(f"ffmpeg failed: {exc.stderr[-300:]}") from exc
 
@@ -116,9 +151,6 @@ def _fade(z: Audio, seconds: float) -> Audio:
     return z
 
 
-WIPE_DIM = 0.7  # the picture shows faintly while the narrator talks, then lights up as it plays
-
-
 def _caption_parts(text: str, limit: int = 65) -> list[str]:
     parts = [""]
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
@@ -140,6 +172,27 @@ def _caption_on(path: Path, caption: str) -> None:
     draw.rectangle((x - 18, y - 14, x + width + 18, y + height + 18), fill=(0, 0, 0))
     draw.text((x, y), caption, font=font, fill=(232, 238, 245))
     image.save(path)
+
+
+def _caption_marks(parts: list[str], seconds: float) -> NDArray[np.float64]:
+    """When each caption part ends, in proportion to its length, the last at `seconds`."""
+    lengths = np.array([max(len(c), 1) for c in parts], float)
+    marks: NDArray[np.float64] = np.cumsum(lengths) / lengths.sum() * seconds
+    return marks
+
+
+def _fades(total: float) -> str:
+    return f"fade=t=in:st=0:d={FADE_S},fade=t=out:st={max(total - FADE_S, 0):.3f}:d={FADE_S}"
+
+
+def _play_in_turn(sounds: list[Audio], first_at: float) -> list[float]:
+    """Start times that play each sound after the last, with a pause so they do not blur."""
+    out = []
+    at = first_at
+    for audio in sounds:
+        out.append(at)
+        at += len(audio) / AUDIO_RATE + BETWEEN_CLIPS_S
+    return out
 
 
 def _window(rate: int, seconds: float) -> int:
@@ -185,7 +238,7 @@ class Studio:
                 "ytick.color": "#8fa1b5",
                 "axes.edgecolor": "#33445a",
                 "font.size": 15,
-            }  # fmt: skip
+            }
         )
 
     def read(self, t0: float, seconds: float) -> Audio:
@@ -230,7 +283,16 @@ class Studio:
             ax.axvline(mark, color="white", lw=2.5)
 
     def _map(self, ax: Axes, marks: tuple[float, ...] = ()) -> None:
-        ax.pcolormesh(self.map_times, self.map_freqs, self.map_db, shading="auto", cmap="magma", vmin=-3, vmax=14, rasterized=True)  # fmt: skip
+        ax.pcolormesh(
+            self.map_times,
+            self.map_freqs,
+            self.map_db,
+            shading="auto",
+            cmap="magma",
+            vmin=-3,
+            vmax=14,
+            rasterized=True,
+        )
         ax.set_yscale("log")
         ax.set_ylim(10, self.top)
         ax.set_xlabel("hours")
@@ -240,44 +302,59 @@ class Studio:
         for mark in marks:
             ax.axvline(mark / 3600, color=ACCENT, lw=2.5)
 
-    def _picture(
-        self, ax: Axes, clip: dict[str, float], low: float | None = None
-    ) -> tuple[float, int, float, float]:
-        """Draw a clip with room before and after. Returns seconds shown, playback speed and band."""
+    def _view(self, clip: dict[str, float], low: float | None = None) -> ClipView:
+        """How a clip is shown and played: padded in time, banded in pitch, low sounds sped up."""
         is_low = clip["f_hi"] < LOW_SOUND_HZ
         speed = SPEED_UP if is_low else 1
-        rate = LOW_RATE if is_low else self.rate
         f_lo = max(5.0, clip["f_lo"] / 1.5 if low is None else low)
         f_hi = min(500.0 if is_low else self.top, max(clip["f_hi"] * 1.5, f_lo * 3))
         start = max(0.0, clip["t0"] - CLIP_VIEW_PAD_S * speed)
         end = min(self.total, clip["t1"] + CLIP_VIEW_PAD_S * speed)
+        rate = LOW_RATE if is_low else self.rate
         x = self.read(start, end - start)
         y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
-        window = 1024 if is_low else _window(rate, 0.043 if f_hi < 1500 else 0.0107)
-        f, t, power = signal.spectrogram(y, rate, nperseg=window, noverlap=int(window * 0.95))
-        keep = (f >= f_lo) & (f <= f_hi)
+        return ClipView(speed, rate, f_lo, f_hi, end - start, y, is_low)
+
+    def _picture(
+        self, ax: Axes, clip: dict[str, float], low: float | None = None
+    ) -> tuple[float, int, float, float]:
+        """Draw a clip with room around it. Returns seconds shown, playback speed and pitch band."""
+        view = self._view(clip, low)
+        seconds_per_window = 0.043 if view.f_hi < 1500 else 0.0107
+        window = 1024 if view.is_low else _window(view.rate, seconds_per_window)
+        f, t, power = signal.spectrogram(
+            view.samples, view.rate, nperseg=window, noverlap=int(window * 0.95)
+        )
+        keep = (f >= view.f_lo) & (f <= view.f_hi)
         db = 10 * np.log10(power[keep] + 1e-20)
-        ax.pcolormesh(t, f[keep], db - np.percentile(db, 30), shading="gouraud", cmap="magma", vmin=0, vmax=float(np.percentile(db - np.percentile(db, 30), 99.8)), rasterized=True)  # fmt: skip
-        ax.set_xlim(0, end - start)
-        ax.set_ylim(f_lo, f_hi)
+        shown = db - np.percentile(db, 30)
+        ax.pcolormesh(
+            t,
+            f[keep],
+            shown,
+            shading="gouraud",
+            cmap="magma",
+            vmin=0,
+            vmax=float(np.percentile(shown, 99.8)),
+            rasterized=True,
+        )
+        ax.set_xlim(0, view.seconds)
+        ax.set_ylim(view.f_lo, view.f_hi)
         ax.set_ylabel("pitch (Hz)")
-        ax.set_xlabel("seconds" if speed == 1 else "seconds, played faster so it can be heard")
-        return end - start, speed, f_lo, f_hi
+        ax.set_xlabel("seconds" if view.speed == 1 else "seconds, played faster so it can be heard")
+        return view.seconds, view.speed, view.f_lo, view.f_hi
 
     def _clip_audio(self, clip: dict[str, float]) -> Audio:
-        is_low = clip["f_hi"] < LOW_SOUND_HZ
-        speed = SPEED_UP if is_low else 1
-        rate = LOW_RATE if is_low else self.rate
-        f_lo = max(5.0, clip["f_lo"] / 1.5)
-        f_hi = min(500.0 if is_low else self.top, max(clip["f_hi"] * 1.5, f_lo * 3))
-        start = max(0.0, clip["t0"] - CLIP_VIEW_PAD_S * speed)
-        end = min(self.total, clip["t1"] + CLIP_VIEW_PAD_S * speed)
-        x = self.read(start, end - start)
-        y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
+        view = self._view(clip)
         band = signal.butter(
-            4, [max(f_lo, 3.0), min(f_hi, rate / 2 * 0.95)], "bandpass", fs=rate, output="sos"
+            4,
+            [max(view.f_lo, 3.0), min(view.f_hi, view.rate / 2 * 0.95)],
+            "bandpass",
+            fs=view.rate,
+            output="sos",
         )
-        return _fade(_level(_to_rate(signal.sosfiltfilt(band, y), rate, speed)), 0.05)
+        samples = signal.sosfiltfilt(band, view.samples)
+        return _fade(_level(_to_rate(samples, view.rate, view.speed)), 0.05)
 
     def _band_audio(self, clip: dict[str, float], pad: float = 0.0) -> Audio:
         """A long clip at its own speed, kept to its sound's band so other sounds stay quiet."""
@@ -293,99 +370,108 @@ class Studio:
         repeats = int(needed / max(len(self.bed), 1)) + 1
         return np.tile(self.bed, repeats)[:needed]
 
-    def build(
-        self, sid: str, title: str, subtitle: str, draw: Any, tracks: Any = None,
-        voice_at: Any = 0.4, after: float = 1.2, wipe: Any = None, stages: Any = None,
-    ) -> float:  # fmt: skip
-        """One segment: picture, voice, sounds. `tracks` and `voice_at` may depend on timing."""
-        audio_seg = self.inp.narration.segments.get(sid)
-        speech: Audio = np.zeros(0)
-        if audio_seg is not None:
-            voice, voice_rate = sf.read(self.artifacts / audio_seg.file, dtype="float64")
-            speech = _to_rate(voice, int(voice_rate))
-        voice_len = len(speech) / AUDIO_RATE
-        self.voice_seconds += voice_len
-        self.words += len(self.script.get(sid, "").split()) if audio_seg is not None else 0
-        placed = tracks(voice_len) if callable(tracks) else (tracks or [])
-        starts = voice_at(placed) if callable(voice_at) else voice_at
-        ends = [starts + voice_len + after] if voice_len else [after]
-        ends += [t + len(a) / AUDIO_RATE + 0.3 for t, a in placed]
-        total = max(ends)
+    def _narration(self, sid: str) -> Voice:
+        """The narrator's line for a segment, counted towards the review's pace and share."""
+        recorded = self.inp.narration.segments.get(sid)
+        if recorded is None:
+            return Voice(np.zeros(0), narrated=False)
+        voice, voice_rate = sf.read(self.artifacts / recorded.file, dtype="float64")
+        speech = _to_rate(voice, int(voice_rate))
+        self.voice_seconds += len(speech) / AUDIO_RATE
+        self.words += len(self.script.get(sid, "").split())
+        return Voice(speech, narrated=True)
+
+    def _mix(self, voice: Voice, placed: list[Track], voice_at: float, total: float) -> Audio:
         mix = self._bed(total)
         for t, a in placed:
             i = int(t * AUDIO_RATE)
             mix[i : i + len(a)] = 0.0  # the background would add noise to the recording played
             mix[i : i + len(a)] += a[: max(0, len(mix) - i)]
-        if voice_len:
-            i = int(starts * AUDIO_RATE)
-            mix[i : i + len(speech)] += speech[: max(0, len(mix) - i)] * 0.9
-        mix = _fade(mix, FADE_S)
-        parts = _caption_parts(self.script.get(sid, "")) if audio_seg is not None else [""]
+        if voice.seconds:
+            i = int(voice_at * AUDIO_RATE)
+            mix[i : i + len(voice.speech)] += voice.speech[: max(0, len(mix) - i)] * 0.9
+        return _fade(mix, FADE_S)
+
+    def _still_schedule(
+        self, sid: str, voice: Voice, voice_at: float, total: float
+    ) -> tuple[list[str], list[float]]:
+        """One frame per caption part, each held for its share of the voice."""
+        parts = _caption_parts(self.script.get(sid, "")) if voice.narrated else [""]
+        if not voice.seconds:
+            return parts, [total]
+        spans = np.diff(np.r_[0.0, _caption_marks(parts, max(voice.seconds, 0.01))])
+        spans[-1] += total - (voice_at + voice.seconds)
+        if voice_at > 0.6:  # a silent frame carries the picture until the voice comes in
+            return ["", *parts], [voice_at, *spans]
+        return parts, list(spans)
+
+    def _staged_schedule(
+        self, sid: str, voice: Voice, voice_at: float, total: float, stages: Stages
+    ) -> tuple[list[str], list[float], list[Draw]]:
+        """One frame per stage; the caption shows only while the narrator is still talking."""
+        timeline = stages(voice.seconds)
+        spoken = self.script.get(sid, "")
+        captions: list[str] = []
+        spans: list[float] = []
+        ends = [start for start, _ in timeline[1:]] + [total]
+        for (start, _), end in zip(timeline, ends, strict=True):
+            captions.append(spoken if start < voice_at + voice.seconds else "")
+            spans.append(max(end - start, 0.04))
+        return captions, spans, [draw for _, draw in timeline]
+
+    def _draw_frames(
+        self, sid: str, title: str, subtitle: str, schedule: list[tuple[str, float, Draw]]
+    ) -> list[Path]:
         images: list[Path] = []
-        durations: list[float] = []
-        lead = starts if voice_len and starts > 0.6 else 0.0
-        schedule = ([""] if lead else []) + parts
-        lengths = np.array([max(len(c), 1) for c in parts], float)
-        spans = np.diff(np.r_[0.0, np.cumsum(lengths) / lengths.sum() * max(voice_len, 0.01)])
-        spans[-1] += total - (starts + voice_len) if voice_len else total
-        all_spans = ([lead] if lead else []) + list(spans)
-        if not voice_len:
-            all_spans = [total]
-        if stages is not None:
-            timeline = stages(voice_len)
-            spoken = self.script.get(sid, "")
-            schedule, all_spans, draws = [], [], []
-            for index, (start, stage_draw) in enumerate(timeline):
-                end = timeline[index + 1][0] if index + 1 < len(timeline) else total
-                schedule.append(spoken if start < starts + voice_len else "")
-                all_spans.append(max(end - start, 0.04))
-                draws.append(stage_draw)
-        else:
-            draws = [draw] * len(schedule)
-        box = None
-        for index, caption in enumerate(schedule):
+        for index, (caption, seconds, draw) in enumerate(schedule):
             figure = self._frame(title, subtitle, caption)
-            axes = draws[index](figure)
+            draw(figure)
             path = self.frames_dir / f"{sid}_{index}.png"
             figure.savefig(path, dpi=100)
             images.append(path)
-            durations.append(all_spans[index])
-            animated = wipe is not None and index == len(schedule) - 1
-            if not animated and not sid.startswith("e_cta"):
-                self.stills.append(all_spans[index])
-            box = axes.get_position() if axes is not None else None
+            if not sid.startswith("e_cta"):
+                self.stills.append(seconds)
             plt.close(figure)
+        return images
+
+    def build(
+        self,
+        sid: str,
+        title: str,
+        subtitle: str,
+        draw: Draw,
+        tracks: list[Track] | Callable[[float], list[Track]] | None = None,
+        voice_at: float | Callable[[list[Track]], float] = 0.4,
+        after: float = 1.2,
+        stages: Stages | None = None,
+    ) -> float:
+        """One segment: picture, voice, sounds. `tracks` and `voice_at` may depend on timing."""
+        voice = self._narration(sid)
+        placed = tracks(voice.seconds) if callable(tracks) else (tracks or [])
+        starts = voice_at(placed) if callable(voice_at) else voice_at
+        ends = [starts + voice.seconds + after] if voice.seconds else [after]
+        ends += [t + len(a) / AUDIO_RATE + 0.3 for t, a in placed]
+        total = max(ends)
+        mix = self._mix(voice, placed, starts, total)
+        if stages is None:
+            captions, spans = self._still_schedule(sid, voice, starts, total)
+            draws = [draw] * len(captions)
+        else:
+            captions, spans, draws = self._staged_schedule(sid, voice, starts, total, stages)
+        images = self._draw_frames(
+            sid, title, subtitle, list(zip(captions, spans, draws, strict=True))
+        )
         listing = self.frames_dir / f"{sid}.txt"
         rows = [
-            f"file '{p.resolve()}'\nduration {d:.3f}"
-            for p, d in zip(images, durations, strict=True)
+            f"file '{p.resolve()}'\nduration {d:.3f}" for p, d in zip(images, spans, strict=True)
         ]
         listing.write_text("\n".join([*rows, f"file '{images[-1].resolve()}'"]) + "\n")
         wave = self.frames_dir / f"{sid}.wav"
         sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
-        out = self.frames_dir / f"{sid}.mp4"
-        inputs = ["-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wave)]
-        fades = f"fade=t=in:st=0:d={FADE_S},fade=t=out:st={max(total - FADE_S, 0):.3f}:d={FADE_S}"
-        graph: list[str] = ["-vf", f"fps=30,{fades},format=yuv420p"]
-        if wipe is not None and box is not None:
-            delay, sweep = wipe(placed, voice_len)
-            x0, width = box.x0 * WIDTH, box.width * WIDTH
-            y0, height = (1 - box.y1) * HEIGHT, box.height * HEIGHT
-            colour = BACKGROUND.replace("#", "0x")
-            inputs += [
-                "-f",
-                "lavfi",
-                "-i",
-                f"color=c={colour}@{WIPE_DIM}:s={int(width) + 40}x{int(height) + 4}:d={total},format=rgba",
-            ]
-            moving = f"x='{x0:.1f}+{width:.1f}*min(max((t-{delay:.3f})/{max(sweep, 0.01):.3f}\\,0)\\,1)':y={y0 - 2:.1f}"
-            graph = [
-                "-filter_complex",
-                f"[0:v]fps=30[b];[b][2:v]overlay={moving}:eof_action=repeat,fps=30,{fades},format=yuv420p",
-            ]
         _ffmpeg(
-            *inputs, *graph, "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            "-threads", "1", "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), str(out),
+            *("-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wave)),
+            *("-vf", f"fps=30,{_fades(total)},format=yuv420p"),
+            "-t", f"{total:.3f}", *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
         )  # fmt: skip
         return total
 
@@ -393,40 +479,26 @@ class Studio:
     def _prelude(self, item: dict[str, Any]) -> float:
         """From space to the place, then down to the hydrophone, under the spoken context."""
         sid = item["id"]
-        audio_seg = self.inp.narration.segments.get(sid)
-        speech: Audio = np.zeros(0)
-        if audio_seg is not None:
-            voice, voice_rate = sf.read(self.artifacts / audio_seg.file, dtype="float64")
-            speech = _to_rate(voice, int(voice_rate))
-        voice_len = len(speech) / AUDIO_RATE
-        self.voice_seconds += voice_len
-        self.words += len(self.script.get(sid, "").split()) if audio_seg is not None else 0
-        total = max(PRELUDE_MIN_S, PRELUDE_VOICE_AT + voice_len + 1.0)
-        mix = self._bed(total)
-        start = int(PRELUDE_VOICE_AT * AUDIO_RATE)
-        mix[start : start + len(speech)] += speech[: max(0, len(mix) - start)] * 0.9
-        mix = _fade(mix, FADE_S)
+        voice = self._narration(sid)
+        total = max(PRELUDE_MIN_S, PRELUDE_VOICE_AT + voice.seconds + 1.0)
+        mix = self._mix(voice, [], PRELUDE_VOICE_AT, total)
         paths = prelude.frames(
             self.plan.get("meta", {}), self.plan.get("zones", []), total, PRELUDE_FPS,
             (WIDTH, HEIGHT), self.frames_dir, sid,
         )  # fmt: skip
-        captions = _caption_parts(self.script.get(sid, "")) if voice_len else []
+        captions = _caption_parts(self.script.get(sid, "")) if voice.seconds else []
         if captions:
-            lengths = np.array([max(len(c), 1) for c in captions], float)
-            ends = PRELUDE_VOICE_AT + np.cumsum(lengths) / lengths.sum() * voice_len
+            ends = PRELUDE_VOICE_AT + _caption_marks(captions, voice.seconds)
             for index, path in enumerate(paths):
                 at = index / PRELUDE_FPS
                 if PRELUDE_VOICE_AT <= at < ends[-1]:
                     _caption_on(path, captions[int(np.searchsorted(ends, at, side="right"))])
         wave = self.frames_dir / f"{sid}.wav"
         sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
-        out = self.frames_dir / f"{sid}.mp4"
-        fades = f"fade=t=in:st=0:d={FADE_S},fade=t=out:st={max(total - FADE_S, 0):.3f}:d={FADE_S}"
         _ffmpeg(
-            "-framerate", str(PRELUDE_FPS), "-i", str(self.frames_dir / f"{sid}_%04d.png"), "-i", str(wave),
-            "-vf", f"fps=30,{fades},format=yuv420p", "-t", f"{total:.3f}", "-c:v", "libx264",
-            "-preset", "medium", "-crf", "20", "-threads", "1", "-c:a", "aac", "-b:a", "192k",
-            "-ar", str(AUDIO_RATE), str(out),
+            "-framerate", str(PRELUDE_FPS), "-i", str(self.frames_dir / f"{sid}_%04d.png"),
+            "-i", str(wave), "-vf", f"fps=30,{_fades(total)},format=yuv420p", "-t", f"{total:.3f}",
+            *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
         )  # fmt: skip
         return total
 
@@ -456,8 +528,10 @@ class Studio:
             y = 0.68 - index * 0.1
             on = lit is None or index == lit
             colour = ACCENT if index == lit else (TEXT if on else "#5c6b7d")
-            figure.text(0.05, y, row["screen"], fontsize=30, weight="bold" if index == lit else "normal", color=colour)  # fmt: skip
-            figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color="#8fa3b8" if on else "#45505e")  # fmt: skip
+            weight = "bold" if index == lit else "normal"
+            figure.text(0.05, y, row["screen"], fontsize=30, weight=weight, color=colour)
+            detail_colour = "#8fa3b8" if on else "#45505e"
+            figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color=detail_colour)
 
     def _found_text(self) -> str:
         return f"{'at least ' if self.plan.get('capped') else ''}{self.plan['found']:,} sounds"
@@ -487,16 +561,15 @@ class Studio:
             return draw
 
         def starts(voice: float) -> list[float]:
-            at, out = 0.4 + voice + LEAD_S, []
-            for audio in sounds:
-                out.append(at)
-                at += len(audio) / AUDIO_RATE + BETWEEN_CLIPS_S
-            return out
+            return _play_in_turn(sounds, 0.4 + voice + LEAD_S)
 
         return self.build(
             item["id"], "What was found", "", picture(0),
             tracks=lambda voice: list(zip(starts(voice), sounds, strict=True)),
-            stages=lambda voice: [(0.0, picture(0)), *[(t, picture(i)) for i, t in enumerate(starts(voice)) if i]],
+            stages=lambda voice: [
+                (0.0, picture(0)),
+                *[(t, picture(i)) for i, t in enumerate(starts(voice)) if i],
+            ],
         )  # fmt: skip
 
     def _parts(self, item: dict[str, Any]) -> float:
@@ -515,7 +588,10 @@ class Studio:
                     if index:
                         ax.set_ylabel("")
                     if lit is not None and index != lit:
-                        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, color=BACKGROUND, alpha=0.65))  # fmt: skip
+                        dim = Rectangle(
+                            (0, 0), 1, 1, transform=ax.transAxes, color=BACKGROUND, alpha=0.65
+                        )
+                        ax.add_patch(dim)
                     last = ax
                 self._ribbon(figure, tuple(e["t0"] for e in examples))
                 assert last is not None  # noqa: S101
@@ -524,16 +600,15 @@ class Studio:
             return draw
 
         def starts(voice: float) -> list[float]:
-            at, out = 0.4 + voice + LEAD_S, []
-            for audio in sounds:
-                out.append(at)
-                at += len(audio) / AUDIO_RATE + BETWEEN_CLIPS_S
-            return out
+            return _play_in_turn(sounds, 0.4 + voice + LEAD_S)
 
         return self.build(
             item["id"], "Parts that differ", "a typical sound from each", picture(None),
             tracks=lambda voice: list(zip(starts(voice), sounds, strict=True)),
-            stages=lambda voice: [(0.0, picture(None)), *[(t, picture(i)) for i, t in enumerate(starts(voice))]],
+            stages=lambda voice: [
+                (0.0, picture(None)),
+                *[(t, picture(i)) for i, t in enumerate(starts(voice))],
+            ],
         )  # fmt: skip
 
     def _cta(self, item: dict[str, Any]) -> float:
@@ -628,21 +703,25 @@ def _hours(seconds: float) -> str:
 
 
 def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path) -> None:
+    """Write the title, description and YouTube chapters beside the video."""
     plan = studio.plan
     total = plan["found"]
     more = "+" if plan.get("capped") else ""
     url = studio.inp.page_url or "(link to come)"
     lines = [f"{_timestamp(start)} {title}" for title, start in chapters]
+    length = _hours(plan["total_s"])
     description = (
-        f"{total:,}{more} sounds picked out automatically from {_hours(plan['total_s']).lower()} of a hydrophone recording.\n\n"
+        f"{total:,}{more} sounds picked out automatically from {length.lower()} "
+        "of a hydrophone recording.\n\n"
         f"Listen to every sound and mark what you think it is: {url}\n\n"
         + "\n".join(lines)
-        + "\n\nSources are named only where a detector has measured evidence. Most sounds are still unidentified."
+        + "\n\nSources are named only where a detector has measured evidence. "
+        "Most sounds are still unidentified."
     )
     path.write_text(
         json.dumps(
             {
-                "title": f"What made these sounds? {_hours(plan['total_s'])} under water, {total:,}{more} sounds",
+                "title": (f"What made these sounds? {length} under water, {total:,}{more} sounds"),
                 "description": description,
                 "chapters": lines,
             },
@@ -651,15 +730,24 @@ def write_metadata(studio: Studio, chapters: list[tuple[str, float]], path: Path
     )
 
 
-def _loudness(path: Path, filter_arguments: str = "") -> dict[str, str]:
-    audio_filter = f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:print_format=json{filter_arguments}"
-    result = subprocess.run(
-        ["ffmpeg", "-nostats", "-hide_banner", "-i", str(path), "-af", audio_filter, "-f", "null", "-"],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
+def _loudness(path: Path) -> dict[str, str]:
+    """Measure integrated loudness and true peak with ffmpeg's loudnorm, which prints JSON."""
+    audio_filter = f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:print_format=json"
+    command = ["ffmpeg", "-nostats", "-hide_banner", "-i", str(path), "-af", audio_filter]
+    result = subprocess.run(  # noqa: S603
+        [*command, "-f", "null", "-"], capture_output=True, text=True, check=False
+    )
     text = result.stderr
     measured: dict[str, str] = json.loads(text[text.rindex("{") : text.rindex("}") + 1])
     return measured
+
+
+def _remix_audio(source: Path, audio_filter: str, output: Path) -> None:
+    """Copy the picture, run the sound through `audio_filter` and re-encode it."""
+    _ffmpeg(
+        "-i", str(source), "-c:v", "copy", "-af", audio_filter,
+        "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), str(output),
+    )  # fmt: skip
 
 
 def _finish(paths: list[Path], directory: Path, output: Path) -> None:
@@ -670,49 +758,25 @@ def _finish(paths: list[Path], directory: Path, output: Path) -> None:
     _ffmpeg("-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(raw))
     m = _loudness(raw)
     second = (
-        f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
-        f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true"
+        f"loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:"
+        f"measured_I={m['input_i']}:measured_TP={m['input_tp']}:"
+        f"measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:"
+        f"offset={m['target_offset']}:linear=true"
     )
     normalised = directory / "normalised.mp4"
-    _ffmpeg(
-        "-i",
-        str(raw),
-        "-c:v",
-        "copy",
-        "-af",
-        second,
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        str(AUDIO_RATE),
-        str(normalised),
-    )
+    _remix_audio(raw, second, normalised)
     gap = TARGET_LUFS - float(_loudness(normalised)["input_i"])
-    correction = f"volume={gap:.2f}dB,alimiter=limit=0.89:level=false"
-    _ffmpeg(
-        "-i",
-        str(normalised),
-        "-c:v",
-        "copy",
-        "-af",
-        correction,
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        str(AUDIO_RATE),
-        str(output),
-    )
+    _remix_audio(normalised, f"volume={gap:.2f}dB,alimiter=limit=0.89:level=false", output)
 
 
 def _streams(path: Path) -> dict[str, Any]:
-    result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,duration:format=duration", "-of", "json", str(path)],
-        capture_output=True, text=True, check=True,
-    )  # fmt: skip
+    entries = "stream=codec_type,width,height,duration:format=duration"
+    result = subprocess.run(  # noqa: S603
+        ["ffprobe", "-v", "error", "-show_entries", entries, "-of", "json", str(path)],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     probed: dict[str, Any] = json.loads(result.stdout)
     return probed
 

@@ -34,5 +34,4 @@ script_revisions: 3
 voice_regenerations: 2
 
 # Output
-disk_gb: 50
 max_sounds: 50000
