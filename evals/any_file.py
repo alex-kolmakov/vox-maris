@@ -1,6 +1,7 @@
 """Run the pipeline on one file from each recording in a manifest, and report what happened.
 
 usage: uv run python evals/any_file.py <manifest.csv> <runs-dir> <profile-or-none>
+(local_path in the manifest is relative to the manifest folder; try $VOXMARIS_DATA/recordings/held-out)
 Run from the repository root, never from inside the data directory.
 """
 
@@ -72,6 +73,7 @@ def main() -> int:
     groups: dict[str, list[dict[str, str]]] = defaultdict(list)
     with Path(manifest).open(newline="") as handle:
         for row in csv.DictReader(handle):
+            row["local_path"] = str(Path(manifest).resolve().parent / row["local_path"])
             groups[row["id"]].append(row)
     jobs = [(pick(rows), runs, profile) for rows in groups.values()]
     with ProcessPoolExecutor(max_workers=4) as pool:

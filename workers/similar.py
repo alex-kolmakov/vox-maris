@@ -13,7 +13,10 @@ import soundfile as sf
 import tensorflow as tf
 from scipy import signal
 
-MODEL = os.path.expanduser("~/.cache/kagglehub/models/google/surfperch/tensorFlow2/1/1")
+DATA = Path(
+    os.environ.get("VOXMARIS_DATA") or Path(__file__).resolve().parents[2] / "vox-maris-data"
+)
+MODEL = str(DATA / "models/kagglehub/google/surfperch/tensorFlow2/1/1")
 MODEL_RATE = 32000
 WINDOW_S = 5
 BATCH = 64

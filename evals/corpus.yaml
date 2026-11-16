@@ -1,14 +1,15 @@
 # Recordings used to score the source detectors, and what we can say about each one independently
 # of the detectors. "present" and "absent" come from habitat or human logs, never from a detector.
 # Anything else counts as unknown: a claim there is reported but not scored.
-manifest: ~/Projects/hydrophone-data/manifest.csv
+# Paths are relative to $VOXMARIS_DATA (default: ../vox-maris-data next to the repo).
+manifest: recordings/held-out/manifest.csv
 extra:
-  monterey: ~/Projects/ocean-listening/data/slice.wav
-  fk01_reef: ~/Projects/ocean-listening/data/reef.wav
-  nrs01_ice: ~/Projects/ocean-listening/data/ice.wav
-  gr01: ~/Projects/ocean-listening/data/vessel_test/gr01/audio.flac
-  sb01: ~/Projects/ocean-listening/data/vessel_test/sb01/audio.flac
-  mb01: ~/Projects/ocean-listening/data/vessel_test/mb01/audio.flac
+  monterey: recordings/prototype/slice.wav
+  fk01_reef: recordings/prototype/reef.wav
+  nrs01_ice: recordings/prototype/ice.wav
+  gr01: recordings/prototype/vessel_test/gr01/audio.flac
+  sb01: recordings/prototype/vessel_test/sb01/audio.flac
+  mb01: recordings/prototype/vessel_test/mb01/audio.flac
 snapping_shrimp:
   present: [fk01_reef, gr01, reef_moorea_e2b_barrier_slope, reef_eu9_coral_100k]
   absent: [monterey, nrs01_ice, sb01, mb01, arc_glider_sg153_polarfront, arc_greenland_sony_stereo,
@@ -26,7 +27,7 @@ fin_whale:
   present: [monterey]
   absent: *no_whales
 vessel_logs:
-  fk01_reef: {log: ~/Projects/ocean-listening/data/fk01_meta/SanctSound_FK01_01_ships.csv, start: "2019-04-04T11:31:33Z"}
-  gr01: {log: ~/Projects/ocean-listening/data/vessel_test/gr01/ships.csv, meta: ~/Projects/ocean-listening/data/vessel_test/gr01/meta.json}
-  sb01: {log: ~/Projects/ocean-listening/data/vessel_test/sb01/ships.csv, meta: ~/Projects/ocean-listening/data/vessel_test/sb01/meta.json}
-  mb01: {log: ~/Projects/ocean-listening/data/vessel_test/mb01/ships.csv, meta: ~/Projects/ocean-listening/data/vessel_test/mb01/meta.json}
+  fk01_reef: {log: recordings/prototype/fk01_meta/SanctSound_FK01_01_ships.csv, start: "2019-04-04T11:31:33Z"}
+  gr01: {log: recordings/prototype/vessel_test/gr01/ships.csv, meta: recordings/prototype/vessel_test/gr01/meta.json}
+  sb01: {log: recordings/prototype/vessel_test/sb01/ships.csv, meta: recordings/prototype/vessel_test/sb01/meta.json}
+  mb01: {log: recordings/prototype/vessel_test/mb01/ships.csv, meta: recordings/prototype/vessel_test/mb01/meta.json}

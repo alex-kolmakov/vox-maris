@@ -26,6 +26,7 @@ from voxmaris.budget import Budget
 from voxmaris.contracts import Record, Resource, RunStatus, SpanKind
 from voxmaris.errors import AgentStoppedError
 from voxmaris.limits import Limits
+from voxmaris.paths import runs_dir
 from voxmaris.store import RunStore
 from voxmaris.tools.measure_chunk import ChunkStats
 from voxmaris.trace import Tracer, check_trace, read_events
@@ -281,8 +282,8 @@ def main() -> int:
             r["case"]: [r["status"], r["reason"][:90]] for r in rows if r["case"] not in CASES
         },
     }
-    out = Path("runs") / f"eval_local_{sys.argv[1]}.json"
-    out.parent.mkdir(exist_ok=True)
+    out = runs_dir() / f"eval_local_{sys.argv[1]}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"report": report, "rows": rows}, indent=1))
     print(json.dumps(report, indent=1))
     bars = (

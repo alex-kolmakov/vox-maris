@@ -12,6 +12,7 @@ from pathlib import Path
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
+from voxmaris.paths import models_dir, runs_dir
 from voxmaris.provenance import (
     DirtyRepositoryError,
     build_manifest,
@@ -26,14 +27,18 @@ WORKERS = Path(__file__).resolve().parents[2] / "workers"
 _FAILED = {RunStatus.FAILED, RunStatus.STOPPED}
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="voxmaris")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run or resume one recording")
     run.add_argument("source", type=Path)
     run.add_argument("--id", required=True, help="record id; re-using it resumes the run")
-    run.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    run.add_argument(
+        "--runs-dir",
+        type=Path,
+        default=runs_dir(),
+        help="where run folders go; default $VOXMARIS_DATA/runs",
+    )
     run.add_argument("--limits", type=Path, default=None)
     run.add_argument(
         "--agent",
@@ -63,10 +68,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run.add_argument(
         "--ming-dir",
-        default=os.environ.get("VOXMARIS_MING_DIR", ""),
-        help="folder holding Ming-3.0-tts and its Ming-3.0-tts-0.5b weights",
+        default=os.environ.get("VOXMARIS_MING_DIR") or str(models_dir()),
+        help="folder holding Ming-3.0-tts and Ming-3.0-tts-0.5b; default $VOXMARIS_DATA/models",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+    args = build_parser().parse_args(argv)
     record = Record(id=args.id, source_path=str(args.source))
     agent = None
     if args.agent:

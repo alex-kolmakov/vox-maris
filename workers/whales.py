@@ -14,7 +14,10 @@ import soundfile as sf
 import tensorflow as tf
 from scipy import signal
 
-ROOT = os.path.expanduser("~/.cache/kagglehub/models/google/")
+DATA = Path(
+    os.environ.get("VOXMARIS_DATA") or Path(__file__).resolve().parents[2] / "vox-maris-data"
+)
+ROOT = str(DATA / "models/kagglehub/google") + "/"
 HUMPBACK = ROOT + "humpback-whale/tensorFlow2/humpback-whale/1"
 MULTISPECIES = ROOT + "multispecies-whale/tensorFlow2/default/2"
 CHUNK_S = 600

@@ -21,6 +21,7 @@ import soundfile as sf
 import yaml
 
 from voxmaris import detection
+from voxmaris.paths import in_data
 from voxmaris.provenance import file_sha
 from voxmaris.sources import model_runs, registry
 from voxmaris.storyboard import REG, SHRIMP_ID, VESSEL_ID, confirm_runs, find_vessel_passages
@@ -36,16 +37,17 @@ TUNED_ON = "fk01_reef"
 
 
 def expand(value: str) -> Path:
-    return Path(value).expanduser()
+    return in_data(value)
 
 
 def paths(corpus: dict[str, Any]) -> dict[str, Path]:
     longest: dict[str, tuple[float, str]] = {}
-    with expand(corpus["manifest"]).open(newline="") as handle:
+    manifest = expand(corpus["manifest"])
+    with manifest.open(newline="") as handle:
         for row in csv.DictReader(handle):
             duration = float(row["duration_s"] or 0)
             if row["id"] not in longest or duration > longest[row["id"]][0]:
-                longest[row["id"]] = (duration, row["local_path"])
+                longest[row["id"]] = (duration, manifest.parent / row["local_path"])
     found = {name: Path(path) for name, (_, path) in longest.items()}
     found.update({name: expand(path) for name, path in corpus["extra"].items()})
     return found

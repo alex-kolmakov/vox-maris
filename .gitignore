@@ -9,6 +9,8 @@ __pycache__/
 htmlcov/
 dist/
 runs/
+# run outputs, recordings and models live in the data folder (VOXMARIS_DATA), outside the repo
 data/
 *.env
 .env
+.DS_Store

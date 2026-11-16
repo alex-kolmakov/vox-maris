@@ -28,8 +28,8 @@ setup-media:
 	uv pip sync --python workers/.venv/bin/python workers/requirements.lock
 
 # Narration with a Ming voice (the default, US_Emma) runs in the Ming-3.0-tts environment. Point
-# MING_PYTHON at its python; then run with --speech-python and --ming-dir, or set
-# VOXMARIS_SPEECH_PYTHON and VOXMARIS_MING_DIR. This adds the Whisper listen-back check to it.
+# MING_PYTHON at its python; then run with --speech-python (or set VOXMARIS_SPEECH_PYTHON). The
+# Ming code and weights are read from $$VOXMARIS_DATA/models unless --ming-dir says otherwise. This adds the Whisper listen-back check to it.
 setup-ming:
 	test -n "$(MING_PYTHON)" || (echo "set MING_PYTHON=<python of the Ming environment>" && exit 1)
 	uv pip install --python $(MING_PYTHON) mlx-whisper==0.4.3

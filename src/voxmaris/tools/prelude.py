@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
 from voxmaris.errors import PermanentError
+from voxmaris.paths import maps_dir
 
 MAP_URL = "https://naciscdn.org/naturalearth/50m/raster/NE1_50M_SR_W.zip"
 MAP_SHA256 = (  # a public checksum, not a secret
@@ -40,7 +41,7 @@ Image.MAX_IMAGE_PIXELS = None  # the pinned map is 10800 x 5400
 
 
 def map_dir() -> Path:
-    return Path(os.environ.get("VOXMARIS_MAP_DIR", Path.home() / ".cache" / "voxmaris" / "maps"))
+    return Path(os.environ.get("VOXMARIS_MAP_DIR") or maps_dir())
 
 
 def _sha256(path: Path) -> str:
