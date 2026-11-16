@@ -43,7 +43,6 @@ BETWEEN_CLIPS_S = 1.2  # two sounds played back to back blur into one
 GAP_AFTER_CLIP_S = 1.5  # let a sound land before talking over the quiet after it
 BED_DB = -38.0
 FADE_S = 0.3
-GAME_THINK_S = 3.0
 CLIP_VIEW_PAD_S = 1.0
 LOW_SOUND_HZ = 250.0
 LOW_RATE = 1000
@@ -117,7 +116,6 @@ def _fade(z: Audio, seconds: float) -> Audio:
     return z
 
 
-GAME_ENVELOPE_BINS = 400
 WIPE_DIM = 0.7  # the picture shows faintly while the narrator talks, then lights up as it plays
 
 
@@ -142,11 +140,6 @@ def _caption_on(path: Path, caption: str) -> None:
     draw.rectangle((x - 18, y - 14, x + width + 18, y + height + 18), fill=(0, 0, 0))
     draw.text((x, y), caption, font=font, fill=(232, 238, 245))
     image.save(path)
-
-
-def _elapsed(seconds: float) -> str:
-    total = int(seconds)
-    return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
 def _window(rate: int, seconds: float) -> int:
@@ -395,16 +388,6 @@ class Studio:
             "-threads", "1", "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), str(out),
         )  # fmt: skip
         return total
-
-    # ---- beats ----
-    def _clip_figure(self, clip: dict[str, float], marks: tuple[float, ...] = ()) -> Any:
-        def draw(figure: Figure) -> Axes:
-            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
-            self._picture(ax, clip)
-            self._ribbon(figure, marks or (clip["t0"],))
-            return ax
-
-        return draw
 
     # ---- the teaser's beats ----
     def _prelude(self, item: dict[str, Any]) -> float:

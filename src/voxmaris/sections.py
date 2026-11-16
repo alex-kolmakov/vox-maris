@@ -198,26 +198,3 @@ class SectionStats:
     clicks_per_min: float
     trend_db: float
     swing_db: float
-
-
-def section_stats(minutes: Minutes, found: list[Section]) -> list[SectionStats]:
-    centres = tuple(float(n.split(":")[1]) for n in minutes.names[:BAND_COUNT])
-    results: list[SectionStats] = []
-    for section in found:
-        keep = (minutes.starts >= section.start_s) & (minutes.starts < section.end_s)
-        part = minutes.features[keep]
-        overall = part[:, :BAND_COUNT].mean(axis=1)
-        third = max(1, len(overall) // 3)
-        low, higher, clicks = np.expm1(part[:, BAND_COUNT:].mean(axis=0))
-        results.append(
-            SectionStats(
-                centres_hz=centres,
-                band_db=tuple(float(v) for v in part[:, :BAND_COUNT].mean(axis=0)),
-                low_per_min=float(low),
-                higher_per_min=float(higher),
-                clicks_per_min=float(clicks),
-                trend_db=float(overall[-third:].mean() - overall[:third].mean()),
-                swing_db=float(overall.std()),
-            )
-        )
-    return results

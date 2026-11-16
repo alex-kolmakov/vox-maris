@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -85,7 +84,3 @@ def build_manifest(
         },
         "model_revisions": {key: _snapshot(folder) for key, folder in _HF_MODELS.items()},
     }
-
-
-def write_manifest(path: Path, manifest: dict[str, Any]) -> None:
-    path.write_text(json.dumps(manifest, indent=1, sort_keys=True))

@@ -12,10 +12,6 @@ from voxmaris.storyboard import SHRIMP, VESSEL
 from voxmaris.teaser import build_teaser, build_teaser_facts, template_script
 
 ONE = [Section(1, 0.0, 1200.0, 100.0, (Difference("clicks", 1.0),), 1.0)]
-TWO = [
-    Section(1, 0.0, 600.0, 100.0, (Difference("clicks", 1.0),), 1.0),
-    Section(2, 600.0, 1200.0, 700.0, (Difference("clicks", 1.0),), 2.0),
-]
 CALL = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_frames": 1.0}
 MONTEREY = {"place": "Smooth Ridge, Monterey Bay", "lat": 36.71, "lon": -122.19, "depth_m": 900}
 

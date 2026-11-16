@@ -34,7 +34,6 @@ from voxmaris.workflow import AgentConfig, run_recording
 
 PROFILE = load_profile("local")
 PLAN = {"action": "analyse", "reason": "The problems are minor."}
-Step = dict[str, Any] | ModelResponse | Exception
 
 
 def usage() -> RequestUsage:
