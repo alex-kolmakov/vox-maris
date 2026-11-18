@@ -139,6 +139,7 @@ def test_a_shared_folder_holds_the_best_of_each_group_and_says_it_is_partial(
     assert len(data["sounds"]) == 4 and data["capped"] is True  # one per group
     assert "a test bay" in page.read_text() and "1 May 2020" in page.read_text()
     assert "at least 7" in page.read_text() and "{{" not in page.read_text()
+    assert "Keyboard shortcuts" in page.read_text() and "How this works" in page.read_text()
     assert (out / "game.js").is_file() and (out / "overview.png").is_file()
     assert (out / "video.mp4").is_file()
     clips = sorted(p.name for p in (out / "clips").iterdir())
