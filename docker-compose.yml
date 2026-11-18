@@ -1,0 +1,22 @@
+# The marks database for the listening page: a local Postgres, reachable from this machine only.
+# Start it with `docker compose up -d marks-db`; its data lives in the `marks-data` volume.
+services:
+  marks-db:
+    image: postgres:16
+    container_name: voxmaris-marks-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: voxmaris
+      POSTGRES_PASSWORD: voxmaris  # pragma: allowlist secret (local development only, 127.0.0.1)
+      POSTGRES_DB: voxmaris
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - marks-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voxmaris"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  marks-data:

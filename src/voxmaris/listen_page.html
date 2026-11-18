@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{title}}: listen</title>
+<style>
+:root{--bg:#0b1320;--panel:#121c2e;--text:#e8eef5;--muted:#8fa3b8;--accent:#00e5ff;--line:#26364d;--ok:#7be495}
+@media (prefers-color-scheme: light){:root{--bg:#f4f7fb;--panel:#fff;--text:#14202f;--muted:#5a6b80;--accent:#0077a8;--line:#d5dde8;--ok:#1d8a4a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:0 16px 80px}
+h1{font-size:28px;margin:20px 0 4px}h2{margin:0;font-size:19px;color:var(--accent)}
+.sub{color:var(--muted);margin:0 0 20px}.sub b{color:var(--text)}
+img,video{width:100%;border-radius:10px;display:block}
+.hud{position:sticky;top:0;z-index:5;display:flex;gap:16px;align-items:center;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;margin:0 -16px}
+.ring{position:relative;width:84px;height:84px;flex:none}.ring svg{transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:8}.ring .track{stroke:var(--line)}.ring .fill{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .5s ease}
+.ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:17px}
+.stats{flex:1;min-width:0}.stats strong{display:block;font-size:18px}.stats span{color:var(--muted);font-size:14px;display:block}
+.next{height:6px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden}.next i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+button{background:var(--accent);color:#04121c;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer}
+button.quiet{background:transparent;color:var(--muted);border:1px solid var(--line)}button:disabled{opacity:.4;cursor:not-allowed}
+.banner{display:none;border-radius:12px;padding:14px 16px;margin:16px 0;font-weight:600;background:var(--accent);color:#04121c}.banner.on{display:block}
+.group{margin:34px 0 0}.ghead{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.ghead .gc{color:var(--muted);font-size:14px}
+.ghint{color:var(--muted);font-size:13px;margin:0 0 6px}.gbar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-bottom:12px}.gbar i{display:block;height:100%;width:0;background:var(--ok);transition:width .4s}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;transition:opacity .25s,transform .25s}
+.card.leaving{opacity:0;transform:scale(.96)}.card img{min-height:120px;background:var(--line)}
+.meta{font-size:14px;color:var(--muted);margin:8px 0}.meta span{margin-left:8px}.meta em{display:block}
+audio{width:100%}select{margin-left:6px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}
+label{display:block;margin-top:8px;font-size:14px}
+textarea{width:100%;margin-top:8px;min-height:54px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;font-size:14px;resize:vertical}
+.acts{display:flex;gap:8px;margin-top:8px}.hint{color:var(--muted);font-size:12px;margin-top:6px}
+.empty{color:var(--ok);font-weight:600;padding:8px 0}
+details{margin-top:8px}summary{cursor:pointer;color:var(--muted);font-size:14px}
+.tray{list-style:none;margin:8px 0 0;padding:0}.tray li{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:14px}
+.tray .what{flex:1;min-width:0}.tray .what small{display:block;color:var(--muted)}
+.guess{margin-top:8px;font-size:14px;color:var(--accent)}
+.who{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);align-items:flex-end}.who input{width:120px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit;font-size:13px}
+.who a{color:var(--accent)}.where{font-size:12px}.where.bad{color:#ff8a8a}
+.sure{display:flex;gap:0;margin-top:8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px}.sure button{flex:1;background:transparent;color:var(--muted);border-radius:0;padding:5px 4px;font-weight:500}.sure button.on{background:var(--accent);color:#04121c;font-weight:700}
+.legend{font-size:12px;color:var(--muted);margin-top:4px}.legend i{display:inline-block;width:18px;border-top:2px dashed var(--accent);vertical-align:middle;margin-right:4px}
+.pop{position:fixed;left:50%;bottom:28px;transform:translateX(-50%) translateY(20px);background:var(--accent);color:#04121c;padding:8px 16px;border-radius:20px;font-weight:700;opacity:0;pointer-events:none;transition:all .3s}.pop.on{opacity:1;transform:translateX(-50%)}
+</style></head><body><main>
+<div class="hud"><div class="ring"><svg width="84" height="84" viewBox="0 0 84 84"><circle class="track" cx="42" cy="42" r="34"/><circle class="fill" id="fill" cx="42" cy="42" r="34" stroke-dasharray="213.6" stroke-dashoffset="213.6"/></svg><b id="pct">0%</b></div>
+<div class="stats"><strong id="level">Just listening</strong><span id="count"></span><span id="left"></span><div class="next"><i id="nextbar"></i></div></div>
+<div class="who"><label>Annotator <input id="who" maxlength="40" placeholder="me" autocomplete="off"></label><span class="where" id="where"></span><a id="export" href="#"></a></div></div>
+<h1>{{title}}</h1>
+<p class="sub">{{facts}} · <b>{{found}}</b> separate sounds found. The best of each type come first. Listen, say what you think it is, and the next best sound takes its place. Your score is the share of the recording you have identified. The dashed box on each picture is what the detector selected; say if it cuts a sound short or holds several, or if it holds no sound at all.</p>
+<div class="banner" id="banner"></div>
+{{video}}
+<h2 style="margin-top:24px">The whole recording</h2>
+<img src="overview.png" alt="The whole recording as a spectrogram">
+<div id="groups"></div>
+</main>
+<div class="pop" id="pop"></div>
+<script src="data.js"></script>
+<script src="game.js"></script>
+<script>
+const CHOICES = ["Whale", "Fish", "Ship or boat", "Snapping shrimp or crackle", "Ice", "Rain or wind", "Other"];
+const SURE = [["sure", "Sure"], ["probable", "Probably"], ["guess", "A guess"]];
+const FLAGS = [["", "The box fits the sound"], ["cuts", "The box cuts the sound short"], ["several", "The box holds several sounds"]];
+const C = 2 * Math.PI * 34, $ = (id) => document.getElementById(id);
+const who = () => ($("who").value.trim() || "me").slice(0, 40);
+let marks = {}, db = false;
+const localKey = () => "voxmaris:" + DATA.run + ":" + who();
+const info = {}, order = DATA.groups.map(() => []);
+DATA.sounds.forEach((s) => { info[s[0]] = { id: s[0], g: s[1], t0: s[2], t1: s[3], flo: s[4], fhi: s[5], f5: s[6], f50: s[7], f95: s[8] }; order[s[1]].push(s[0]); });
+const hz = (v) => Math.round(v).toLocaleString() + " Hz";
+const clock = (t) => { t = Math.floor(t); return Math.floor(t / 3600) + ":" + String(Math.floor(t % 3600 / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); kids.forEach((k) => e.append(k)); return e; };
+function pop(text) { const p = $("pop"); p.textContent = text; p.classList.add("on"); clearTimeout(pop.t); pop.t = setTimeout(() => p.classList.remove("on"), 1400); }
+function where(text, bad) { const w = $("where"); w.textContent = text; w.classList.toggle("bad", !!bad); }
+
+// Marks live in the database when the page is served with one, else in this browser.
+function saveLocal() { try { localStorage.setItem(localKey(), JSON.stringify(marks)); } catch (e) {} }
+async function send(id, mark) {
+  if (mark) marks[id] = mark; else delete marks[id];
+  render();
+  if (!db) { saveLocal(); return; }
+  where("Saving…");
+  try {
+    const r = mark ? await fetch("/api/marks/" + id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...mark, annotator: who() }) })
+                   : await fetch("/api/marks/" + id + "?annotator=" + encodeURIComponent(who()), { method: "DELETE" });
+    if (!r.ok) throw new Error(r.status);
+    where("Saved to the database");
+  } catch (e) { where("Not saved: " + e.message + ". Is the server still running?", true); }
+}
+async function load() {
+  marks = {};
+  try {
+    const r = await fetch("/api/marks?annotator=" + encodeURIComponent(who()));
+    if (r.ok) { marks = (await r.json()).marks; db = true; }
+  } catch (e) {}
+  if (!db) { try { marks = JSON.parse(localStorage.getItem(localKey()) || "{}"); } catch (e) {} }
+  where(db ? "Saved to the database" : "Saved in this browser only");
+  $("export").textContent = db ? "Download selection table" : "Download marks (CSV)";
+  $("export").href = db ? "/api/selections.txt?annotator=" + encodeURIComponent(who()) : "#";
+  Object.values(sections).forEach((s) => { Object.values(s.cards).forEach((c) => c.remove()); s.cards = {}; });
+  render();
+}
+
+const sections = DATA.groups.map((g, i) => {
+  const grid = el("div", { className: "grid" }), tray = el("ul", { className: "tray" });
+  const head = el("div", { className: "ghead" }, el("h2", { textContent: g.title }), el("span", { className: "gc" }));
+  const bar = el("div", { className: "gbar" }, el("i")), none = el("div", { className: "empty" });
+  const sec = el("section", { className: "group" }, head, el("p", { className: "ghint", textContent: g.hint }), bar, grid, none,
+    el("details", {}, el("summary"), tray));
+  $("groups").append(sec);
+  return { sec, grid, tray, head, bar, none, summary: sec.querySelector("summary"), cards: {} };
+});
+
+// Where the sound sits: the measured pitch when there is one. The detector's box only says where it looked.
+function pitchLine(s) {
+  if (s.f50 == null) return `${hz(s.flo)} to ${hz(s.fhi)} (the detector's box)`;
+  return `pitch about ${hz(s.f50)}, most of it ${hz(s.f5)} to ${hz(s.f95)}`;
+}
+
+function makeCard(id) {
+  const s = info[id], slow = s.fhi < DATA.low_hz ? `<em>played ${DATA.speed_up} times faster so it can be heard</em>` : "";
+  const label = el("select", {}, el("option", { value: "", textContent: "choose" }), ...CHOICES.map((c) => el("option", { textContent: c })));
+  const note = el("textarea", { placeholder: "Describe what you hear (needed for Other)", rows: 2 });
+  const flag = el("select", {}, ...FLAGS.map(([v, t]) => el("option", { value: v, textContent: t })));
+  let sure = "probable";
+  const sureRow = el("div", { className: "sure" }), pick = () => [...sureRow.children].forEach((b) => b.classList.toggle("on", b.dataset.v === sure));
+  SURE.forEach(([v, t]) => { const b = el("button", { type: "button", textContent: t }); b.dataset.v = v; b.onclick = () => { sure = v; pick(); }; sureRow.append(b); });
+  pick();
+  const go = el("button", { textContent: "Identify ✓", disabled: true });
+  const skip = el("button", { className: "quiet", textContent: "Not sure, next" });
+  const noise = el("button", { className: "quiet", textContent: "Not a sound", title: "The box holds noise, not a sound. It leaves the score's total." });
+  const check = () => { go.disabled = !canIdentify(label.value, note.value); };
+  label.onchange = note.oninput = check;
+  const mark = (state, extra = {}) => ({ state, label: "", certainty: "", flag: flag.value, note: note.value, ...extra });
+  go.onclick = () => { pop("+1 identified"); send(id, mark("done", { label: label.value, certainty: sure })); };
+  skip.onclick = () => send(id, mark("skip"));
+  noise.onclick = () => send(id, mark("noise"));
+  return el("article", { className: "card" },
+    el("img", { src: `clips/${id}.jpg`, alt: "Spectrogram of sound " + id, loading: "lazy" }),
+    Object.assign(el("div", { className: "legend" }), { innerHTML: "<i></i>the detector's selection" }),
+    Object.assign(el("div", { className: "meta" }), { innerHTML: `<strong>#${id}</strong> ${clock(s.t0)} into the recording, ${(s.t1 - s.t0).toFixed(1)} s<span>${pitchLine(s)}</span>${slow}` }),
+    el("audio", { controls: true, preload: "none", src: `clips/${id}.m4a` }),
+    el("label", {}, "What is it? ", label), sureRow, note,
+    el("label", {}, "Selection: ", flag),
+    el("div", { className: "acts" }, go, skip, noise));
+}
+
+const SAYS = { done: (m) => m.label + (m.certainty ? ` (${m.certainty})` : ""), skip: () => "skipped", noise: () => "not a sound" };
+function renderGroup(i) {
+  const sec = sections[i], ids = order[i], marksOf = ids.reduce((m, id) => (m[id] = marks[id], m), {});
+  const want = deck(ids, marksOf), c = counts(ids, marksOf), g = DATA.groups[i];
+  Object.keys(sec.cards).forEach((id) => { if (!want.includes(+id)) { const c2 = sec.cards[id]; delete sec.cards[id]; c2.classList.add("leaving"); setTimeout(() => c2.remove(), 260); } });
+  want.forEach((id) => { if (!sec.cards[id]) { sec.cards[id] = makeCard(id); sec.grid.append(sec.cards[id]); } });
+  const real = g.total - c.noise;
+  sec.head.querySelector(".gc").textContent = `${c.done} of ${real.toLocaleString()} identified`;
+  sec.bar.firstChild.style.width = (real ? 100 * c.done / real : 0) + "%";
+  const more = g.total - ids.length;
+  sec.none.textContent = want.length ? "" : (more > 0 ? `Everything on this page for this type is done. ${more.toLocaleString()} more are in the recording.` : "No unidentified sounds left in this group.");
+  sec.summary.textContent = `Identified ${c.done} · skipped ${c.skip} · not a sound ${c.noise}`;
+  sec.tray.replaceChildren(...ids.filter((id) => state(marks[id]) !== "open").map((id) => {
+    const m = marks[id], undo = el("button", { className: "quiet", textContent: "Undo" });
+    undo.onclick = () => send(id, null);
+    return el("li", {}, el("div", { className: "what" }, Object.assign(el("span"), { textContent: `#${id} ${SAYS[state(m)](m)}` }), el("small", { textContent: [m.flag && FLAGS.find((f) => f[0] === m.flag)[1], m.note].filter(Boolean).join(" · ") })),
+      el("audio", { controls: true, preload: "none", src: `clips/${id}.m4a`, style: "height:30px;width:170px" }), undo);
+  }));
+}
+
+function render() {
+  DATA.groups.forEach((_, i) => renderGroup(i));
+  const all = DATA.sounds.map((s) => s[0]), c = counts(all, marks), sh = share(c.done, DATA.total, c.noise), lv = nextLevel(c.done);
+  $("pct").textContent = sh.text; $("fill").style.strokeDashoffset = C * (1 - Math.min(sh.value, 100) / 100);
+  $("level").textContent = level(c.done);
+  $("count").textContent = `${c.done.toLocaleString()} of ${(DATA.total - c.noise).toLocaleString()}${DATA.capped ? "+" : ""} found sounds identified`;
+  $("left").textContent = `${c.open.toLocaleString()} waiting${DATA.partial ? " on this page" : ""} · ${c.skip} skipped · ${c.noise} not sounds`;
+  $("nextbar").style.width = lv ? (100 * c.done / lv.at) + "%" : "100%";
+  const f = finished(all, marks), b = $("banner");
+  b.classList.toggle("on", f.none_left);
+  if (f.none_left) {
+    b.textContent = DATA.partial
+      ? `Every sound on this page is identified or skipped. ${(DATA.total - all.length).toLocaleString()} more are in the recording; open the full version to continue.`
+      : f.skipped ? `No unidentified sounds left to review. ${f.skipped} skipped: open a group's list to revisit them.`
+        : `Every sound found in this recording is identified${DATA.capped ? " (the detector stopped counting there, so there may be more)" : ""}. Nicely done.`;
+  }
+}
+try { $("who").value = localStorage.getItem("voxmaris:annotator") || ""; } catch (e) {}
+$("who").onchange = () => { try { localStorage.setItem("voxmaris:annotator", $("who").value.trim()); } catch (e) {} load(); };
+$("export").onclick = (e) => {
+  if (db) return;
+  e.preventDefault();
+  const rows = [csvRow(["sound", "begin_s", "end_s", "low_hz", "high_hz", "median_hz", "type", "status", "label", "certainty", "box", "description"])];
+  DATA.sounds.forEach((s) => { const m = marks[s[0]]; if (m && state(m) !== "open") rows.push(csvRow([s[0], s[2], s[3], s[4], s[5], s[7] ?? "", DATA.groups[s[1]].title, state(m), m.label || "", m.certainty || "", m.flag || "", m.note || ""])); });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })); a.download = "marks.csv"; a.click();
+};
+load();
+</script></body></html>

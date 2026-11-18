@@ -53,11 +53,23 @@ make setup-media   # the workers' environment (workers/.venv) for narration and 
 
 Python 3.12. `voxmaris run --video` requires the repository to be committed, so a video can be traced to the code that made it.
 
+### Listening page
+
+`python -m voxmaris.tools.listen_page serve runs/<id> <out_dir>` opens a page for a finished run on `127.0.0.1` only. It offers every sound the detector found, best first and grouped by type (what the detector named, then clear sounds and short bursts by pitch). Identify a sound (or skip it) and the next best one of its group takes its place; the ring shows the share of the recording's real sounds you have identified, and the page says when none are left. Pictures and clips are rendered when the page asks for them. `build` writes a shareable folder with the best sounds of each group instead, and says so when it holds only part of the recording.
+
+How a sound is marked follows bioacoustics annotation practice (Raven selection tables): each picture shows the detector's selection as a dashed box; pitch is the measured median and 5–95% band of the sound's energy (Cortopassi 2006), not the box edges, and it decides the pitch group; each answer carries a certainty (sure, probably, a guess) and an optional note ("Other" needs one); the listener can say the box cuts the sound short or holds several; and "Not a sound" takes a box that holds only noise out of the score's total. "Not sure" is a skip and does not count.
+
+Marks go to Postgres, so nothing has to be exported: `docker compose up -d marks-db` starts a local one (port 5433, `127.0.0.1` only, data in a Docker volume), and `serve` finds it (`VOXMARIS_MARKS_DSN` or `--dsn` to point elsewhere, `--dsn off` to skip it). The table is keyed by run, annotator and the sound's own box, so marks survive a rebuilt page and several people can mark the same recording. Without the database the page keeps marks in the browser. "Download selection table" gives a Raven-style tab-separated file at any time.
+
+### AI dive opening (optional)
+
+`voxmaris run --video --meta place.json --dive` opens the video with a dive: one continuous clip: Earth, the place, down through the surface, then looking up while sinking. The language model writes the one-shot prompt from the coordinates (`dive_prompt.json`, hashed in the run manifest); `models.yaml` pins the video profiles, their price and licence note. The default, `still`, costs nothing: a placeholder image that shows the prompt for review, so the whole opening (narration, overlays, depth readout, sound) can be checked without credits. `--dive omni` asks Gemini Omni for real footage; a new provider (for example Wan on Nebius) is one entry in `BACKENDS`. The narrator only says where; the place card, depth readout and a disclosure tag ("AI-generated footage" for real footage) are drawn over the clip, and the recording's own sound comes in at the surface. There are no fades or cuts in the opening. Omni needs `VOXMARIS_VIDEO_KEY` (or `VOXMARIS_VIDEO_KEY_FILE`), never passed on the command line or stored in a run. `--dive-footage clip.mp4` reuses a clip you already have at no cost. If the footage cannot be made, the video falls back to the map zoom and says so in its warnings.
+
 ## evals, scripts, workers
 
 - `evals/`: measurements that need real recordings or a model, kept out of pre-commit. `sources.py` scores every source detector against `corpus.yaml` and writes `evidence/sources.json` (`make eval-sources`); `any_file.py` runs the pipeline on one file from each recording in a manifest; `local_agent.py` runs the triage agent against a local model (`make eval-local`).
 - `scripts/`: `planted_bugs.py` plants known bugs in a throwaway copy and checks that the fast tests catch each one (part of `make gate`).
-- `workers/`: code that runs in its own environment, outside mypy and outside the core: `narrate.py` (speech, checked by listening back with Whisper), `whales.py` (Google whale models), and `wan/` (an unfinished prototype for an AI-generated intro; not called by the pipeline).
+- `workers/`: code that runs in its own environment, outside mypy and outside the core: `narrate.py` (speech, checked by listening back with Whisper), `whales.py` (Google whale models), and `wan/` (an old local-Wan prototype for the intro, superseded by the AI dive below; not called by the pipeline).
 
 ## Layout: code and data
 
