@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from importlib import resources
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt
@@ -32,6 +32,7 @@ class _ProfileFile(BaseModel):
 
     version: Literal[1]
     profiles: dict[str, ModelProfile]
+    video: dict[str, Any] = {}  # read by voxmaris.videoprofile
 
 
 def load_profile(name: str) -> ModelProfile:

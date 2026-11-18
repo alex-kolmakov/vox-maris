@@ -14,3 +14,7 @@ data/
 *.env
 .env
 .DS_Store
+
+# credentials
+*.key
+nebius-key.txt

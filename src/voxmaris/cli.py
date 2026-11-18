@@ -20,7 +20,9 @@ from voxmaris.provenance import (
     require_committed,
 )
 from voxmaris.teaser import read_meta
-from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
+from voxmaris.tools.dive import Dive, FileBackend, backend_for
+from voxmaris.videoprofile import load_video_profile
+from voxmaris.workflow import AgentConfig, MediaConfig, ToolSet, run_recording
 
 WORKERS = Path(__file__).resolve().parents[2] / "workers"
 
@@ -59,6 +61,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="optional JSON: place, lat, lon, depth_m, date, note; shown and said as given",
+    )
+    run.add_argument(
+        "--dive",
+        nargs="?",
+        const="still",
+        default=None,
+        metavar="PROFILE",
+        help="open the video with a dive from this video profile in models.yaml (default still: "
+        "a free placeholder image showing the prompt; omni makes real footage, costs money and "
+        "needs VOXMARIS_VIDEO_KEY or VOXMARIS_VIDEO_KEY_FILE); needs --meta with lat and lon",
+    )
+    run.add_argument(
+        "--dive-footage",
+        type=Path,
+        default=None,
+        help="reuse an existing dive mp4 instead of asking the video model for one",
     )
     run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
     run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
@@ -99,6 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "agent": args.agent,
             "script_from": args.script_from,
             "meta": meta,
+            "dive": args.dive,
         }
         manifest = build_manifest(repo, commit, settings, Path(__file__).resolve().parent)
         if agent is not None:
@@ -115,9 +134,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             script_from=args.script_from or "",
             page_url=args.page_url,
             manifest=manifest,
+            dive=load_video_profile(args.dive) if args.dive else None,
         )
+    tools = None
+    if media is not None and media.dive is not None:
+        chosen = (
+            FileBackend(str(args.dive_footage))
+            if args.dive_footage
+            else backend_for(media.dive.provider, media.dive.request_timeout_s)
+        )
+        tools = ToolSet(dive=Dive(chosen))
     summary = run_recording(
-        record, args.runs_dir, limits=Limits.load(args.limits), agent=agent, media=media
-    )
+        record, args.runs_dir, limits=Limits.load(args.limits), agent=agent, media=media,
+        tools=tools,
+    )  # fmt: skip
     sys.stdout.write(summary.model_dump_json(indent=2) + "\n")
     return 1 if summary.status in _FAILED else 0

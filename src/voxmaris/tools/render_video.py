@@ -30,7 +30,8 @@ from scipy import signal
 from voxmaris.contracts import SourceRef
 from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
-from voxmaris.tools import prelude
+from voxmaris.tools import overlays, prelude
+from voxmaris.tools.dive import DiveOutput
 from voxmaris.tools.narrate import NarrateOutput
 
 Audio = NDArray[np.float64]
@@ -39,11 +40,20 @@ WIDTH, HEIGHT = 1920, 1080
 PRELUDE_FPS = 15
 PRELUDE_MIN_S = 8.0
 PRELUDE_VOICE_AT = 0.8
+DIVE_FPS = 30
+DIVE_AFTER_S = 6.0  # under the surface, with the recording and the depth readout
+DIVE_LEAD_S = 0.5  # the voice is done this long before the camera goes under
+DIVE_MAX_STRETCH = 2.5  # how far the approach may be slowed so the voice fits inside it
+DIVE_ABOVE_DB = -12.0  # the bed above the surface, relative to the bed
+DIVE_UNDER_DB = 4.0  # and under it: the recording itself, a little louder than the bed
+DIVE_ENTRY_RAMP_S = 0.4
+DIVE_CARD_IN_S = (0.6, 1.4)
+DIVE_DEPTH_LEAD_S = 0.3
 AUDIO_RATE = 48000
 LEAD_S = 1.5  # silence between the voice and the sound it introduces
 BETWEEN_CLIPS_S = 1.2  # two sounds played back to back blur into one
 GAP_AFTER_CLIP_S = 1.5  # let a sound land before talking over the quiet after it
-BED_DB = -38.0
+BED_DB = -26.0  # the recording's own ambience under everything, audible but below the voice
 FADE_S = 0.3
 CLIP_VIEW_PAD_S = 1.0
 LOW_SOUND_HZ = 250.0
@@ -105,6 +115,7 @@ class RenderInput(BaseModel):
     soundscape: str
     narration: NarrateOutput
     page_url: str = ""
+    dive: DiveOutput | None = None  # AI footage for the prelude; absent means the map zoom
 
 
 class VideoReport(BaseModel):
@@ -195,6 +206,28 @@ def _play_in_turn(sounds: list[Audio], first_at: float) -> list[float]:
     return out
 
 
+def _smooth(x: float) -> float:
+    return float(0.5 - 0.5 * np.cos(np.pi * min(max(x, 0.0), 1.0)))
+
+
+def _ramp(at: float, start: float, end: float) -> float:
+    """0 before `start`, 1 after `end`, smooth in between."""
+    return _smooth((at - start) / max(end - start, 1e-9))
+
+
+def _retime(src_s: float, breach_src: float, breach: float, total: float) -> str:
+    """Slow the approach so the surface is crossed at `breach`, and fill the rest after it."""
+    pre = breach / breach_src
+    post = (total - breach) / max(src_s - breach_src, 1e-6)
+    return (
+        f"[0:v]split[a][b];"
+        f"[a]trim=0:{breach_src},setpts=(PTS-STARTPTS)*{pre:.5f}[pre];"
+        f"[b]trim={breach_src},setpts=(PTS-STARTPTS)*{post:.5f}[post];"
+        f"[pre][post]concat=n=2:v=1:a=0,minterpolate=fps={DIVE_FPS}:mi_mode=blend,"
+        f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT}[v]"
+    )
+
+
 def _window(rate: int, seconds: float) -> int:
     return max(256, int(2 ** round(np.log2(rate * seconds))))
 
@@ -209,6 +242,7 @@ class Studio:
         shutil.rmtree(self.frames_dir, ignore_errors=True)
         self.frames_dir.mkdir()
         self.stills: list[float] = []
+        self.clock = 0.0  # where the current segment starts in the video, for the shared bed
         self.voice_seconds = 0.0
         self.words = 0
         self.plan = json.loads((artifacts / inp.plan).read_text())
@@ -366,9 +400,12 @@ class Studio:
 
     # ---- assembling one segment ----
     def _bed(self, total: float) -> Audio:
+        """The ambience for the next `total` seconds, carried on from where the last segment left
+        off, so it plays without a restart or a gap from one segment to the next."""
         needed = int(total * AUDIO_RATE)
-        repeats = int(needed / max(len(self.bed), 1)) + 1
-        return np.tile(self.bed, repeats)[:needed]
+        start = int(self.clock * AUDIO_RATE) % max(len(self.bed), 1)
+        repeats = int((start + needed) / max(len(self.bed), 1)) + 1
+        return np.tile(self.bed, repeats)[start : start + needed]
 
     def _narration(self, sid: str) -> Voice:
         """The narrator's line for a segment, counted towards the review's pace and share."""
@@ -478,6 +515,8 @@ class Studio:
     # ---- the teaser's beats ----
     def _prelude(self, item: dict[str, Any]) -> float:
         """From space to the place, then down to the hydrophone, under the spoken context."""
+        if self.inp.dive is not None:
+            return self._dive_prelude(item, self.inp.dive)
         sid = item["id"]
         voice = self._narration(sid)
         total = max(PRELUDE_MIN_S, PRELUDE_VOICE_AT + voice.seconds + 1.0)
@@ -501,6 +540,66 @@ class Studio:
             *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
         )  # fmt: skip
         return total
+
+    # ---- the AI dive: one continuous clip, no fades or cuts into or out of it ----
+    def _dive_prelude(self, item: dict[str, Any], dive: DiveOutput) -> float:
+        """Where we are, said while the camera closes in; then the surface, the recording's own
+        sound, and the depth on screen. The voice is done before the camera goes under."""
+        sid = item["id"]
+        meta = self.plan.get("meta", {})
+        zones = [(float(z["bottom_m"]), str(z["name"])) for z in self.plan.get("zones", [])]
+        voice = self._narration(sid)
+        wanted = PRELUDE_VOICE_AT + voice.seconds + DIVE_LEAD_S
+        breach = min(max(wanted, dive.breach_s), dive.breach_s * DIVE_MAX_STRETCH)
+        total = breach + DIVE_AFTER_S
+        graph = _retime(dive.seconds, dive.breach_s, breach, total)
+        _ffmpeg(
+            "-i", str(self.artifacts / dive.reference), "-filter_complex", graph, "-map", "[v]",
+            "-t", f"{total:.3f}", str(self.frames_dir / f"{sid}_%04d.png"),
+        )  # fmt: skip
+        depth_m = float(meta["depth_m"]) if "depth_m" in meta else 0.0
+        for index, path in enumerate(sorted(self.frames_dir.glob(f"{sid}_*.png"))):
+            at = index / DIVE_FPS
+            image = Image.open(path).convert("RGB")
+            card = _ramp(at, *DIVE_CARD_IN_S) * (1 - _ramp(at, breach - 0.9, breach - 0.3))
+            if card > 0:
+                image = overlays.place_card(image, meta, card).convert("RGB")
+            under = at - breach - DIVE_DEPTH_LEAD_S
+            if depth_m and under > 0:
+                now = depth_m * _smooth(under / (total - breach - DIVE_DEPTH_LEAD_S - 0.5))
+                image = overlays.depth_readout(
+                    image, now, depth_m, zones, _ramp(under, 0.0, 0.6)
+                ).convert("RGB")
+            overlays.disclosure_tag(image, dive.tag).convert("RGB").save(path)
+        wave = self.frames_dir / f"{sid}.wav"
+        sf.write(
+            wave,
+            np.clip(self._dive_audio(voice, breach, total), -1, 1).astype(np.float32),
+            AUDIO_RATE,
+        )
+        _ffmpeg(
+            "-framerate", str(DIVE_FPS), "-i", str(self.frames_dir / f"{sid}_%04d.png"),
+            "-i", str(wave), "-vf", "format=yuv420p", "-t", f"{total:.3f}",
+            *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
+        )  # fmt: skip
+        return total
+
+    def _dive_audio(self, voice: Voice, breach: float, total: float) -> Audio:
+        """A quiet sea above the surface, the recording itself right after the crossing."""
+        t = np.arange(int(total * AUDIO_RATE)) / AUDIO_RATE
+        entry = np.clip((t - (breach - 0.1)) / DIVE_ENTRY_RAMP_S, 0.0, 1.0)
+        above = self._bed(total)
+        mix = (
+            above * 10 ** (DIVE_ABOVE_DB / 20) * (1 - entry)
+            + above * 10 ** (DIVE_UNDER_DB / 20) * entry
+        )
+        if voice.seconds:
+            i = int(PRELUDE_VOICE_AT * AUDIO_RATE)
+            mix[i : i + len(voice.speech)] += voice.speech[: max(0, len(mix) - i)] * 0.9
+        edge = int(0.05 * AUDIO_RATE)  # only enough to avoid a click; no audible fade
+        mix[:edge] *= np.linspace(0, 1, edge)
+        mix[-edge:] *= np.linspace(1, 0, edge)
+        return mix
 
     def _intro(self, item: dict[str, Any]) -> float:
         """The busiest seconds play over the whole recording; then the voice says what it is."""
@@ -637,6 +736,7 @@ class Studio:
         paths: list[Path] = []
         for item in self.plan["segments"]:
             starts[item["id"]] = elapsed
+            self.clock = elapsed
             elapsed += handlers[item["kind"]](item)
             paths.append(self.frames_dir / f"{item['id']}.mp4")
         chapters = [(c["title"], starts[c["segment"]]) for c in self.plan["chapters"]]
@@ -813,7 +913,7 @@ def check_video(path: Path, expected_s: float, segments: int, reference: str) ->
 
 class RenderVideo(Tool[RenderInput, VideoReport]):
     name = "render_video"
-    version = "14"
+    version = "16"
     input_model = RenderInput
     output_model = VideoReport
     timeout_s = 7200.0

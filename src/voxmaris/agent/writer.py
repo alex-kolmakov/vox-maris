@@ -25,7 +25,7 @@ from voxmaris.storyboard import script_issues
 from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "23"
+PROMPT_VERSION = "24"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -41,9 +41,10 @@ How to write:
 - Use only the facts given for each segment. Numbers in words only, as the facts give them.
 
 Write one line for each segment you are given. Each has a job:
-- prelude: the picture flies from space to the place, then sinks to the hydrophone. Say where
-  the recording was made (place, date) and how deep (depth, zone), as the facts give them. If
-  a note is given, use it as given.
+- prelude: the picture opens on Earth and goes down to the place. Say where the recording was
+  made (place, date) as the facts give them, and how deep (depth, zone) only if the facts give
+  them. If a note is given, use it as given. Never describe the picture itself: no flying,
+  falling, diving, sinking or what the water looks like.
 - intro: the busiest few seconds have just played over a picture of the whole recording. Say
   how long the recording is, and that this was its busiest moment.
 - found: how many separate sounds were picked out, and what the detectors recognised
