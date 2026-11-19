@@ -1,7 +1,8 @@
 """Speak each segment and listen back with Whisper. Runs in its own environment.
 
-Ming voices (US_Emma, UK_George, ...) need "ming_dir" in the request: the folder holding the
-Ming-3.0-tts code and the Ming-3.0-tts-0.5b weights. Kokoro voices look like "bf_emma".
+Kokoro voices look like "bf_emma" (the default). Ming voices (US_Emma, UK_George, ...) are
+optional and need "ming_dir" in the request: the folder holding the Ming-3.0-tts code and the
+Ming-3.0-tts-0.5b weights.
 
 Each sentence is spoken on its own and joined with a pause: one-shot speech runs sentences
 together too fast to follow. Each Ming call picks its own version of the voice, so a sentence

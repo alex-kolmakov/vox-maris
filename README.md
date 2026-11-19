@@ -82,7 +82,7 @@ vox-maris-data/
   recordings/dev/          free-to-tune recordings
   recordings/benchmark/    the four-biome benchmark
   recordings/prototype/    the slices evals/corpus.yaml needs
-  models/                  Ming code and weights, whale and SurfPerch models (models/kagglehub)
+  models/                  whale and SurfPerch models (models/kagglehub); Ming code and weights if you use a Ming voice
   maps/                    pinned Natural Earth map cache (VOXMARIS_MAP_DIR overrides)
   runs/                    run folders (the `--runs-dir` default)
   videos/                  shared final videos only

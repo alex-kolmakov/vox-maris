@@ -51,7 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--video", action="store_true", help="also make the narrated video")
     run.add_argument("--title", default=None, help="title shown on screen; never sent to a model")
     run.add_argument(
-        "--voice", default="US_Emma", help="a Ming voice, or a Kokoro one like bf_emma"
+        "--voice",
+        default="bf_emma",
+        help="a Kokoro voice (default bf_emma), or a Ming one like US_Emma (needs --speech-python)",
     )
     run.add_argument(
         "--page-url", default="", help="address of the listening page, shown on the end card"

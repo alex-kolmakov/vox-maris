@@ -33,9 +33,11 @@ setup-media:
 	uv venv workers/.venv --python 3.12
 	uv pip sync --python workers/.venv/bin/python workers/requirements.lock
 
-# Narration with a Ming voice (the default, US_Emma) runs in the Ming-3.0-tts environment. Point
-# MING_PYTHON at its python; then run with --speech-python (or set VOXMARIS_SPEECH_PYTHON). The
-# Ming code and weights are read from $$VOXMARIS_DATA/models unless --ming-dir says otherwise. This adds the Whisper listen-back check to it.
+# Narration uses Kokoro (the default voice, bf_emma), which the workers environment has. A Ming
+# voice (US_Emma, ...) is optional: it runs in the Ming-3.0-tts environment. Point MING_PYTHON at
+# its python; then run with --voice US_Emma --speech-python (or set VOXMARIS_SPEECH_PYTHON). The
+# Ming code and weights are read from $$VOXMARIS_DATA/models unless --ming-dir says otherwise.
+# This adds the Whisper listen-back check to it.
 setup-ming:
 	test -n "$(MING_PYTHON)" || (echo "set MING_PYTHON=<python of the Ming environment>" && exit 1)
 	uv pip install --python $(MING_PYTHON) mlx-whisper==0.4.3
