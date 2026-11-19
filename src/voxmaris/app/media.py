@@ -18,8 +18,10 @@ from PIL import Image
 from voxmaris.tools.listen_page import build_catalogue
 
 NEEDED = ("plan.json", "soundscape.json", "sounds.json")  # what a listening page is built from
-# The map: shaded relief from Natural Earth, cut to where the recordings so far were made.
+# The map: Natural Earth shaded relief of the whole world, without the polar caps.
 MAP = {"west": -180.0, "east": 180.0, "north": 85.0, "south": -60.0}
+# What an analysis finds, as opposed to what a person says about a recording.
+FOUND = ("sounds", "named", "groups", "video", "video_error")
 _RELIEF = "NE1_50M_SR_W.npy"
 
 

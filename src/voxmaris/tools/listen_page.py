@@ -441,6 +441,13 @@ def _marked(items: list[list[Any]], groups: list[dict[str, Any]]) -> dict[int, d
     }  # fmt: skip
 
 
+def open_clips(run_dir: Path, out_dir: Path) -> tuple[Clips, dict[int, dict[str, Any]]]:
+    """A written page's clips (rendered when asked) and what each sound's mark is stored
+    against, without writing the page again."""
+    _, reader, groups, items = _prepare(run_dir)
+    return Clips(reader, items, out_dir), _marked(items, groups)
+
+
 def prepare_live(
     run_dir: Path, out_dir: Path, home: str = ""
 ) -> tuple[Clips, dict[int, dict[str, Any]]]:

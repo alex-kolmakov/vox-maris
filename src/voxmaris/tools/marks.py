@@ -12,6 +12,7 @@ page without a database.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -93,6 +94,9 @@ class MarkStore(Protocol):
     def table(self, run: str, annotator: str) -> list[dict[str, Any]]:
         """Every mark with its box, in time order: what an export needs."""
 
+    def answered(self) -> dict[str, int]:
+        """How many sounds of each run someone has answered (identified, or not a sound)."""
+
 
 class MemoryMarks:
     def __init__(self) -> None:
@@ -113,6 +117,10 @@ class MemoryMarks:
     def table(self, run: str, annotator: str) -> list[dict[str, Any]]:
         rows = [v for k, v in self.rows.items() if k[:2] == (run, annotator)]
         return sorted(rows, key=lambda r: r["begin_s"])
+
+    def answered(self) -> dict[str, int]:
+        sounds = {(k[0], k[2]) for k, v in self.rows.items() if v["state"] != "skip"}
+        return dict(Counter(run for run, _ in sounds))
 
 
 class PostgresMarks:
@@ -151,6 +159,14 @@ class PostgresMarks:
                 "SELECT * FROM marks WHERE run = %s AND annotator = %s ORDER BY begin_s",
                 (run, annotator),
             ).fetchall()
+
+    def answered(self) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT run, count(DISTINCT sound_key) AS n FROM marks "
+                "WHERE state <> 'skip' GROUP BY run"
+            ).fetchall()
+        return {r["run"]: int(r["n"]) for r in rows}
 
 
 def selection_table(rows: list[dict[str, Any]]) -> str:

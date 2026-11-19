@@ -272,7 +272,7 @@ dialog::backdrop{background:#020812b3;backdrop-filter:blur(3px)}
     <div class="field third"><label for="fLat">Latitude</label><input class="input mono" id="fLat" inputmode="decimal" placeholder="34.04"></div>
     <div class="field third"><label for="fLon">Longitude</label><input class="input mono" id="fLon" inputmode="decimal" placeholder="-120.08"></div>
     <div class="field third"><label for="fDepth">Depth (m)</label><input class="input mono" id="fDepth" inputmode="decimal" placeholder="17"></div>
-    <div class="field wide"><label for="fNote">Notes</label><textarea class="input" id="fNote" rows="2" placeholder="Conditions on the day, what to listen for. Said in the teaser as written."></textarea></div>
+    <div class="field wide"><label for="fNote">Notes</label><textarea class="input" id="fNote" rows="2" maxlength="2000" placeholder="Conditions on the day, what to listen for. Said in the teaser as written."></textarea></div>
    </div>
    <div class="choice" role="radiogroup" aria-label="When to analyse">
     <label><input type="radio" name="when" value="now" checked><span><b>Analyse now</b><span>Find and group its sounds. Roughly 2–4 minutes per hour of audio.</span></span></label>
@@ -380,6 +380,7 @@ function card(r) {
     r.sounds ? el("span", {}, el("b", {}, fmt(r.sounds)), " sounds") : null);
   const foot = r.status === "ready" ? el("div", { class: "foot" },
       el("span", {}, r.marked ? `${fmt(r.marked)} identified` : "Not listened to yet"), el("span", { class: "grow" }),
+      !r.video && r.make_video && r.video_error ? el("span", { class: "err", title: r.video_error }, "No teaser video") : null,
       r.video ? el("a", { class: "teaser", href: `${pageOf(r)}video.mp4`, download: `${r.id}-teaser.mp4`, title: "Download the teaser video", onclick: (e) => e.stopPropagation() }, icon("M12 4v12M7 11l5 5 5-5M5 20h14", 13), "Teaser") : null)
     : null;
   const link = el("a", { class: "card", href: hrefOf(r), "data-id": r.id, onmouseenter: () => hot(r.id, true), onmouseleave: () => hot(r.id, false) },
@@ -613,10 +614,12 @@ $("#addForm").addEventListener("submit", async (e) => {
   if (source === "file" && !picked.length) { toast("Choose at least one recording first."); return; }
   if (source === "link" && !/^https?:\/\/\S+$/i.test(link)) { $("#fLink").focus(); toast("Paste a link that starts with http:// or https://"); return; }
   if (!$("#fPlace").value.trim()) { $("#fPlace").focus(); toast("Say where it was recorded."); return; }
+  const num = (sel) => { const v = $(sel).value.trim(); return v === "" ? null : Number(v); };
+  for (const sel of ["#fLat", "#fLon", "#fDepth"]) if (Number.isNaN(num(sel))) { $(sel).focus(); toast("Use numbers for the position and depth, like 34.04."); return; }
   const date = $("#fDate").value ? new Date($("#fDate").value + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
   const base = {
     place: $("#fPlace").value.trim(), station: $("#fStation").value.trim(), habitat: $("#fHabitat").value, recorded_on: date,
-    lat: $("#fLat").value.trim(), lon: $("#fLon").value.trim(), depth_m: $("#fDepth").value.trim(), note: $("#fNote").value.trim(),
+    lat: num("#fLat"), lon: num("#fLon"), depth_m: num("#fDepth"), note: $("#fNote").value.trim(),
     analyse: $("input[name=when]:checked").value === "now", make_video: $("#fVideo").checked,
   };
   const go = $("#addGo"); go.disabled = true;

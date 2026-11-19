@@ -1,4 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app
+.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -12,11 +12,19 @@ setup:
 check:
 	uv run pre-commit run --all-files
 
-# The library app: starts the database, then the app on http://127.0.0.1:8780/
-# (make app HOST=<this machine's address> to open it from other devices)
+# The library app: the web app (make app) and the worker that runs its jobs (make worker), each
+# in its own terminal. Both start the database and the queue first. Settings: VOXMARIS_HOST (e.g.
+# this machine's Tailscale address, to open it from your other devices) and VOXMARIS_PORT.
 app:
-	docker compose up -d --wait marks-db
-	uv run python -m voxmaris.app $(if $(HOST),--host $(HOST)) $(if $(PORT),--port $(PORT))
+	docker compose up -d --wait
+	uv run python -m voxmaris.app
+
+# Downloads run beside an analysis; analyses run one at a time.
+worker:
+	docker compose up -d --wait
+	trap 'kill 0' INT TERM EXIT; \
+	uv run celery -A voxmaris.app.tasks worker -Q fetch -c 2 -n fetch@%h --loglevel=INFO & \
+	uv run celery -A voxmaris.app.tasks worker -Q analyse -c 1 -n analyse@%h --loglevel=INFO
 
 test:
 	uv run pytest --cov

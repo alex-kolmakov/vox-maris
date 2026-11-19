@@ -1,5 +1,7 @@
-# The marks database for the listening page: a local Postgres, reachable from this machine only.
-# Start it with `docker compose up -d marks-db`; its data lives in the `marks-data` volume.
+# What the library app runs on, reachable from this machine only. Start both with
+# `docker compose up -d`.
+#   marks-db  Postgres: the recordings and every mark (data in the `marks-data` volume)
+#   queue     Redis: the jobs waiting for the worker (nothing kept in it that matters)
 services:
   marks-db:
     image: postgres:16
@@ -15,6 +17,17 @@ services:
       - marks-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U voxmaris"]
+      interval: 5s
+      retries: 10
+
+  queue:
+    image: redis:7-alpine
+    container_name: voxmaris-queue
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 10
 
