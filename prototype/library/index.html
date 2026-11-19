@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Vox Maris library</title>
+<script>try{var q=new URLSearchParams(location.search).get("theme");if(q==="dark"||q==="light")document.documentElement.dataset.theme=q}catch(e){}</script>
+<style>
+/* Tokens. Dark is the abyss, light is chart paper. ?theme=dark|light forces one (for screenshots). */
+:root{--bg:#06101a;--bg2:#0a1928;--surface:#0d1d2e;--surface2:#13293e;--ink:#e6eff6;--ink2:#93abbf;--line:#21394f;--line2:#2f4d68;
+--accent:#3fd8c8;--accent-ink:#03201d;--accent-soft:rgba(63,216,200,.14);--warm:#f2b45a;--ok:#6fdc9a;--bad:#ff938c;--scope:#050b12;
+--shadow:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px rgba(0,0,0,.35);color-scheme:dark}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#edf3f4;--bg2:#e2ecee;--surface:#fbfdfd;--surface2:#e6eff1;--ink:#0b2132;--ink2:#46606f;--line:#c4d3d9;--line2:#9fb5bf;
+--accent:#006b7d;--accent-ink:#fff;--accent-soft:rgba(0,107,125,.1);--warm:#855000;--ok:#17703f;--bad:#b3261e;--shadow:0 1px 2px rgba(11,33,50,.08),0 6px 18px rgba(11,33,50,.06);color-scheme:light}}
+:root[data-theme=light]{--bg:#edf3f4;--bg2:#e2ecee;--surface:#fbfdfd;--surface2:#e6eff1;--ink:#0b2132;--ink2:#46606f;--line:#c4d3d9;--line2:#9fb5bf;
+--accent:#006b7d;--accent-ink:#fff;--accent-soft:rgba(0,107,125,.1);--warm:#855000;--ok:#17703f;--bad:#b3261e;--shadow:0 1px 2px rgba(11,33,50,.08),0 6px 18px rgba(11,33,50,.06);color-scheme:light}
+/* Scale: type 12 / 14 / 16 / 20 / 32 ; space 4 8 12 16 24 40 */
+:root{--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",sans-serif;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+main{max-width:1200px;margin:0 auto;padding:0 16px 96px}
+h1,h2,h3,p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--ink2)}
+[hidden]{display:none!important}
+
+/* Buttons and controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 16px;border-radius:8px;border:1px solid var(--line2);background:transparent;color:var(--ink);font-weight:600;font-size:14px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.08);color:var(--accent-ink)}
+.btn.small{min-height:32px;padding:4px 12px}
+.btn.ghost{border-color:transparent;color:var(--ink2)}.btn.ghost:hover{border-color:var(--line2)}
+.btn[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+.btn svg{flex:none}
+.input{min-height:40px;background:var(--surface);border:1px solid var(--line2);border-radius:8px;padding:8px 12px;width:100%}
+.input:focus{border-color:var(--accent);outline:none}
+select.input{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink2) 50%),linear-gradient(135deg,var(--ink2) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+
+/* Top bar */
+.top{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.top-in{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:16px}
+.brand{display:flex;align-items:center;gap:8px;font:700 14px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink);text-decoration:none}
+.brand svg{color:var(--accent)}
+.crumbs{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink2);min-width:0}
+.crumbs a{text-decoration:none}.crumbs a:hover{color:var(--accent)}
+.crumbs span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grow{flex:1}
+.proto{font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--warm);border:1px solid color-mix(in srgb,var(--warm) 50%,transparent);border-radius:99px;padding:2px 8px}
+
+/* Catalogue hero */
+.cat-hero{margin-top:24px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:24px;align-items:stretch}
+.cat-hero .intro{display:flex;flex-direction:column;justify-content:space-between;gap:24px;padding:8px 0}
+.eyebrow{font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.cat-hero h1{font:600 40px/1.1 var(--serif);margin:6px 0 10px}
+.cat-hero .lede{color:var(--ink2);max-width:34em}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.stat{background:var(--surface);padding:12px 14px}
+.stat b{display:block;font:600 22px/1.2 var(--mono);font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--ink2)}
+.map{position:relative;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#0b2a40;aspect-ratio:210/80;box-shadow:var(--shadow)}
+.map img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;filter:var(--mapfilter)}
+:root{--mapfilter:saturate(.55) brightness(.55) contrast(1.1) hue-rotate(-8deg)}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--mapfilter:saturate(.7) brightness(1.02)}}
+:root[data-theme=light]{--mapfilter:saturate(.7) brightness(1.02)}
+.pin{position:absolute;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid var(--bg);box-shadow:0 0 0 4px var(--accent-soft);cursor:pointer;padding:0}
+.pin.missing{background:var(--warm)}
+.pin.added{background:var(--ok)}
+.pin:hover,.pin:focus-visible,.pin.hot{box-shadow:0 0 0 8px var(--accent-soft);z-index:2}
+.pin .tip{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);background:var(--surface);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .12s}
+.pin:hover .tip,.pin:focus-visible .tip,.pin.hot .tip{opacity:1}
+.map .legend{position:absolute;left:10px;bottom:8px;font:11px var(--mono);color:#dbe7ef;text-shadow:0 1px 2px #000a}
+
+/* Toolbar */
+.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:32px 0 16px}
+.search{position:relative;flex:1 1 260px;max-width:420px}
+.search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink2)}
+.search .input{padding-left:38px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{min-height:32px;padding:4px 12px;border-radius:99px;border:1px solid var(--line2);background:transparent;font-size:13px;cursor:pointer;color:var(--ink2)}
+.chip[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
+.chip .n{font-family:var(--mono);font-size:12px;margin-left:4px;color:var(--ink2)}
+.toolbar select.input{width:auto;min-height:32px;padding-top:4px;padding-bottom:4px;font-size:13px}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:transparent;min-height:32px;padding:4px 10px;cursor:pointer;color:var(--ink2)}
+.seg button[aria-pressed=true]{background:var(--surface2);color:var(--ink)}
+.count{font-size:13px;color:var(--ink2);margin-left:auto}
+
+/* Grid of cards */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card{position:relative;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden;text-decoration:none;color:var(--ink);box-shadow:var(--shadow);transition:transform .15s,border-color .15s}
+.card:hover{border-color:var(--accent);transform:translateY(-2px)}
+.card:hover .place{color:var(--accent)}
+.cover{position:relative;aspect-ratio:8/3;background:#120a24;overflow:hidden}
+.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.cover .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink2);background:repeating-linear-gradient(-45deg,var(--surface2) 0 10px,var(--surface) 10px 20px);font:12px var(--mono)}
+.cover .dur{position:absolute;right:8px;bottom:8px;font:600 12px var(--mono);background:#000a;color:#fff;border-radius:6px;padding:2px 7px}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;border-radius:99px;padding:3px 9px;background:var(--surface);border:1px solid var(--line2);color:var(--ink2)}
+.pill i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ready{color:var(--ok)}
+.pill.missing{color:var(--warm)}
+.pill.queued,.pill.later{color:var(--ink2)}
+.pill.analysing{color:var(--accent)}
+.pill.analysing i{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.cover .pill{position:absolute;left:8px;top:8px;background:color-mix(in srgb,var(--surface) 88%,transparent)}
+.body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.place{font:600 18px/1.25 var(--serif);transition:color .15s;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sub{font-size:13px;color:var(--ink2)}
+.facts{font:12px var(--mono);color:var(--ink2);display:flex;flex-wrap:wrap;gap:4px 12px}
+.facts b{color:var(--ink);font-weight:600}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:6px}
+.tag{font-size:12px;border-radius:6px;padding:2px 8px;background:var(--surface2);color:var(--ink2)}
+.tag.named{background:var(--accent-soft);color:var(--ink)}
+.bar{height:4px;border-radius:2px;background:var(--surface2);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);transition:width .4s}
+
+/* List view */
+.table{width:100%;border-collapse:collapse;font-size:14px}
+.table th{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line2)}
+.table td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
+.table tr.row{cursor:pointer}
+.table tr.row:hover td{background:var(--surface)}
+.table .thumb{width:96px;height:36px;object-fit:cover;border-radius:4px;display:block;background:#120a24}
+.table .num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.empty-state{border:1px dashed var(--line2);border-radius:var(--r);padding:40px 16px;text-align:center;color:var(--ink2)}
+
+/* Detail */
+.d-hero{position:relative;margin-top:24px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface);box-shadow:var(--shadow)}
+.d-hero .band{position:relative;height:160px;background:#120a24}
+.d-hero .band img{width:100%;height:100%;object-fit:cover;display:block;opacity:.9}
+.d-hero .band::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent 30%,var(--surface) 100%)}
+.d-hero .head{position:relative;padding:0 24px 20px;margin-top:-48px;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end}
+.d-hero h1{font:600 34px/1.12 var(--serif);max-width:24em;text-wrap:balance;margin:6px 0 8px}
+.d-hero .who{flex:1 1 420px;min-width:0}
+.d-hero .actions{display:flex;gap:8px;flex-wrap:wrap}
+.d-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;margin-top:24px;align-items:start}
+.panel{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:16px;box-shadow:var(--shadow)}
+.panel + .panel{margin-top:16px}
+.panel h2{font:600 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink2);margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.panel h2 .grow{flex:1}
+section.block{margin-bottom:32px}
+section.block > h2{font:600 22px/1.2 var(--serif);margin-bottom:4px}
+section.block > p.muted{font-size:14px;margin-bottom:14px}
+.overview{border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#120a24}
+.overview img{display:block;width:100%}
+.groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.group{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden;display:flex;flex-direction:column}
+.group img{display:block;width:100%;aspect-ratio:600/260;object-fit:cover;background:#120a24}
+.group .g-body{padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px}
+.group .g-title{font-weight:600;font-size:15px;display:flex;gap:8px;align-items:baseline}
+.group .g-title .n{margin-left:auto;font:600 13px var(--mono);color:var(--accent)}
+.group .g-hint{font-size:12px;color:var(--ink2)}
+.group audio{width:100%;height:32px}
+.group .share{height:4px;border-radius:2px;background:var(--surface2);overflow:hidden}
+.group .share i{display:block;height:100%;background:var(--accent)}
+.dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;font-size:14px;margin:0}
+.dl dt{color:var(--ink2)}
+.dl dd{margin:0;text-align:right;font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.minimap{position:relative;aspect-ratio:16/10;border-radius:8px;overflow:hidden;background:#0b2a40;border:1px solid var(--line);margin-bottom:12px}
+.minimap img{position:absolute;width:500%;max-width:none;filter:var(--mapfilter)}
+.minimap .pin{left:50%;top:50%;cursor:default}
+.history{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.history li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;font-size:13px;padding:8px 10px;border-radius:8px;background:var(--surface2)}
+.history .r-id{font-family:var(--mono);font-weight:600}
+.history .r-meta{color:var(--ink2);font-size:12px;grid-column:1/-1}
+.video{border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#000}
+.video video{display:block;width:100%;max-height:420px}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid color-mix(in srgb,var(--warm) 45%,transparent);background:color-mix(in srgb,var(--warm) 10%,transparent);border-radius:var(--r);padding:12px 16px;margin-top:16px;font-size:14px}
+.banner b{color:var(--warm)}
+.banner .grow{min-width:8px}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.steps li{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.steps li:last-child{border-bottom:0}
+.steps .dot{width:22px;height:22px;border-radius:50%;border:2px solid var(--line2);display:grid;place-items:center;font:600 11px var(--mono);color:var(--ink2)}
+.steps li.done .dot{background:var(--ok);border-color:var(--ok);color:var(--accent-ink)}
+.steps li.now .dot{border-color:var(--accent);color:var(--accent);animation:pulse 1.2s ease-in-out infinite}
+.steps li.now{font-weight:600}
+.steps .t{font:12px var(--mono);color:var(--ink2)}
+
+/* Add dialog */
+dialog{border:1px solid var(--line2);border-radius:16px;background:var(--bg2);color:var(--ink);padding:0;width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 32px);box-shadow:0 24px 64px #0008}
+dialog::backdrop{background:#020812b3;backdrop-filter:blur(3px)}
+.dlg-head{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+.dlg-head h2{font:600 22px var(--serif)}
+.dlg-body{padding:20px;display:grid;gap:16px;overflow:auto}
+.dlg-foot{display:flex;gap:8px;justify-content:flex-end;align-items:center;padding:14px 20px;border-top:1px solid var(--line)}
+.drop{border:2px dashed var(--line2);border-radius:var(--r);padding:28px 16px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;background:var(--surface)}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop b{display:block;font-size:16px;margin:8px 0 2px}
+.drop svg{color:var(--accent)}
+.files{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.files li{display:flex;gap:10px;align-items:center;font-size:13px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.files li .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)}
+.form{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.field{display:grid;gap:4px;grid-column:span 3}
+.field.wide{grid-column:1/-1}.field.third{grid-column:span 2}
+.field label{font-size:13px;color:var(--ink2)}
+.choice{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.choice label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line2);border-radius:10px;padding:12px;cursor:pointer;background:var(--surface)}
+.choice label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.choice input{margin-top:4px;accent-color:var(--accent)}
+.choice b{display:block;font-size:14px}
+.choice span{font-size:12px;color:var(--ink2)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--surface2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 16px;font-size:14px;opacity:0;transition:.2s;pointer-events:none;z-index:50;max-width:calc(100vw - 32px)}
+.toast.on{opacity:1;transform:translateX(-50%)}
+
+@media (max-width:900px){.cat-hero{grid-template-columns:1fr}.d-grid{grid-template-columns:1fr}}
+@media (max-width:640px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cat-hero h1{font-size:32px}.d-hero h1{font-size:26px}.form .field,.form .field.third{grid-column:1/-1}.choice{grid-template-columns:1fr}.table .hide-s{display:none}.count{margin-left:0;width:100%}.top .proto{display:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+<header class="top"><div class="top-in">
+ <a class="brand" href="#/"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 9v6M22 12h-1"/></svg>Vox Maris</a>
+ <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+ <span class="grow"></span>
+ <span class="proto" title="Data is real; adding and analysing are simulated in this browser">Prototype</span>
+ <button class="btn primary small" id="addBtn" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add recording</button>
+</div></header>
+<main id="view"></main>
+
+<dialog id="addDlg" aria-labelledby="addTitle">
+ <form method="dialog" id="addForm">
+  <div class="dlg-head"><h2 id="addTitle">Add a recording</h2><span class="grow"></span><button class="btn ghost small" value="cancel" type="submit" aria-label="Close">✕</button></div>
+  <div class="dlg-body">
+   <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose audio files">
+    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+    <b>Drop hydrophone recordings here</b><span class="muted" style="font-size:13px">or click to choose · WAV or FLAC, any length</span>
+    <input type="file" id="fileIn" accept=".wav,.flac,audio/wav,audio/flac,audio/x-flac" multiple hidden>
+   </div>
+   <ul class="files" id="fileList"></ul>
+   <div class="form">
+    <div class="field wide"><label for="fPlace">Where it was recorded</label><input class="input" id="fPlace" placeholder="e.g. off Santa Rosa Island, Channel Islands" required></div>
+    <div class="field"><label for="fStation">Station or device</label><input class="input" id="fStation" placeholder="e.g. SoundTrap ST600"></div>
+    <div class="field"><label for="fHabitat">Habitat</label><select class="input" id="fHabitat"></select></div>
+    <div class="field third"><label for="fDate">Date recorded</label><input class="input" id="fDate" type="date"></div>
+    <div class="field third"><label for="fLat">Latitude</label><input class="input mono" id="fLat" inputmode="decimal" placeholder="34.04"></div>
+    <div class="field third"><label for="fLon">Longitude</label><input class="input mono" id="fLon" inputmode="decimal" placeholder="-120.08"></div>
+    <div class="field third"><label for="fDepth">Depth (m)</label><input class="input mono" id="fDepth" inputmode="decimal" placeholder="17"></div>
+    <div class="field wide"><label for="fNote">Notes for later</label><textarea class="input" id="fNote" rows="2" placeholder="What to look for, conditions on the day, who recorded it"></textarea></div>
+   </div>
+   <div class="choice" role="radiogroup" aria-label="When to analyse">
+    <label><input type="radio" name="when" value="now" checked><span><b>Analyse now</b><span>Check the file, find and group its sounds. About 10–25 min for 6 hours of audio.</span></span></label>
+    <label><input type="radio" name="when" value="later"><span><b>Keep for later</b><span>Store it in the library with its notes; start the analysis whenever you want.</span></span></label>
+   </div>
+  </div>
+  <div class="dlg-foot"><span class="muted" style="font-size:12px;margin-right:auto" id="addHint">Choose at least one file.</span><button class="btn" value="cancel" type="submit">Cancel</button><button class="btn primary" id="addGo" value="add" type="submit">Add to library</button></div>
+ </form>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="data.js"></script>
+<script>
+"use strict";
+const LISTEN = { "nrs01-20160421": "http://100.70.30.82:8777/index.html" }; // listening pages served now
+const STEPS = ["Uploaded", "Checking the file", "Measuring levels", "Finding sounds", "Grouping and ranking", "Ready to listen"];
+const HABITATS = ["Coral reef", "Kelp and rocky reef", "Live-bottom reef", "Deep slope", "Polar, under sea ice", "Polar, open water", "Humpback sanctuary", "Harbour or coast", "Other"];
+const store = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+const UKEY = "voxmaris:proto:added";
+const PKEY = "voxmaris:proto:prefs";
+let prefs = Object.assign({ status: "all", habitat: "", sort: "added", view: "grid", q: "" }, store.get(PKEY, {}));
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return n;
+}
+const fmt = (n) => Number(n).toLocaleString("en-GB");
+const hrs = (h) => h == null ? "" : h >= 1 ? `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}` : `${Math.round(h * 60)} min`;
+const ago = (t) => { const d = (Date.now() / 1000 - t) / 86400; return d < 1 ? "today" : d < 2 ? "yesterday" : d < 30 ? `${Math.floor(d)} days ago` : new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); };
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 2600); }
+
+/* ---------- data: seeded real recordings plus ones added in this browser ---------- */
+function added() { return store.get(UKEY, []); }
+function saveAdded(list) { store.set(UKEY, list); }
+function progressOf(r) {
+  if (r.status !== "analysing") return null;
+  const s = (Date.now() - r.started) / 1000, total = 48;  // simulated: the whole pipeline in ~48 s
+  return Math.max(0, Math.min(1, s / total));
+}
+function tick() {  // move simulated analyses along; true when something changed state
+  let changed = false;
+  const list = added().map((r) => { const p = progressOf(r); if (p !== null && p >= 1) { changed = true; return { ...r, status: "ready", finished: Date.now() / 1000 }; } return r; });
+  if (changed) saveAdded(list);
+  return changed;
+}
+function all() {
+  const seed = SEED.recordings.map((r, i) => ({ ...r, kind: "seed", addedAt: Math.max(...r.runs.map((x) => x.when), 0) || 1e9 - i }));
+  return [...added().map((r) => ({ ...r, kind: "added" })), ...seed];
+}
+function statusOf(r) { return r.status; }
+const STATUS = { ready: "Ready", missing: "File missing", queued: "Queued", analysing: "Analysing", later: "Not analysed" };
+function pill(r) {
+  const p = progressOf(r);
+  return el("span", { class: "pill " + r.status }, el("i"), r.status === "analysing" ? `Analysing ${Math.round(p * 100)}%` : STATUS[r.status]);
+}
+
+/* ---------- catalogue ---------- */
+function matches(r) {
+  const q = prefs.q.trim().toLowerCase();
+  if (q && ![r.place, r.id, r.station, r.habitat, r.file, ...(r.named || [])].join(" ").toLowerCase().includes(q)) return false;
+  if (prefs.habitat && r.habitat !== prefs.habitat) return false;
+  if (prefs.status === "ready") return r.status === "ready";
+  if (prefs.status === "progress") return ["queued", "analysing", "later"].includes(r.status);
+  if (prefs.status === "attention") return r.status === "missing";
+  return true;
+}
+const SORTS = {
+  added: ["Recently added", (a, b) => b.addedAt - a.addedAt],
+  recorded: ["Date recorded", (a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)],
+  longest: ["Longest", (a, b) => (b.hours || 0) - (a.hours || 0)],
+  sounds: ["Most sounds", (a, b) => (b.sounds || 0) - (a.sounds || 0)],
+  place: ["Place A–Z", (a, b) => a.place.replace(/^(the|a|off) /i, "").localeCompare(b.place.replace(/^(the|a|off) /i, ""))],
+};
+function setPrefs(p) { prefs = { ...prefs, ...p }; store.set(PKEY, { ...prefs, q: "" }); renderList(); }
+
+function cover(r, cls) {
+  return r.kind === "seed"
+    ? el("img", { src: `assets/${r.id}/cover.jpg`, alt: "", loading: "lazy", class: cls })
+    : el("div", { class: "empty" }, r.status === "ready" ? "spectrogram appears here" : "not analysed yet");
+}
+function card(r) {
+  const facts = el("div", { class: "facts" },
+    r.date && el("span", {}, r.date), r.depth_m != null && el("span", {}, `${fmt(r.depth_m)} m deep`),
+    r.sounds ? el("span", {}, el("b", {}, fmt(r.sounds) + (r.capped ? "+" : "")), " sounds") : null);
+  const p = progressOf(r);
+  return el("a", { class: "card", href: `#/audio/${encodeURIComponent(r.id)}`, "data-id": r.id, onmouseenter: () => hot(r.id, true), onmouseleave: () => hot(r.id, false) },
+    el("div", { class: "cover" }, cover(r), pill(r), r.hours ? el("span", { class: "dur" }, hrs(r.hours)) : null),
+    el("div", { class: "body" },
+      el("div", { class: "place" }, r.place),
+      el("div", { class: "sub" }, [r.station, r.habitat].filter(Boolean).join(" · ")),
+      facts,
+      p !== null ? el("div", { class: "bar" }, el("i", { style: `width:${p * 100}%` })) : null,
+      el("div", { class: "tags" }, (r.named || []).slice(0, 3).map((n) => el("span", { class: "tag named" }, n.replace(/ \((probable|possible)\)/, ""))),
+        r.status === "later" && r.note ? el("span", { class: "tag" }, "📝 " + r.note.slice(0, 40)) : null)));
+}
+function rowOf(r) {
+  return el("tr", { class: "row", tabindex: "0", onclick: () => go(r.id), onkeydown: (e) => { if (e.key === "Enter") go(r.id); } },
+    el("td", {}, r.kind === "seed" ? el("img", { class: "thumb", src: `assets/${r.id}/cover.jpg`, alt: "" }) : el("div", { class: "thumb" })),
+    el("td", {}, el("div", { style: "font-weight:600" }, r.place), el("div", { class: "muted mono", style: "font-size:12px" }, r.id)),
+    el("td", { class: "hide-s" }, r.date || "—"),
+    el("td", { class: "num hide-s" }, r.depth_m != null ? fmt(r.depth_m) + " m" : "—"),
+    el("td", { class: "num" }, r.hours ? hrs(r.hours) : "—"),
+    el("td", { class: "num hide-s" }, r.sounds ? fmt(r.sounds) : "—"),
+    el("td", {}, pill(r)));
+}
+function go(id) { location.hash = `#/audio/${encodeURIComponent(id)}`; }
+function hot(id, on) { const p = document.querySelector(`.pin[data-id="${CSS.escape(id)}"]`); if (p) p.classList.toggle("hot", on); }
+
+function pinFor(r, wide = true) {
+  const m = SEED.map;
+  if (r.lat == null || r.lon == null || isNaN(r.lat) || isNaN(r.lon)) return null;
+  const x = (r.lon - m.west) / (m.east - m.west) * 100, y = (m.north - r.lat) / (m.north - m.south) * 100;
+  if (x < 0 || x > 100 || y < 0 || y > 100) return null;
+  return el("button", { class: "pin" + (r.status === "missing" ? " missing" : r.kind === "added" ? " added" : ""), type: "button", "data-id": r.id, style: `left:${x}%;top:${y}%`, "aria-label": r.place, onclick: () => go(r.id) },
+    el("span", { class: "tip" }, r.place.length > 48 ? r.place.slice(0, 46) + "…" : r.place));
+}
+
+function renderCatalogue() {
+  const list = all();
+  const ready = list.filter((r) => r.status === "ready");
+  const sites = new Set(list.filter((r) => r.lat != null).map((r) => `${Math.round(r.lat)}:${Math.round(r.lon)}`));
+  const view = $("#view");
+  view.replaceChildren(
+    el("section", { class: "cat-hero" },
+      el("div", { class: "intro" },
+        el("div", {}, el("p", { class: "eyebrow" }, "Hydrophone recordings"), el("h1", {}, "The library"),
+          el("p", { class: "lede" }, "Every recording you have added, from coral reefs to the sea ice. Open one to see what the detector found in it and to listen through its sounds, best first.")),
+        el("div", { class: "stats" },
+          el("div", { class: "stat" }, el("b", {}, list.length), el("span", {}, "recordings")),
+          el("div", { class: "stat" }, el("b", {}, Math.round(list.reduce((s, r) => s + (r.hours || 0), 0))), el("span", {}, "hours of sound")),
+          el("div", { class: "stat" }, el("b", {}, fmt(ready.reduce((s, r) => s + (r.sounds || 0), 0))), el("span", {}, "sounds found")),
+          el("div", { class: "stat" }, el("b", {}, sites.size), el("span", {}, "sites")))),
+      el("div", { class: "map", role: "group", "aria-label": "Where the recordings were made" },
+        el("img", { src: "assets/relief.jpg", alt: "" }), list.map((r) => pinFor(r)), el("span", { class: "legend" }, "Natural Earth relief · click a site"))),
+    el("div", { class: "toolbar" },
+      el("label", { class: "search" }, svgIcon("M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5"),
+        el("input", { class: "input", type: "search", id: "q", placeholder: "Search place, station, species, file…", value: prefs.q, "aria-label": "Search recordings", oninput: (e) => { prefs.q = e.target.value; renderList(); } })),
+      el("div", { class: "chips", id: "statusChips", role: "group", "aria-label": "Status" }),
+      el("select", { class: "input", "aria-label": "Habitat", onchange: (e) => setPrefs({ habitat: e.target.value }) },
+        el("option", { value: "" }, "All habitats"), [...new Set(list.map((r) => r.habitat).filter(Boolean))].sort().map((h) => el("option", { value: h, selected: prefs.habitat === h }, h))),
+      el("select", { class: "input", "aria-label": "Sort", onchange: (e) => setPrefs({ sort: e.target.value }) },
+        Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: prefs.sort === k }, label))),
+      el("div", { class: "seg", role: "group", "aria-label": "View" },
+        el("button", { type: "button", "aria-pressed": String(prefs.view === "grid"), "aria-label": "Grid", title: "Grid", onclick: () => { setPrefs({ view: "grid" }); renderCatalogue(); } }, svgIcon("M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z")),
+        el("button", { type: "button", "aria-pressed": String(prefs.view === "list"), "aria-label": "List", title: "List", onclick: () => { setPrefs({ view: "list" }); renderCatalogue(); } }, svgIcon("M4 6h16M4 12h16M4 18h16"))),
+      el("span", { class: "count", id: "count" })),
+    el("div", { id: "results" }));
+  renderList();
+}
+function svgIcon(d) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("width", "16"); s.setAttribute("height", "16"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none");
+  s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.append(p); return s;
+}
+function renderList() {
+  const list = all();
+  const counts = { all: list.length, ready: list.filter((r) => r.status === "ready").length, progress: list.filter((r) => ["queued", "analysing", "later"].includes(r.status)).length, attention: list.filter((r) => r.status === "missing").length };
+  const chips = $("#statusChips");
+  if (!chips) return;
+  chips.replaceChildren(...[["all", "All"], ["ready", "Ready"], ["progress", "In progress"], ["attention", "Needs attention"]]
+    .filter(([k]) => k === "all" || counts[k] > 0)
+    .map(([k, label]) => el("button", { class: "chip", type: "button", "aria-pressed": String(prefs.status === k), onclick: () => { setPrefs({ status: k }); renderList(); } }, label, el("span", { class: "n" }, counts[k]))));
+  const shown = list.filter(matches).sort(SORTS[prefs.sort][1]);
+  $("#count").textContent = shown.length === list.length ? `${shown.length} recordings` : `${shown.length} of ${list.length} recordings`;
+  for (const p of document.querySelectorAll(".map .pin")) p.style.opacity = shown.some((r) => r.id === p.dataset.id) ? "1" : ".25";
+  const res = $("#results");
+  if (!shown.length) {
+    res.replaceChildren(el("div", { class: "empty-state" }, el("p", {}, "Nothing matches."), el("p", { style: "margin-top:12px" },
+      el("button", { class: "btn small", type: "button", onclick: () => { prefs = { ...prefs, q: "", status: "all", habitat: "" }; renderCatalogue(); } }, "Clear filters"))));
+  } else if (prefs.view === "list") {
+    res.replaceChildren(el("table", { class: "table" },
+      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Recording"), el("th", { class: "hide-s" }, "Recorded"), el("th", { class: "num hide-s" }, "Depth"), el("th", { class: "num" }, "Length"), el("th", { class: "num hide-s" }, "Sounds"), el("th", {}, "Status"))),
+      el("tbody", {}, shown.map(rowOf))));
+  } else {
+    res.replaceChildren(el("div", { class: "grid" }, shown.map(card)));
+  }
+}
+
+/* ---------- detail ---------- */
+function minimap(r) {
+  const m = SEED.map;
+  if (r.lat == null || r.lon == null) return null;
+  const x = (r.lon - m.west) / (m.east - m.west), y = (m.north - r.lat) / (m.north - m.south);
+  const ratio = (m.north - m.south) / (m.east - m.west);  // image height / width
+  // the image is 5x the box wide; put the point in the middle (box is 16:10)
+  const h = 5 * ratio / 0.625 * 100;  // image height as a share of the box height
+  const left = Math.min(0, Math.max(-400, 50 - x * 500));
+  const top = Math.min(0, Math.max(100 - h, (0.5 * 0.625 - y * 5 * ratio) / 0.625 * 100));
+  const px = left + x * 500, py = top + y * h;  // where the point lands once the image is held in the box
+  return el("div", { class: "minimap" }, el("img", { src: "assets/relief.jpg", alt: "", style: `left:${left}%;top:${top}%` }),
+    el("span", { class: "pin" + (r.status === "missing" ? " missing" : ""), style: `left:${px}%;top:${py}%` }));
+}
+function listenButton(r) {
+  if (r.status !== "ready") return el("span", { class: "btn primary", "aria-disabled": "true", title: "Available once the analysis is done" }, "Start listening");
+  const url = LISTEN[r.id];
+  return url ? el("a", { class: "btn primary", href: url }, svgIcon("M8 5v14l11-7z"), "Start listening")
+    : el("button", { class: "btn primary", type: "button", onclick: () => toast(`In the real app this opens ${r.id}'s listening page (only the ice recording is served right now).`) }, svgIcon("M8 5v14l11-7z"), "Start listening");
+}
+function renderDetail(id) {
+  const r = all().find((x) => x.id === id);
+  const view = $("#view");
+  if (!r) { view.replaceChildren(el("div", { class: "empty-state", style: "margin-top:40px" }, el("p", {}, `No recording “${id}” in the library.`), el("p", { style: "margin-top:12px" }, el("a", { class: "btn small", href: "#/" }, "Back to the library")))); return; }
+  setCrumbs(r);
+  const seed = r.kind === "seed";
+  const dl = el("dl", { class: "dl" },
+    [["Audio id", r.id], ["File", r.file], ["Format", r.format && r.rate ? `${r.format} · ${fmt(r.rate)} Hz` : r.format], ["Size", r.mb ? `${fmt(r.mb)} MB` : null],
+     ["Length", r.hours ? hrs(r.hours) : null], ["Recorded", r.date], ["Depth", r.depth_m != null ? `${fmt(r.depth_m)} m` : null],
+     ["Position", r.lat != null ? `${Number(r.lat).toFixed(3)}, ${Number(r.lon).toFixed(3)}` : null], ["Station", r.station], ["Habitat", r.habitat]]
+      .filter(([, v]) => v).map(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  const side = el("aside", {},
+    el("div", { class: "panel" }, el("h2", {}, "Where"), minimap(r), el("p", { style: "font-size:14px" }, r.place), r.note ? el("p", { class: "muted", style: "font-size:13px;margin-top:6px" }, r.note) : null),
+    el("div", { class: "panel" }, el("h2", {}, "Recording"), dl),
+    seed && r.runs.length ? el("div", { class: "panel" }, el("h2", {}, "Analyses", el("span", { class: "grow" }), el("span", { class: "mono", style: "text-transform:none;letter-spacing:0" }, r.runs.length)),
+      el("ul", { class: "history" }, r.runs.map((x) => el("li", {}, el("span", { class: "r-id" }, x.id), el("span", { class: "pill " + (x.status === "completed" ? "ready" : "missing") }, el("i"), x.status),
+        el("span", { class: "r-meta" }, `${ago(x.when)} · ${x.minutes} min · $${x.usd.toFixed(3)}${x.video ? " · video" : ""}`))))) : null);
+
+  let mainCol;
+  if (seed && r.status === "ready") {
+    const biggest = Math.max(...r.groups.map((g) => g.total));
+    mainCol = el("div", {},
+      el("section", { class: "block" }, el("h2", {}, "The whole recording"),
+        el("p", { class: "muted" }, `${hrs(r.hours)} in one picture: pitch (up) over time (right), brighter where it is louder than usual for that pitch.`),
+        el("div", { class: "overview" }, el("img", { src: `assets/${r.id}/overview.jpg`, alt: `Spectrogram of the whole recording at ${r.place}` }))),
+      el("section", { class: "block" }, el("h2", {}, "What is in it"),
+        el("p", { class: "muted" }, `${fmt(r.sounds)}${r.capped ? "+" : ""} sounds in ${r.groups.length} groups. The best of each group is below; the listening page queues all of them.`),
+        el("div", { class: "groups" }, r.groups.map((g) => el("article", { class: "group" },
+          g.best ? el("img", { src: `assets/${r.id}/clips/${g.best.id}.jpg`, alt: `Best sound of ${g.title}`, loading: "lazy" }) : null,
+          el("div", { class: "g-body" },
+            el("div", { class: "g-title" }, el("span", {}, g.title), el("span", { class: "n" }, fmt(g.total))),
+            el("div", { class: "share", title: `${fmt(g.total)} of ${fmt(r.sounds)}` }, el("i", { style: `width:${Math.max(2, g.total / biggest * 100)}%` })),
+            el("div", { class: "g-hint" }, g.hint + (g.best ? ` · best at ${new Date(g.best.t0 * 1000).toISOString().slice(11, 19)}` : "")),
+            g.best ? el("audio", { controls: true, preload: "none", src: `assets/${r.id}/clips/${g.best.id}.m4a` }) : null))))),
+      r.video ? el("section", { class: "block" }, el("h2", {}, "Teaser video"), el("p", { class: "muted" }, r.title || "The narrated short made from this recording."),
+        el("div", { class: "video" }, el("video", { controls: true, preload: "none", poster: `assets/${r.id}/cover.jpg`, src: `assets/${r.id}/video.mp4` }))) : null);
+  } else if (seed && r.status === "missing") {
+    mainCol = el("div", {},
+      el("section", { class: "block" }, el("h2", {}, "What was found last time"),
+        el("p", { class: "muted" }, `${fmt(r.sounds)} sounds in ${r.groups.length} groups. Clips and pictures need the audio file, so they can't be shown until it is linked again.`),
+        el("div", { class: "groups" }, r.groups.map((g) => el("article", { class: "group" }, el("div", { class: "g-body" },
+          el("div", { class: "g-title" }, el("span", {}, g.title), el("span", { class: "n" }, fmt(g.total))), el("div", { class: "g-hint" }, g.hint)))))));
+  } else {
+    mainCol = el("div", {}, el("section", { class: "block" }, el("h2", {}, r.status === "later" ? "Waiting to be analysed" : "Analysis"),
+      el("p", { class: "muted" }, r.status === "later" ? "Kept for later. Start the analysis when you're ready; the sounds appear here when it finishes."
+        : r.status === "ready" ? "Done (simulated). In the real app the overview, groups and best sounds appear here, like the other recordings." : "Running now. You can close this page; it carries on and appears as Ready in the library."),
+      el("div", { class: "panel" }, el("ol", { class: "steps", id: "steps" }))));
+  }
+
+  view.replaceChildren(...[
+    el("section", { class: "d-hero" },
+      el("div", { class: "band" }, seed ? el("img", { src: `assets/${r.id}/cover.jpg`, alt: "" }) : null),
+      el("div", { class: "head" },
+        el("div", { class: "who" }, pill(r), el("h1", {}, r.place),
+          el("div", { class: "facts" }, [r.date, r.depth_m != null ? `${fmt(r.depth_m)} m deep` : null, r.hours ? hrs(r.hours) : null, r.sounds ? `${fmt(r.sounds)}${r.capped ? "+" : ""} sounds` : null, r.id].filter(Boolean).map((t) => el("span", {}, t)))),
+        el("div", { class: "actions" },
+          listenButton(r),
+          r.status === "later" ? el("button", { class: "btn", type: "button", onclick: () => startAnalysis(r.id) }, "Analyse now") : null,
+          r.status === "ready" && seed ? el("button", { class: "btn", type: "button", onclick: () => toast("Prototype: this would download the Raven selection table.") }, "Selection table") : null,
+          r.kind === "added" ? el("button", { class: "btn ghost", type: "button", onclick: () => removeAdded(r.id) }, "Remove") : null))),
+    r.status === "missing" ? el("div", { class: "banner" }, el("b", {}, "The audio file has moved."), el("span", {}, `The analysis is kept, but ${r.file} is no longer where it was.`), el("span", { class: "grow" }),
+      el("button", { class: "btn small", type: "button", onclick: () => toast("Prototype: this would let you point to the file again.") }, "Link the file")) : null,
+    el("div", { class: "d-grid" }, mainCol, side)].filter(Boolean));
+  renderSteps(r);
+}
+function renderSteps(r) {
+  const ol = $("#steps");
+  if (!ol) return;
+  const p = r.status === "ready" ? 1 : r.status === "analysing" ? progressOf(r) : -1;
+  const at = p < 0 ? 1 : p >= 1 ? STEPS.length : 1 + Math.floor(p * (STEPS.length - 1));
+  ol.replaceChildren(...STEPS.map((s, i) => el("li", { class: i < at ? "done" : i === at && r.status === "analysing" ? "now" : "" },
+    el("span", { class: "dot" }, i < at ? "✓" : i + 1), el("span", {}, s), el("span", { class: "t" }, i === 0 ? ago(r.addedAt) : i === at && r.status === "analysing" ? `${Math.round(p * 100)}%` : ""))));
+}
+function startAnalysis(id) {
+  saveAdded(added().map((r) => r.id === id ? { ...r, status: "analysing", started: Date.now() } : r));
+  toast("Analysis started (simulated: about 50 seconds).");
+  route();
+}
+function removeAdded(id) {
+  saveAdded(added().filter((r) => r.id !== id));
+  toast("Removed from the library.");
+  location.hash = "#/";
+}
+
+/* ---------- add ---------- */
+let picked = [];
+function slug(name, date) {
+  const base = name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "rec";
+  let id = base, n = 2; const taken = new Set(all().map((r) => r.id));
+  while (taken.has(id)) id = `${base}-${n++}`;
+  return id;
+}
+function showFiles() {
+  $("#fileList").replaceChildren(...picked.map((f, i) => el("li", {},
+    svgIcon("M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"),
+    el("span", { class: "grow", title: f.name }, f.name), el("span", { class: "muted mono" }, f.hours ? hrs(f.hours) : "…"), el("span", { class: "muted mono" }, `${fmt(Math.max(1, Math.round(f.size / 1e6)))} MB`),
+    el("button", { class: "btn ghost small", type: "button", "aria-label": `Remove ${f.name}`, onclick: () => { picked.splice(i, 1); showFiles(); } }, "✕"))));
+  $("#addHint").textContent = picked.length ? `${picked.length} file${picked.length > 1 ? "s" : ""} · stored on this machine, never sent to a model` : "Choose at least one file.";
+}
+function take(files) {
+  for (const f of files) {
+    if (!/\.(wav|flac)$/i.test(f.name)) { toast(`${f.name}: only WAV or FLAC.`); continue; }
+    const item = { name: f.name, size: f.size, hours: null };
+    picked.push(item);
+    const a = new Audio(); const url = URL.createObjectURL(f);  // read the length from the header
+    a.preload = "metadata"; a.src = url;
+    a.onloadedmetadata = () => { if (isFinite(a.duration)) item.hours = a.duration / 3600; URL.revokeObjectURL(url); showFiles(); };
+    a.onerror = () => URL.revokeObjectURL(url);
+  }
+  showFiles();
+}
+function openAdd() {
+  picked = []; showFiles(); $("#addForm").reset();
+  $("#fHabitat").replaceChildren(el("option", { value: "" }, "Choose…"), ...HABITATS.map((h) => el("option", { value: h }, h)));
+  $("#addDlg").showModal();
+}
+$("#addBtn").addEventListener("click", openAdd);
+const drop = $("#drop");
+drop.addEventListener("click", () => $("#fileIn").click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#fileIn").click(); } });
+$("#fileIn").addEventListener("change", (e) => { take(e.target.files); e.target.value = ""; });
+for (const t of ["dragenter", "dragover"]) drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); });
+for (const t of ["dragleave", "drop"]) drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); });
+drop.addEventListener("drop", (e) => take(e.dataTransfer.files));
+$("#addForm").addEventListener("submit", (e) => {
+  if (e.submitter?.value !== "add") return;
+  if (!picked.length) { e.preventDefault(); toast("Choose at least one recording first."); return; }
+  if (!$("#fPlace").value.trim()) { e.preventDefault(); $("#fPlace").focus(); toast("Say where it was recorded."); return; }
+  const now = $("input[name=when]:checked").value === "now";
+  const num = (v) => v.trim() === "" || isNaN(Number(v)) ? null : Number(v);
+  const date = $("#fDate").value ? new Date($("#fDate").value).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  const made = picked.map((f, i) => ({
+    id: slug(f.name), place: $("#fPlace").value.trim(), station: $("#fStation").value.trim(), habitat: $("#fHabitat").value, date,
+    lat: num($("#fLat").value), lon: num($("#fLon").value), depth_m: num($("#fDepth").value), note: $("#fNote").value.trim(),
+    file: f.name, format: f.name.split(".").pop().toUpperCase(), mb: Math.max(1, Math.round(f.size / 1e6)), hours: f.hours,
+    status: now ? "analysing" : "later", started: now ? Date.now() + i * 4000 : null, addedAt: Date.now() / 1000, named: [], sounds: 0,
+  }));
+  for (const m of made) { saveAdded([...added(), m]); }  // ids are unique across the batch because slug reads the saved list
+  toast(now ? `Added ${made.length} — analysing (simulated).` : `Added ${made.length} — kept for later.`);
+  if (made.length === 1) go(made[0].id); else { location.hash = "#/"; route(); }
+});
+
+/* ---------- routing ---------- */
+function setCrumbs(r) {
+  $("#crumbs").replaceChildren(el("a", { href: "#/" }, "Library"), ...(r ? [el("span", { "aria-hidden": "true" }, "/"), el("span", {}, r.id)] : []));
+}
+function route() {
+  const m = location.hash.match(/^#\/audio\/(.+)$/);
+  if (m) renderDetail(decodeURIComponent(m[1])); else { setCrumbs(null); renderCatalogue(); }
+  document.title = m ? `${decodeURIComponent(m[1])} · Vox Maris` : "Vox Maris library";
+}
+window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
+setInterval(() => {  // keep simulated analyses moving on screen
+  const changed = tick();
+  const r = location.hash.match(/^#\/audio\/(.+)$/);
+  if (changed) { route(); return; }
+  if (r) { const rec = added().find((x) => x.id === decodeURIComponent(r[1])); if (rec?.status === "analysing") { renderSteps({ ...rec, kind: "added", addedAt: rec.addedAt }); const p = document.querySelector(".d-hero .pill"); if (p) p.replaceWith(pill(rec)); } }
+  else for (const rec of added().filter((x) => x.status === "analysing")) {
+    const c = document.querySelector(`.card[data-id="${CSS.escape(rec.id)}"]`);
+    if (c) { c.querySelector(".pill").replaceWith(pill(rec)); const b = c.querySelector(".bar i"); if (b) b.style.width = progressOf(rec) * 100 + "%"; }
+  }
+}, 1000);
+route();
+</script>
+</body></html>
