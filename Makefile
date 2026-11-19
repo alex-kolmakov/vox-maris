@@ -1,4 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources
+.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -11,6 +11,12 @@ setup:
 
 check:
 	uv run pre-commit run --all-files
+
+# The library app: starts the database, then the app on http://127.0.0.1:8780/
+# (make app HOST=<this machine's address> to open it from other devices)
+app:
+	docker compose up -d --wait marks-db
+	uv run python -m voxmaris.app $(if $(HOST),--host $(HOST)) $(if $(PORT),--port $(PORT))
 
 test:
 	uv run pytest --cov
