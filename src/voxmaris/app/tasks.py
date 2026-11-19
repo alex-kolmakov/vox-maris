@@ -1,8 +1,9 @@
-"""The Celery worker: `make worker` (or `celery -A voxmaris.app.tasks worker -Q fetch,analyse`).
+"""The Celery workers: `make worker` (or `celery -A voxmaris.app.tasks worker -Q <queue>`).
 
-Each task only hands its recording id to the job of the same name in `jobs`; all the work, and
-all the state, live there and in the database. Downloads and analyses have their own queues, so
-a long analysis does not hold up a download.
+Each task only hands its arguments to the job of the same name in `jobs`; all the work, and all
+the state, live there and in the database. Each job waits in its own queue (see
+`dispatch.QUEUES`), so a long analysis holds up neither a download nor a clip someone is
+waiting to hear.
 """
 
 from __future__ import annotations
@@ -21,8 +22,8 @@ def context() -> Context:
     return Context(connect(found.sqlalchemy_url), found, CeleryDispatch(found.broker))
 
 
-def run(job: Job, rec_id: str) -> None:
-    JOBS[job](context(), rec_id)
+def run(job: Job, *args: str) -> None:
+    JOBS[job](context(), *args)
 
 
 app = make_celery(settings.load().broker)
@@ -36,3 +37,18 @@ def fetch(rec_id: str) -> None:
 @app.task(name="voxmaris.analyse")
 def analyse(rec_id: str) -> None:
     run("analyse", rec_id)
+
+
+@app.task(name="voxmaris.page")
+def page(rec_id: str) -> None:
+    run("page", rec_id)
+
+
+@app.task(name="voxmaris.clips")
+def clips(rec_id: str, start: str) -> None:
+    run("clips", rec_id, start)
+
+
+@app.task(name="voxmaris.setup")
+def setup(scope: str = "") -> None:
+    run("setup", scope)

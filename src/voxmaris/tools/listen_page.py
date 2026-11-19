@@ -62,6 +62,7 @@ MIN_APART_S = 5.0  # near-repeats of one call wait until the distinct ones have 
 LOW_BELOW_HZ = 250.0  # a sound's centre pitch decides which pitch group it is in
 HIGH_FROM_HZ = 2000.0
 PAGE = "index.html"
+SOUNDS = "sounds.json"  # beside the page: what each sound's mark is stored against
 DEFAULT_DSN = "postgresql://voxmaris:voxmaris@127.0.0.1:5433/voxmaris"  # pragma: allowlist secret
 _CLIP = re.compile(r"^/clips/(\d+)\.(jpg|m4a)$")
 _PITCH = {
@@ -441,24 +442,40 @@ def _marked(items: list[list[Any]], groups: list[dict[str, Any]]) -> dict[int, d
     }  # fmt: skip
 
 
-def open_clips(run_dir: Path, out_dir: Path) -> tuple[Clips, dict[int, dict[str, Any]]]:
-    """A written page's clips (rendered when asked) and what each sound's mark is stored
-    against, without writing the page again."""
-    _, reader, groups, items = _prepare(run_dir)
-    return Clips(reader, items, out_dir), _marked(items, groups)
-
-
 def prepare_live(
     run_dir: Path, out_dir: Path, home: str = ""
 ) -> tuple[Clips, dict[int, dict[str, Any]]]:
     """Write the page offering every sound and render the first few of each group. Returns the
-    clips (which render the rest when asked) and what each sound's mark is stored against."""
+    clips (which render the rest when asked) and what each sound's mark is stored against,
+    which is also written beside the page (see `read_sounds`)."""
     plan, reader, groups, items = _prepare(run_dir)
     clips = Clips(reader, items, out_dir)
     for sound_id in _first_of_each(groups, items, FIRST_DECK):
         clips.ensure(sound_id)
     _write_page(run_dir, out_dir, plan, reader, groups, items, home)
-    return clips, _marked(items, groups)
+    sounds = _marked(items, groups)
+    (out_dir / SOUNDS).write_text(json.dumps(sounds))
+    return clips, sounds
+
+
+def read_sounds(out_dir: Path) -> dict[int, dict[str, Any]]:
+    """What each sound of a written page is stored against, by its number on the page."""
+    return {int(n): s for n, s in json.loads((out_dir / SOUNDS).read_text()).items()}
+
+
+def render_ahead(run_dir: Path, out_dir: Path, start: int, count: int = PER_GROUP) -> int:
+    """Render up to `count` sounds of `start`'s group that are not rendered yet, from `start`
+    on in the order the page offers them. Returns how many were rendered."""
+    _, reader, _, items = _prepare(run_dir)
+    clips = Clips(reader, items, out_dir)
+    first = clips.by_id.get(start)
+    if first is None:
+        raise PermanentError(f"no sound {start}")
+    group = [i[0] for i in items if i[1] == first[1]]
+    todo = [n for n in group[group.index(start) :] if not (clips.out / f"{n}.m4a").is_file()]
+    for sound_id in todo[:count]:
+        clips.ensure(sound_id)
+    return len(todo[:count])
 
 
 def make_server(

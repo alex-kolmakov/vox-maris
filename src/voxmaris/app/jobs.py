@@ -32,7 +32,7 @@ from voxmaris.app.db import Recording, Status, update
 from voxmaris.app.dispatch import Dispatch, Job
 from voxmaris.app.settings import Settings
 from voxmaris.limits import Limits
-from voxmaris.tools.listen_page import prepare_live
+from voxmaris.tools.listen_page import prepare_live, render_ahead
 
 AUDIO = (".wav", ".flac")
 BLOCK = 1 << 20
@@ -59,6 +59,8 @@ STAGES = (
 SEARCH = 1  # the stage that goes chunk by chunk
 LAST_WITHOUT_VIDEO = 2
 PAGE_STAGE = "Preparing the listening page"
+AHEAD = ".wanted-"  # a note in a page's clips folder: these clips are being rendered
+AHEAD_FOR_S = 120.0  # after this long without the clips, ask again
 
 
 @dataclass(frozen=True)
@@ -316,14 +318,21 @@ def analyse(ctx: Context, rec_id: str, command: Command = run_command, poll_s: f
     if process.returncode != 0 or summary.get("status") != "completed":
         _fail(ctx, rec_id, failure(process.returncode, run_dir, log))
         return
-    finish(ctx, rec_id, run_dir)
+    page(ctx, rec_id)
 
 
-def finish(ctx: Context, rec_id: str, run_dir: Path) -> None:
-    """Take what the library shows from a finished run, and write its listening page."""
-    update(ctx.sessions, rec_id, stage=PAGE_STAGE, progress=0.98)
-    taken = take_in(ctx.settings.files / rec_id, run_dir)
-    prepare_live(run_dir, ctx.settings.files / rec_id / "page", home="/")
+def page(ctx: Context, rec_id: str) -> None:
+    """Take what the library shows from a finished run, write its listening page with the first
+    clips of each group, and open it to listeners."""
+    run_dir, folder = ctx.settings.runs / rec_id, ctx.settings.files / rec_id
+    if not update(ctx.sessions, rec_id, stage=PAGE_STAGE, progress=0.98):
+        return
+    taken = media.summarise(run_dir)
+    taken["video_error"] = video_problem(media.read_json(run_dir / "summary.json"))
+    soundscape = media.read_json(run_dir / "artifacts" / "soundscape.json")
+    if soundscape:
+        media.cover(soundscape, folder / "cover.jpg")
+    prepare_live(run_dir, folder / "page", home="/")
     with ctx.sessions.begin() as session:
         rec = session.get(Recording, rec_id)
         if rec is None:
@@ -335,22 +344,45 @@ def finish(ctx: Context, rec_id: str, run_dir: Path) -> None:
         rec.status, rec.stage, rec.progress, rec.error = Status.READY, "", 1.0, ""
 
 
-def take_in(folder: Path, run_dir: Path) -> dict[str, Any]:
-    """A finished run's results for the library, and its cover picture."""
-    taken = media.summarise(run_dir)
-    taken["video_error"] = video_problem(media.read_json(run_dir / "summary.json"))
-    soundscape = media.read_json(run_dir / "artifacts" / "soundscape.json")
-    if soundscape:
-        media.cover(soundscape, folder / "cover.jpg")
-    return taken
+def clips(ctx: Context, rec_id: str, start: str) -> None:
+    """Render the next clips of a group, from sound `start` on, ahead of the listener."""
+    out = ctx.settings.files / rec_id / "page"
+    try:
+        render_ahead(ctx.settings.runs / rec_id, out, int(start))
+    finally:
+        (out / "clips" / f"{AHEAD}{start}").unlink(missing_ok=True)
 
 
-JOBS: dict[Job, Callable[[Context, str], None]] = {"fetch": fetch, "analyse": analyse}
+def want_clips(page_folder: Path, start: int) -> bool:
+    """Note that the clips from `start` on are wanted; False if that was noted only moments ago
+    (they are being rendered), so a page asking again does not queue the same work twice."""
+    note = page_folder / "clips" / f"{AHEAD}{start}"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    if note.is_file() and time.time() - note.stat().st_mtime < AHEAD_FOR_S:
+        return False
+    note.touch()
+    return True
 
 
-def import_runs(sessions: sessionmaker[Session], runs: Path, files: Path) -> list[str]:
+def setup(ctx: Context, scope: str = "") -> None:
+    """Make the map, and bring in the runs already in the runs folder: when the library is
+    empty, or always with scope "all" (runs it already has are left out)."""
+    media.relief(ctx.settings.maps, ctx.settings.files / "relief.jpg")
+    with ctx.sessions() as session:
+        empty = session.query(Recording).first() is None
+    if empty or scope == "all":
+        for rec_id in import_runs(ctx.sessions, ctx.settings.runs):
+            ctx.dispatch("page", rec_id)
+
+
+JOBS: dict[Job, Callable[..., None]] = {
+    "fetch": fetch, "analyse": analyse, "page": page, "clips": clips, "setup": setup,
+}  # fmt: skip
+
+
+def import_runs(sessions: sessionmaker[Session], runs: Path) -> list[str]:
     """Add the finished runs already in the runs folder, one per recording file (the newest run
-    of it, preferring one with a video). Returns the ids added."""
+    of it, preferring one with a video), to have their pages made. Returns the ids added."""
     best: dict[Path, Path] = {}
     for run in sorted(runs.iterdir()) if runs.is_dir() else []:
         source = Path(str(media.read_json(run / "record.json").get("source_path", "")))
@@ -370,8 +402,8 @@ def import_runs(sessions: sessionmaker[Session], runs: Path, files: Path) -> lis
             session.add(Recording(
                 id=run.name, file_name=source.name, file_path=str(source),
                 size_bytes=source.stat().st_size, duration_s=float(info.duration),
-                sample_rate=int(info.samplerate), status=Status.READY, progress=1.0,
-                **take_in(files / run.name, run),
+                sample_rate=int(info.samplerate), status=Status.QUEUED, stage=PAGE_STAGE,
+                make_video=(run / "artifacts" / "video.mp4").is_file(),
             ))  # fmt: skip
             added.append(run.name)
     return added

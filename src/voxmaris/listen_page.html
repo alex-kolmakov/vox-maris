@@ -268,6 +268,8 @@ const hz = (v) => Math.round(v).toLocaleString() + " Hz";
 const clock = (t) => { t = Math.floor(t); return Math.floor(t / 3600) + ":" + String(Math.floor(t % 3600 / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
 const mmss = (t) => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); kids.forEach((k) => e.append(k)); return e; };
+// A clip may still be rendering (the server says so and starts it); try again for a while.
+const clip = (m, url) => { let tries = 0; m.addEventListener("error", () => { if (++tries <= 40) setTimeout(() => { m.src = `${url}?try=${tries}`; }, 2000); }); m.src = url; return m; };
 const ICON_PLAY = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path class="tri" d="M8 5v14l11-7z"/><path class="pause" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 $("facts").textContent = $("facts").textContent.replace(/^[\s·]+/, "");
@@ -366,7 +368,7 @@ function pitchLine(s) {
 function stopPlaying() { if (playing) { playing.pause(); playing = null; } }
 function makeCard(id) {
   const s = info[id], st = { label: "", sure: lastSure, flag: "" };
-  const audio = el("audio", { preload: "none", src: `clips/${id}.m4a` });
+  const audio = clip(el("audio", { preload: "none" }), `clips/${id}.m4a`);
   const playBtn = el("button", { className: "play", type: "button", innerHTML: ICON_PLAY, title: "Play or pause (Space)" });
   playBtn.setAttribute("aria-label", `Play sound ${id}`);
   const fill = el("i"), track = el("div", { className: "track" }, fill), time = el("span", { className: "time", textContent: "0:00" });
@@ -385,7 +387,7 @@ function makeCard(id) {
   playBtn.onclick = () => { setActive(id, false); audio.paused ? play() : audio.pause(); };
   track.onclick = (e) => { const r = track.getBoundingClientRect(); if (audio.duration) audio.currentTime = audio.duration * (e.clientX - r.left) / r.width; };
 
-  const img = el("img", { src: `clips/${id}.jpg`, alt: `Spectrogram of sound ${id}: pitch over time, with the detector's selection dashed`, loading: "lazy" });
+  const img = clip(el("img", { alt: `Spectrogram of sound ${id}: pitch over time, with the detector's selection dashed`, loading: "lazy" }), `clips/${id}.jpg`);
   const shot = el("button", { className: "shot", type: "button", title: "Enlarge" }, img, el("span", { className: "miss", textContent: "The picture could not be loaded." }));
   shot.setAttribute("aria-label", `Enlarge the spectrogram of sound ${id}`);
   img.onerror = () => shot.classList.add("bad");
@@ -481,7 +483,7 @@ function renderGroup(i) {
     undo.setAttribute("aria-label", `Undo the answer for sound ${id}`);
     undo.onclick = () => { send(id, null); setActive(id, false); };
     return el("li", {}, el("div", { className: "what" }, Object.assign(el("span"), { textContent: `#${id} ${SAYS[state(m)](m)}` }), el("small", { textContent: [m.flag && FLAG_LONG[m.flag], m.note].filter(Boolean).join(" · ") })),
-      el("audio", { controls: true, preload: "none", src: `clips/${id}.m4a` }), undo);
+      clip(el("audio", { controls: true, preload: "none" }), `clips/${id}.m4a`), undo);
   }));
 }
 

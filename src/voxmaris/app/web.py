@@ -35,6 +35,7 @@ from voxmaris.app import media
 from voxmaris.app.db import BUSY, COLUMNS, Recording, Status, update
 from voxmaris.app.dispatch import Dispatch
 from voxmaris.app.jobs import (
+    PAGE_STAGE,
     Context,
     TooLarge,
     UnsafeLink,
@@ -44,46 +45,42 @@ from voxmaris.app.jobs import (
     queue,
     safe_name,
     save_stream,
+    want_clips,
 )
 from voxmaris.app.settings import Settings
-from voxmaris.errors import PermanentError
-from voxmaris.tools.listen_page import Clips, open_clips, prepare_live
+from voxmaris.tools.listen_page import read_sounds
 from voxmaris.tools.marks import MarkStore, annotator_name, clean_mark, selection_table
 
 PAGE_FILES = {"index.html", "data.js", "game.js", "overview.png", "video.mp4"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-Opened = tuple[Clips, dict[int, dict[str, Any]]]  # a page's clips, and its sounds by number
+Sounds = dict[int, dict[str, Any]]  # a page's sounds by number: what a mark is stored against
 
 
 class Pages:
-    """Each ready recording's listening page and its clips, opened once per recording."""
+    """Each written listening page's sounds (what a mark is stored against, by number), read
+    once from the file the page job writes beside it. Nothing here opens a recording."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.opened: dict[str, Opened] = {}
-        self.locks: dict[str, threading.Lock] = {}
+        self.sounds: dict[str, Sounds] = {}
         self.guard = threading.Lock()
 
     def folder(self, rec_id: str) -> Path:
         return self.settings.files / rec_id / "page"
 
-    def open(self, rec_id: str) -> Opened:
-        """The page's clips and sounds; the page is written first if it never was (a run that
-        was imported rather than analysed here)."""
+    def open(self, rec_id: str) -> Sounds | None:
+        """The page's sounds; None when its page is not written yet."""
         with self.guard:
-            lock = self.locks.setdefault(rec_id, threading.Lock())
-        with lock:
-            if rec_id not in self.opened:
-                run, out = self.settings.runs / rec_id, self.folder(rec_id)
-                written = (out / "index.html").is_file()
-                self.opened[rec_id] = (
-                    open_clips(run, out) if written else prepare_live(run, out, "/")
-                )
-            return self.opened[rec_id]
+            if rec_id not in self.sounds:
+                try:
+                    self.sounds[rec_id] = read_sounds(self.folder(rec_id))
+                except (OSError, ValueError):
+                    return None
+            return self.sounds[rec_id]
 
     def forget(self, rec_id: str) -> None:
         with self.guard:
-            self.opened.pop(rec_id, None)
+            self.sounds.pop(rec_id, None)
 
 
 @dataclass(frozen=True)
@@ -302,17 +299,20 @@ def _blocks(stream: AsyncIterator[bytes]) -> Iterator[bytes]:
 page = APIRouter(prefix="/r/{rec_id}")
 
 
-def _opened(rec_id: RecId, app: App, db: Db) -> Opened:
-    """The recording's page, opened; 404 until it is ready."""
+def _opened(rec_id: RecId, app: App, db: Db) -> Sounds:
+    """The recording's page; 404 until it is ready. A ready recording whose page is missing
+    (made before pages were written by a job) has it made, and is ready again after."""
     if _found(db, rec_id).status != Status.READY:
         raise HTTPException(404, "it is not ready to listen to yet")
-    try:
-        return app.pages.open(rec_id)
-    except (PermanentError, OSError, ValueError, KeyError) as err:
-        raise HTTPException(500, f"the listening page could not be made: {err}") from err
+    sounds = app.pages.open(rec_id)
+    if sounds is None:
+        update(app.sessions, rec_id, status=Status.QUEUED, stage=PAGE_STAGE)
+        app.dispatch("page", rec_id)
+        raise HTTPException(404, "its listening page is being made; try again in a minute")
+    return sounds
 
 
-Page = Annotated[Opened, Depends(_opened)]
+Page = Annotated[Sounds, Depends(_opened)]
 
 
 @library.get("/r/{rec_id}")
@@ -325,36 +325,39 @@ def page_index(rec_id: RecId, app: App, _: Page) -> FileResponse:
     return _file(app.pages.folder(rec_id) / "index.html")
 
 
-@page.get("/clips/{sound}.{kind}")
-def clip(sound: int, kind: str, opened: Page) -> FileResponse:
-    clips, _ = opened
-    if kind not in ("jpg", "m4a"):
+@page.get("/clips/{sound}.{kind}", response_model=None)
+def clip(rec_id: RecId, sound: int, kind: str, app: App, sounds: Page) -> FileResponse | Response:
+    """A rendered clip; one not rendered yet is asked of the clips job (with the rest of its
+    group after it), and the page tries again shortly."""
+    if kind not in ("jpg", "m4a") or sound not in sounds:
         raise HTTPException(404, "no such clip")
-    try:
-        clips.ensure(sound)
-    except PermanentError as err:
-        raise HTTPException(404, "no such clip") from err
-    return _file(clips.out / f"{sound}.{kind}")
+    folder = app.pages.folder(rec_id)
+    path = folder / "clips" / f"{sound}.{kind}"
+    if path.is_file():
+        return FileResponse(path)
+    if want_clips(folder, sound):
+        app.dispatch("clips", rec_id, str(sound))
+    return Response(status_code=503, headers={"Retry-After": "2"})
 
 
 @page.get("/api/marks")
-def page_marks(rec_id: RecId, app: App, opened: Page, annotator: str = "") -> dict[str, Any]:
-    number = {v["key"]: str(n) for n, v in opened[1].items()}
+def page_marks(rec_id: RecId, app: App, sounds: Page, annotator: str = "") -> dict[str, Any]:
+    number = {v["key"]: str(n) for n, v in sounds.items()}
     saved = app.marks.load(rec_id, annotator_name(annotator))
     return {"marks": {number[k]: m for k, m in saved.items() if k in number}}
 
 
-def _sound(opened: Opened, sound: int) -> dict[str, Any]:
-    if sound not in opened[1]:
+def _sound(sounds: Sounds, sound: int) -> dict[str, Any]:
+    if sound not in sounds:
         raise HTTPException(404, "no such sound")
-    return opened[1][sound]
+    return sounds[sound]
 
 
 @page.put("/api/marks/{sound}", status_code=204)
 def mark(
-    rec_id: RecId, sound: int, app: App, opened: Page, body: Annotated[dict[str, Any], Body()]
+    rec_id: RecId, sound: int, app: App, sounds: Page, body: Annotated[dict[str, Any], Body()]
 ) -> Response:
-    box = _sound(opened, sound)
+    box = _sound(sounds, sound)
     try:
         cleaned = clean_mark(body)
     except ValueError as err:
@@ -364,8 +367,8 @@ def mark(
 
 
 @page.delete("/api/marks/{sound}", status_code=204)
-def unmark(rec_id: RecId, sound: int, app: App, opened: Page, annotator: str = "") -> Response:
-    app.marks.remove(rec_id, annotator_name(annotator), _sound(opened, sound)["key"])
+def unmark(rec_id: RecId, sound: int, app: App, sounds: Page, annotator: str = "") -> Response:
+    app.marks.remove(rec_id, annotator_name(annotator), _sound(sounds, sound)["key"])
     return Response(status_code=204)
 
 

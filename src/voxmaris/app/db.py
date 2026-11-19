@@ -11,6 +11,8 @@ from typing import Any
 from sqlalchemy import JSON, BigInteger, DateTime, Engine, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
+from voxmaris.app.migrate import upgrade
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -76,9 +78,9 @@ COLUMNS = tuple(c.name for c in Recording.__table__.columns)
 
 
 def connect(url: str) -> sessionmaker[Session]:
-    """Sessions on the database at `url`, with the table made if it is not there."""
+    """Sessions on the database at `url`, brought up to date with the migrations first."""
+    upgrade(url)
     engine: Engine = create_engine(url, pool_pre_ping=True)
-    Base.metadata.create_all(engine)
     return sessionmaker(engine, expire_on_commit=False)
 
 

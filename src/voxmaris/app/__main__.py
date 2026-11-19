@@ -11,10 +11,9 @@ from kombu.exceptions import OperationalError as QueueError
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError as DatabaseError
 
-from voxmaris.app import media, settings
+from voxmaris.app import settings
 from voxmaris.app.db import Recording, Status, connect
 from voxmaris.app.dispatch import CeleryDispatch
-from voxmaris.app.jobs import import_runs
 from voxmaris.app.web import create_app
 from voxmaris.tools.marks import PostgresMarks
 
@@ -44,7 +43,6 @@ def main() -> int:
         return 1
     found.files.mkdir(parents=True, exist_ok=True)
     with sessions.begin() as db:
-        empty = db.query(Recording).first() is None
         db.execute(
             update(Recording)
             .where(Recording.status == Status.UPLOADING)
@@ -52,12 +50,10 @@ def main() -> int:
             .values(status=Status.FAILED, stage="",
                     error="The upload was interrupted. Remove this and add it again.")
         )  # fmt: skip
-    if empty:
-        added = import_runs(sessions, found.runs, found.files)
-        sys.stdout.write(f"added {len(added)} finished runs\n" if added else "")
-    media.relief(found.maps, found.files / "relief.jpg")
+    dispatch("setup")  # the map, and the runs already there when the library is empty
     app = create_app(found, sessions, dispatch, marks)
     sys.stdout.write(f"Vox Maris library: http://{found.host}:{found.port}/\n")
+    sys.stdout.flush()
     uvicorn.run(app, host=found.host, port=found.port, log_level="warning")
     return 0
 

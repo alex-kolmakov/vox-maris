@@ -1,7 +1,8 @@
-"""How a job gets run. The web app only ever says `dispatch("analyse", rec_id)`.
+"""How a job gets run. The web app only ever says, for example, `dispatch("analyse", rec_id)`.
 
-A job is a plain function of a recording id (see `jobs.JOBS`): it reads the recording from the
-database, does its work on the files, and writes the result back. So the same job runs:
+A job is a plain function (see `jobs.JOBS`) of a few text arguments, usually a recording id: it
+reads what it needs from the database and the files, does the work, and writes the result back.
+So the same job runs:
 
   in a Celery worker      `CeleryDispatch` (today, on this machine)
   as a one-off process    `python -m voxmaris.app.job analyse <id>` (what a serverless job runs)
@@ -18,10 +19,11 @@ from typing import Literal, Protocol
 
 from celery import Celery
 
-Job = Literal["fetch", "analyse"]
-JOB_NAMES: tuple[Job, ...] = ("fetch", "analyse")
-
-
+Job = Literal["fetch", "analyse", "page", "clips", "setup"]
+# Which queue each job waits in: a clip someone is waiting for never waits behind an analysis.
+QUEUES: dict[Job, str] = {
+    "fetch": "fetch", "analyse": "analyse", "page": "render", "clips": "render", "setup": "render",
+}  # fmt: skip
 HOUR = 3600
 
 
@@ -40,27 +42,31 @@ def make_celery(broker: str) -> Celery:
 
 
 class Dispatch(Protocol):
-    def __call__(self, job: Job, rec_id: str) -> None: ...
+    def __call__(self, job: Job, *args: str) -> None: ...
 
 
 class CeleryDispatch:
-    """Queue the job for the Celery worker (`make worker`)."""
+    """Queue the job for the Celery workers (`make worker`)."""
 
     def __init__(self, broker: str) -> None:
         self.celery = make_celery(broker)
 
-    def __call__(self, job: Job, rec_id: str) -> None:
-        self.celery.send_task(f"voxmaris.{job}", args=[rec_id], queue=job)
+    def __call__(self, job: Job, *args: str) -> None:
+        self.celery.send_task(f"voxmaris.{job}", args=list(args), queue=QUEUES[job])
 
 
 class InlineDispatch:
     """Run the job right here, in a thread, as soon as it is dispatched (for tests)."""
 
-    def __init__(self, run: Callable[[Job, str], None]) -> None:
+    def __init__(self, run: Callable[..., None]) -> None:
         self.run = run
         self.threads: list[threading.Thread] = []
 
-    def __call__(self, job: Job, rec_id: str) -> None:
-        thread = threading.Thread(target=self.run, args=(job, rec_id), daemon=True)
+    def __call__(self, job: Job, *args: str) -> None:
+        thread = threading.Thread(target=self.run, args=(job, *args), daemon=True)
         self.threads.append(thread)
         thread.start()
+
+    def join(self) -> None:
+        for thread in list(self.threads):
+            thread.join(timeout=60)

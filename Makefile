@@ -1,4 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker
+.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker migration
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -19,12 +19,19 @@ app:
 	docker compose up -d --wait
 	uv run python -m voxmaris.app
 
-# Downloads run beside an analysis; analyses run one at a time.
+# Three workers, one per queue: downloads (two at a time), analyses (one at a time), and
+# rendering pages and clips (two at a time, never behind an analysis).
 worker:
 	docker compose up -d --wait
 	trap 'kill 0' INT TERM EXIT; \
 	uv run celery -A voxmaris.app.tasks worker -Q fetch -c 2 -n fetch@%h --loglevel=INFO & \
+	uv run celery -A voxmaris.app.tasks worker -Q render -c 2 -n render@%h --loglevel=INFO & \
 	uv run celery -A voxmaris.app.tasks worker -Q analyse -c 1 -n analyse@%h --loglevel=INFO
+
+# A new migration from changes to the library's table (app/db.py). Read it before committing.
+migration:
+	test -n "$(MSG)" || (echo 'say what changed: make migration MSG="..."' && exit 1)
+	uv run python -m voxmaris.app.migrate new "$(MSG)"
 
 test:
 	uv run pytest --cov
