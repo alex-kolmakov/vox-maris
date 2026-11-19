@@ -257,9 +257,10 @@ def _prepare(
 
 def _write_page(
     run_dir: Path, out_dir: Path, plan: dict[str, Any], reader: _Reader,
-    groups: list[dict[str, Any]], shown: list[list[Any]],
+    groups: list[dict[str, Any]], shown: list[list[Any]], home: str = "",
 ) -> None:  # fmt: skip
-    """The page, its data and its overview picture; `shown` are the sounds the page can offer."""
+    """The page, its data and its overview picture; `shown` are the sounds the page can offer.
+    `home` is the address of the library the page belongs to, if any; the top bar leads back."""
     out_dir.mkdir(parents=True, exist_ok=True)
     figure = plt.figure(figsize=(12.0, 4.2), dpi=100)
     reader._map(figure.add_axes((0.09, 0.2, 0.88, 0.72)), ())
@@ -285,13 +286,37 @@ def _write_page(
     )
     page = resources.files("voxmaris").joinpath("listen_page.html").read_text()
     found = f"{'at least ' if plan.get('capped') else ''}{total:,}"
+    crumb = '<span class="crumb">Listen</span>'
+    if home:
+        crumb = f'<a class="crumb" href="{html.escape(home)}">Library</a>{crumb}'
     fields = {
-        "title": title, "facts": facts, "found": found,
-        "video": '<video controls src="video.mp4"></video>' if video.is_file() else "",
+        "title": title, "facts": facts, "found": found, "home": html.escape(home or "#"),
+        "crumb": crumb, "video": _video_block(run_dir) if video.is_file() else "",
     }  # fmt: skip
     for name, value in fields.items():
         page = page.replace("{{" + name + "}}", value)
     (out_dir / PAGE).write_text(page)
+
+
+def _video_block(run_dir: Path) -> str:
+    """The teaser, a button to save it, and the title and description written for posting it."""
+    name = html.escape(f"{run_dir.name}-teaser.mp4")
+    block = (
+        '<video controls preload="metadata" src="video.mp4"></video><div class="promo">'
+        f'<a class="btn small primary" href="video.mp4" download="{name}">Download the teaser</a>'
+    )
+    try:
+        post = json.loads((run_dir / "artifacts" / "youtube.json").read_text())
+    except (OSError, ValueError):
+        post = {}
+    if isinstance(post, dict) and post.get("title"):
+        text = f"{post['title']}\n\n{post.get('description', '')}".strip()
+        block += (
+            "<details><summary>Text for posting it</summary>"
+            f'<textarea readonly aria-label="Title and description">{html.escape(text)}</textarea>'
+            "</details>"
+        )
+    return block + "</div>"
 
 
 def build_page(run_dir: Path, out_dir: Path, per_group: int = PER_GROUP) -> Path:
@@ -416,20 +441,29 @@ def _marked(items: list[list[Any]], groups: list[dict[str, Any]]) -> dict[int, d
     }  # fmt: skip
 
 
-def make_server(
-    run_dir: Path, out_dir: Path, port: int = 8765, store: MarkStore | None = None
-) -> ThreadingHTTPServer:
-    """Write the page offering every sound, render the first few of each group, and return a
-    local server that renders the rest when the page asks, and keeps marks in `store` (without
-    one, the page keeps them in the browser). Nothing leaves this machine."""
+def prepare_live(
+    run_dir: Path, out_dir: Path, home: str = ""
+) -> tuple[Clips, dict[int, dict[str, Any]]]:
+    """Write the page offering every sound and render the first few of each group. Returns the
+    clips (which render the rest when asked) and what each sound's mark is stored against."""
     plan, reader, groups, items = _prepare(run_dir)
     clips = Clips(reader, items, out_dir)
     for sound_id in _first_of_each(groups, items, FIRST_DECK):
         clips.ensure(sound_id)
-    _write_page(run_dir, out_dir, plan, reader, groups, items)
+    _write_page(run_dir, out_dir, plan, reader, groups, items, home)
+    return clips, _marked(items, groups)
+
+
+def make_server(
+    run_dir: Path, out_dir: Path, port: int = 8765, store: MarkStore | None = None
+) -> ThreadingHTTPServer:
+    """A local server for one run's page that renders the rest of the clips when the page asks,
+    and keeps marks in `store` (without one, the page keeps them in the browser). Nothing leaves
+    this machine."""
+    clips, sounds = prepare_live(run_dir, out_dir)
     handler = type(
         "Handler", (_Handler,),
-        {"clips": clips, "store": store, "run": run_dir.name, "sounds": _marked(items, groups)},
+        {"clips": clips, "store": store, "run": run_dir.name, "sounds": sounds},
     )  # fmt: skip
     return ThreadingHTTPServer(("127.0.0.1", port), partial(handler, directory=str(out_dir)))
 

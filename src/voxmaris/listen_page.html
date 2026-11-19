@@ -145,6 +145,9 @@ summary{cursor:pointer;color:var(--ink2);font-size:14px;padding:8px 0}
 /* Recording details */
 .rec{margin-top:40px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:0 16px}
 .rec[open]{padding-bottom:16px}.rec video,.rec img{width:100%;border-radius:8px;display:block;margin-top:12px;background:var(--scope)}
+.promo{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:12px}
+.promo details{flex:1 1 100%}.promo textarea{width:100%;min-height:120px;margin-top:8px;background:var(--bg2);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:10px;font:13px/1.5 var(--sans);resize:vertical}
+a.crumb{text-decoration:none}a.crumb:hover{color:var(--accent)}
 .rec h3{font:600 14px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink2);margin-top:16px}
 
 dialog{max-width:min(92vw,760px);width:100%;border:1px solid var(--line2);border-radius:14px;background:var(--surface);color:var(--ink);padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
@@ -172,8 +175,8 @@ dialog img{width:100%;border-radius:8px;display:block}
 </style></head><body>
 <main>
 <header class="top">
- <a class="brand" href="#"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 9v6M22 12h-1"/></svg>Vox Maris</a>
- <span class="crumb">Listen</span><span class="grow"></span>
+ <a class="brand" href="{{home}}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 9v6M22 12h-1"/></svg>Vox Maris</a>
+ {{crumb}}<span class="grow"></span>
  <button class="btn small ghost" id="openGuide" type="button">How this works</button>
  <button class="btn small ghost" id="openHelp" type="button" aria-haspopup="dialog"><span class="kbd">?</span> Shortcuts</button>
  <label class="who">Annotator <input id="who" maxlength="40" placeholder="me" autocomplete="off"></label>
@@ -280,8 +283,8 @@ function status(kind, text, title = "") {
 // Marks live in the database when the page is served with one, else in this browser.
 function saveLocal() { store.set(localKey(), JSON.stringify(marks)); }
 async function push(id, mark) {
-  const r = mark ? await fetch("/api/marks/" + id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...mark, annotator: who() }) })
-                 : await fetch("/api/marks/" + id + "?annotator=" + encodeURIComponent(who()), { method: "DELETE" });
+  const r = mark ? await fetch("api/marks/" + id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...mark, annotator: who() }) })
+                 : await fetch("api/marks/" + id + "?annotator=" + encodeURIComponent(who()), { method: "DELETE" });
   if (!r.ok) throw new Error("server said " + r.status);
 }
 async function flush() {
@@ -304,7 +307,7 @@ function send(id, mark, record = true) {
 async function load() {
   marks = {}; db = false; unsaved.clear(); history.length = 0; lastLevel = null;
   try {
-    const r = await fetch("/api/marks?annotator=" + encodeURIComponent(who()));
+    const r = await fetch("api/marks?annotator=" + encodeURIComponent(who()));
     if (r.ok) { marks = (await r.json()).marks; db = true; }
   } catch (e) {}
   if (!db) { try { marks = JSON.parse(store.get(localKey()) || "{}"); } catch (e) {} }
@@ -312,7 +315,7 @@ async function load() {
   else status("local", "Saved in this browser only", "No database is connected. Download the table to keep your answers elsewhere.");
   document.querySelectorAll(".export").forEach((a) => {
     a.textContent = db ? "Download selection table" : "Download marks (CSV)";
-    a.href = db ? "/api/selections.txt?annotator=" + encodeURIComponent(who()) : "#";
+    a.href = db ? "api/selections.txt?annotator=" + encodeURIComponent(who()) : "#";
   });
   sections.forEach((s) => { Object.values(s.cards).forEach((c) => c.el.remove()); s.cards = {}; });
   activeId = null;
