@@ -54,7 +54,7 @@ def main() -> int:
     app = create_app(found, sessions, dispatch, marks)
     sys.stdout.write(f"Vox Maris library: http://{found.host}:{found.port}/\n")
     sys.stdout.flush()
-    uvicorn.run(app, host=found.host, port=found.port, log_level="warning")
+    uvicorn.run(app, host=found.bind or found.host, port=found.port, log_level="warning")
     return 0
 
 

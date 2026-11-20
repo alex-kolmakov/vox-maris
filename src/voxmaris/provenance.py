@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,17 @@ def _git(repo: Path, *arguments: str) -> str:
 
 
 def require_committed(repo: Path) -> str:
-    """Return the commit, or refuse: a video from uncommitted code cannot be remade."""
+    """Return the commit, or refuse: a video from uncommitted code cannot be remade. A copy of
+    the code without its repository (a container image) names the commit it was built from in
+    VOXMARIS_COMMIT; an image built from uncommitted code leaves it empty, and is refused."""
+    if not (repo / ".git").exists():
+        commit = os.environ.get("VOXMARIS_COMMIT", "").strip()
+        if not commit:
+            raise DirtyRepositoryError(
+                "this copy of the code has no repository and was not built from a commit "
+                "(VOXMARIS_COMMIT is empty): commit your changes and build the image again"
+            )
+        return commit
     changes = _git(repo, "status", "--porcelain")
     if changes:
         raise DirtyRepositoryError(f"commit your changes before making a video:\n{changes}")

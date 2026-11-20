@@ -1,7 +1,33 @@
-# What the library app runs on, reachable from this machine only. Start both with
-# `docker compose up -d`.
+# The whole library, on this machine: `make up` (builds the images and starts everything; every
+# service restarts by itself, also after a reboot) and `make down`. Settings are in `.env`, which
+# `make up` writes the first time (VOXMARIS_DATA, VOXMARIS_PUBLISH, HF_CACHE).
 #   marks-db  Postgres: the recordings and every mark (data in the `marks-data` volume)
-#   queue     Redis: the jobs waiting for the worker (nothing kept in it that matters)
+#   queue     Redis: the jobs waiting for a worker (nothing kept in it that matters)
+#   web       the library at http://${VOXMARIS_PUBLISH}:8780/
+#   fetch     downloads recordings from links (two at a time)
+#   render    listening pages and clips (two at a time, never behind an analysis)
+#   analyse   `voxmaris run`: finds the sounds and makes the teaser (one at a time)
+# Postgres and Redis also answer on 127.0.0.1 (5433, 6379), for `make app`/`make worker` and tests.
+
+x-settings: &settings
+  VOXMARIS_DATA: ${VOXMARIS_DATA:?run make up once, or set VOXMARIS_DATA in .env}
+  VOXMARIS_MARKS_DSN: postgresql://voxmaris:voxmaris@marks-db:5432/voxmaris  # pragma: allowlist secret
+  VOXMARIS_BROKER: redis://queue:6379/0
+  VOXMARIS_HOST: ${VOXMARIS_PUBLISH:-127.0.0.1}
+
+x-app: &app
+  image: voxmaris-app
+  build: { context: ., target: app, args: { VOXMARIS_COMMIT: "${VOXMARIS_COMMIT:-}" } }
+  restart: unless-stopped
+  environment: *settings
+  # the data folder at the same path as on this machine, so paths in the database hold in both
+  volumes: ["${VOXMARIS_DATA}:${VOXMARIS_DATA}"]
+
+x-worker: &worker
+  <<: *app
+  depends_on:
+    web: { condition: service_healthy }  # the web app brings the database up to date first
+
 services:
   marks-db:
     image: postgres:16
@@ -9,7 +35,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: voxmaris
-      POSTGRES_PASSWORD: voxmaris  # pragma: allowlist secret (local development only, 127.0.0.1)
+      POSTGRES_PASSWORD: voxmaris  # pragma: allowlist secret (local only)
       POSTGRES_DB: voxmaris
     ports:
       - "127.0.0.1:5433:5432"
@@ -30,6 +56,40 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 10
+
+  web:
+    <<: *app
+    command: ["python", "-m", "voxmaris.app"]
+    environment:
+      <<: *settings
+      VOXMARIS_BIND: 0.0.0.0
+    ports:
+      - "${VOXMARIS_PUBLISH:-127.0.0.1}:8780:8780"
+    depends_on:
+      marks-db: { condition: service_healthy }
+      queue: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/recordings', timeout=5)"]
+      interval: 10s
+      start_period: 30s
+      retries: 5
+
+  fetch:
+    <<: *worker
+    command: ["celery", "-A", "voxmaris.app.tasks", "worker", "-Q", "fetch", "-c", "2", "-n", "fetch@%h"]
+
+  render:
+    <<: *worker
+    command: ["celery", "-A", "voxmaris.app.tasks", "worker", "-Q", "render", "-c", "2", "-n", "render@%h"]
+
+  analyse:
+    <<: *worker
+    image: voxmaris-analysis
+    build: { context: ., target: analysis, args: { VOXMARIS_COMMIT: "${VOXMARIS_COMMIT:-}" } }
+    volumes:
+      - "${VOXMARIS_DATA}:${VOXMARIS_DATA}"
+      # the voice and Whisper weights (Kokoro, faster-whisper), downloaded once and kept here
+      - "${HF_CACHE:?run make up once, or set HF_CACHE in .env}:/home/app/.cache/huggingface"
 
 volumes:
   marks-data:

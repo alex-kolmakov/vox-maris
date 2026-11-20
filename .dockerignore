@@ -1,0 +1,11 @@
+# Only what an image needs: pyproject.toml, uv.lock, README.md, src/ and workers/.
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!src/**
+!workers/**
+**/__pycache__
+**/*.pyc
+workers/.venv
+workers/requirements-linux.in

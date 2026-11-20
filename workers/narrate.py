@@ -16,12 +16,33 @@ import re
 import sys
 from pathlib import Path
 
-import mlx_whisper
 import numpy as np
 import soundfile as sf
 import torch
 
-WHISPER = "mlx-community/whisper-large-v3-turbo"
+WHISPER = "mlx-community/whisper-large-v3-turbo"  # on Apple silicon, through mlx-whisper
+WHISPER_ELSEWHERE = "large-v3-turbo"  # the same model through faster-whisper, on CPU (Linux)
+
+
+class Listener:
+    """Whisper, to hear each narrated segment back: mlx-whisper on a Mac, faster-whisper elsewhere."""
+
+    def __init__(self):
+        try:
+            import mlx_whisper  # noqa: PLC0415  (only Apple silicon has it)
+
+            self.engine = "mlx-whisper"
+            self.hear = lambda path: mlx_whisper.transcribe(path, path_or_hf_repo=WHISPER)["text"]
+        except ImportError:
+            from faster_whisper import WhisperModel  # noqa: PLC0415
+
+            model = WhisperModel(WHISPER_ELSEWHERE, device="cpu", compute_type="int8")
+            self.engine = "faster-whisper"
+            self.hear = lambda path: " ".join(
+                s.text for s in model.transcribe(path, language="en")[0]
+            )
+
+
 SEED = 7
 GOOD_RECALL = 0.85
 WORD = re.compile(r"[a-z']+")
@@ -150,6 +171,8 @@ def main():
     out = Path(request["out_dir"])
     voice = request["voice"]
     engine = Kokoro(voice) if KOKORO_VOICE.match(voice) else Ming(voice, request["ming_dir"])
+    listener = Listener()
+    (out / "listener.json").write_text(json.dumps({"engine": listener.engine}))
     report = {}
     for segment, text in request["texts"].items():
         best = None
@@ -157,7 +180,7 @@ def main():
             audio = speak(engine, text, attempt)
             path = out / f"{segment}.try{attempt}.wav"
             sf.write(path, audio, engine.rate)
-            heard = mlx_whisper.transcribe(str(path), path_or_hf_repo=WHISPER)["text"]
+            heard = listener.hear(str(path))
             score = recall(text, heard)
             if best is None or score > best["recall"]:
                 best = {

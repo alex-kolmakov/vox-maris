@@ -1,4 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker migration
+.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker migration lock-media-linux up down logs
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -12,17 +12,39 @@ setup:
 check:
 	uv run pre-commit run --all-files
 
-# The library app: the web app (make app) and the worker that runs its jobs (make worker), each
-# in its own terminal. Both start the database and the queue first. Settings: VOXMARIS_HOST (e.g.
-# this machine's Tailscale address, to open it from your other devices) and VOXMARIS_PORT.
-app:
-	docker compose up -d --wait
+# The whole library in Docker (docker-compose.yml): builds the images and starts every service;
+# they restart by themselves, also after a reboot. The first run writes .env: the data folder,
+# the Hugging Face cache, and the address to publish the library on (PUBLISH=..., for example
+# this machine's Tailscale address; 127.0.0.1 if not given). Images built from uncommitted code
+# run, but make no teaser videos: a video records the commit that made it.
+PUBLISH ?= 127.0.0.1
+COMMIT = $(shell git status --porcelain | grep -q . || git rev-parse HEAD)
+
+up: .env
+	VOXMARIS_COMMIT=$(COMMIT) docker compose up -d --build
+	@test -n "$(COMMIT)" || echo "note: uncommitted changes, so this build makes no teaser videos"
+
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f --tail=100 web fetch render analyse
+
+.env:
+	printf 'VOXMARIS_DATA=%s\nHF_CACHE=%s\nVOXMARIS_PUBLISH=%s\n' "$(abspath ../vox-maris-data)" "$(HOME)/.cache/huggingface" "$(PUBLISH)" > .env
+	cat .env
+
+# For working on the code without the app images: the web app (make app) and the workers (make
+# worker), each in its own terminal, on the database and the queue in Docker. Settings:
+# VOXMARIS_HOST and VOXMARIS_PORT. Stop the app containers first (make down).
+app: .env
+	docker compose up -d --wait marks-db queue
 	uv run python -m voxmaris.app
 
 # Three workers, one per queue: downloads (two at a time), analyses (one at a time), and
 # rendering pages and clips (two at a time, never behind an analysis).
-worker:
-	docker compose up -d --wait
+worker: .env
+	docker compose up -d --wait marks-db queue
 	trap 'kill 0' INT TERM EXIT; \
 	uv run celery -A voxmaris.app.tasks worker -Q fetch -c 2 -n fetch@%h --loglevel=INFO & \
 	uv run celery -A voxmaris.app.tasks worker -Q render -c 2 -n render@%h --loglevel=INFO & \
@@ -43,6 +65,15 @@ gate:
 eval-local:
 	~/.lmstudio/bin/lms load $(MODEL) --context-length $(CONTEXT) -y
 	uv run python evals/local_agent.py $(PROFILE) $(REPEATS); status=$$?; ~/.lmstudio/bin/lms unload --all; exit $$status
+
+# The workers' Linux environment (the analysis image): the Mac lock without the Apple-only mlx
+# packages, with faster-whisper for the listen-back and CPU-only torch, for Linux on ARM.
+lock-media-linux:
+	grep -v -E '^(mlx|mlx-metal|mlx-whisper)==' workers/requirements.lock > workers/requirements-linux.in
+	echo 'faster-whisper==1.2.1' >> workers/requirements-linux.in
+	uv pip compile workers/requirements-linux.in --python-version 3.12 \
+		--python-platform aarch64-manylinux_2_28 --index https://download.pytorch.org/whl/cpu \
+		--index-strategy unsafe-best-match --no-annotate -o workers/requirements-linux.lock
 
 setup-media:
 	uv venv workers/.venv --python 3.12

@@ -81,7 +81,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="reuse an existing dive mp4 instead of asking the video model for one",
     )
     run.add_argument("--script-from", default=None, help="reuse a saved script.json exactly")
-    run.add_argument("--media-python", default=str(WORKERS / ".venv/bin/python"))
+    run.add_argument(
+        "--media-python",
+        default=os.environ.get("VOXMARIS_MEDIA_PYTHON") or str(WORKERS / ".venv/bin/python"),
+        help="environment for narration and whale models; default workers/.venv",
+    )
     run.add_argument(
         "--speech-python",
         default=os.environ.get("VOXMARIS_SPEECH_PYTHON", ""),

@@ -48,9 +48,17 @@ def test_untracked_files_refuse_the_video(tmp_path: Path) -> None:
         require_committed(repo)
 
 
-def test_a_folder_that_is_not_a_repository_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(DirtyRepositoryError, match="not a git"):
+def test_code_without_its_repository_needs_the_commit_it_was_built_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VOXMARIS_COMMIT", raising=False)
+    with pytest.raises(DirtyRepositoryError, match="not built from a commit"):
         require_committed(tmp_path)
+    monkeypatch.setenv("VOXMARIS_COMMIT", "")  # an image built from uncommitted code
+    with pytest.raises(DirtyRepositoryError):
+        require_committed(tmp_path)
+    monkeypatch.setenv("VOXMARIS_COMMIT", "abc123")
+    assert require_committed(tmp_path) == "abc123"
 
 
 def test_manifest_pins_what_matters(tmp_path: Path) -> None:

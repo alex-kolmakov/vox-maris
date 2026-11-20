@@ -27,7 +27,8 @@ class Settings:
     files: Path  # uploads, downloads, covers and listening pages, one folder per recording
     runs: Path  # `voxmaris run` folders
     maps: Path  # where the Natural Earth relief is
-    host: str = "127.0.0.1"
+    host: str = "127.0.0.1"  # the address people open the library at
+    bind: str = ""  # the address the server listens on, if not `host` (0.0.0.0 in a container)
     port: int = 8780
     max_bytes: int = 10 * GB  # the largest recording an upload or a link may bring in
     private_links: bool = False  # let links reach this machine and its network (tests only)
@@ -56,6 +57,7 @@ def load() -> Settings:
         runs=runs_dir(),
         maps=maps_dir(),
         host=os.environ.get("VOXMARIS_HOST", "127.0.0.1"),
+        bind=os.environ.get("VOXMARIS_BIND", ""),
         port=int(os.environ.get("VOXMARIS_PORT", "8780")),
         max_bytes=int(float(os.environ.get("VOXMARIS_MAX_GB", "10")) * GB),
         private_links=_flag("VOXMARIS_PRIVATE_LINKS"),
