@@ -7,6 +7,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import uvicorn
+from botocore.exceptions import BotoCoreError, ClientError
 from kombu.exceptions import OperationalError as QueueError
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError as DatabaseError
@@ -14,13 +15,14 @@ from sqlalchemy.exc import OperationalError as DatabaseError
 from voxmaris.app import settings
 from voxmaris.app.db import Recording, Status, connect
 from voxmaris.app.dispatch import CeleryDispatch
+from voxmaris.app.storage import Storage
 from voxmaris.app.web import create_app
 from voxmaris.tools.marks import PostgresMarks
 
 NOT_RUNNING = """\
 The library cannot reach its {what}:
   {reason}
-Start the database and the job queue with:
+Start the database, the job queue and the bucket with:
   docker compose up -d
 (Docker Desktop must be running.) Then start the library again.
 """
@@ -41,17 +43,24 @@ def main() -> int:
     except QueueError as err:
         sys.stderr.write(NOT_RUNNING.format(what="job queue", reason=str(err)))
         return 1
+    storage = Storage(found.bucket)
+    try:
+        storage.ensure()
+    except (BotoCoreError, ClientError) as err:
+        sys.stderr.write(NOT_RUNNING.format(what="bucket", reason=str(err)))
+        return 1
     found.files.mkdir(parents=True, exist_ok=True)
     with sessions.begin() as db:
         db.execute(
             update(Recording)
             .where(Recording.status == Status.UPLOADING)
+            .where(Recording.object_key == "")  # the file never reached the bucket
             .where(Recording.updated_at < datetime.now(UTC) - UPLOAD_GIVEN_UP)
             .values(status=Status.FAILED, stage="",
                     error="The upload was interrupted. Remove this and add it again.")
         )  # fmt: skip
     dispatch("setup")  # the map, and the runs already there when the library is empty
-    app = create_app(found, sessions, dispatch, marks)
+    app = create_app(found, sessions, dispatch, marks, storage)
     sys.stdout.write(f"Vox Maris library: http://{found.host}:{found.port}/\n")
     sys.stdout.flush()
     uvicorn.run(app, host=found.bind or found.host, port=found.port, log_level="warning")

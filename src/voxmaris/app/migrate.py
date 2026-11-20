@@ -49,9 +49,17 @@ def new(url: str, message: str) -> None:
     engine = create_engine(url)
     try:
         with engine.begin() as connection:
-            command.revision(_config(connection), message=message, autogenerate=True)
+            command.revision(
+                _config(connection), message=message, autogenerate=True, rev_id=_next_number()
+            )
     finally:
         engine.dispose()
+
+
+def _next_number() -> str:
+    """Revisions are numbered in order: 0001, 0002, ..."""
+    taken = [int(p.name[:4]) for p in (HERE / "versions").glob("[0-9][0-9][0-9][0-9]_*.py")]
+    return f"{max(taken, default=0) + 1:04d}"
 
 
 def main(argv: list[str]) -> int:

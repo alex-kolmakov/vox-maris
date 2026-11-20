@@ -21,18 +21,21 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
 import soundfile as sf
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.orm import Session, sessionmaker
 
 from voxmaris.app import media
 from voxmaris.app.db import Recording, Status, update
 from voxmaris.app.dispatch import Dispatch, Job
 from voxmaris.app.settings import Settings
+from voxmaris.app.storage import Storage
 from voxmaris.limits import Limits
-from voxmaris.tools.listen_page import prepare_live, render_ahead
+from voxmaris.tools.listen_page import SOUNDS, prepare_live, render_ahead
 
 AUDIO = (".wav", ".flac")
 BLOCK = 1 << 20
@@ -59,8 +62,15 @@ STAGES = (
 SEARCH = 1  # the stage that goes chunk by chunk
 LAST_WITHOUT_VIDEO = 2
 PAGE_STAGE = "Preparing the listening page"
-AHEAD = ".wanted-"  # a note in a page's clips folder: these clips are being rendered
+AHEAD = ".wanted-"  # a note beside a page's clips in the bucket: these clips are being rendered
 AHEAD_FOR_S = 120.0  # after this long without the clips, ask again
+# What a run leaves in the bucket besides its page: enough to see what it cost, how long it
+# took and why, and to make it again.
+RUN_RECORDS = (
+    "summary.json", "run_manifest.json", "record.json", "events.jsonl", "artifacts/script.json",
+    "artifacts/youtube.json", "artifacts/decision.json", "artifacts/facts.json",
+    "artifacts/selections.txt", "artifacts/thumbnail.png",
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -68,6 +78,22 @@ class Context:
     sessions: sessionmaker[Session]
     settings: Settings
     dispatch: Dispatch
+    storage: Storage
+
+
+def recording_key(rec_id: str, name: str) -> str:
+    return f"recordings/{rec_id}/{name}"
+
+
+def page_prefix(rec_id: str) -> str:
+    return f"library/{rec_id}/page/"
+
+
+def cover_key(rec_id: str) -> str:
+    return f"library/{rec_id}/cover.jpg"
+
+
+RELIEF_KEY = "library/relief.jpg"
 
 
 class TooLarge(Exception):
@@ -191,11 +217,34 @@ def _fail(ctx: Context, rec_id: str, why: str) -> None:
 
 
 def fetch(ctx: Context, rec_id: str) -> None:
+    """Bring a recording's file in: download its link and keep it in the bucket, or take an
+    upload from the bucket. Then check it (see `arrived`)."""
     with ctx.sessions() as session:
         rec = session.get(Recording, rec_id)
-        url = rec.source_url if rec is not None else ""
-    if not url:
+        if rec is None:
+            return
+        url, key, name = rec.source_url, rec.object_key, rec.file_name
+    try:
+        if url:
+            target = _download(ctx, rec_id, url)
+            if target is None:
+                return
+            key = recording_key(rec_id, target.name)
+            ctx.storage.put_file(target, key)
+        elif key:
+            target = ctx.settings.files / rec_id / name
+            ctx.storage.get_file(key, target)
+        else:
+            return
+    except (BotoCoreError, ClientError) as err:
+        _fail(ctx, rec_id, f"The recording could not be kept in the bucket: {err}")
         return
+    update(ctx.sessions, rec_id, object_key=key)
+    arrived(ctx, rec_id, target)
+
+
+def _download(ctx: Context, rec_id: str, url: str) -> Path | None:
+    """The link's file, in the recording's working folder; None if it could not be had."""
     folder = ctx.settings.files / rec_id
     opener = urllib.request.build_opener(_CheckedRedirects(ctx.settings.private_links))
     request = urllib.request.Request(url, headers={"User-Agent": "vox-maris"})  # noqa: S310
@@ -216,8 +265,8 @@ def fetch(ctx: Context, rec_id: str) -> None:
             save_stream(_read_blocks(reply), target, ctx.settings.max_bytes, progress)
     except (OSError, ValueError, TooLarge) as err:
         _fail(ctx, rec_id, f"The download failed: {err}")
-        return
-    arrived(ctx, rec_id, target)
+        return None
+    return target
 
 
 # ---- the analysis ----
@@ -297,6 +346,11 @@ def analyse(ctx: Context, rec_id: str, command: Command = run_command, poll_s: f
         session.expunge(rec)
     folder, run_dir = ctx.settings.files / rec_id, ctx.settings.runs / rec_id
     folder.mkdir(parents=True, exist_ok=True)
+    source = Path(rec.file_path) if rec.file_path else folder / rec.file_name
+    if not source.is_file() and rec.object_key:  # this worker has no copy of it yet
+        ctx.storage.get_file(rec.object_key, source)
+        rec.file_path = str(source)
+        update(ctx.sessions, rec_id, file_path=rec.file_path)
     meta = folder / "meta.json"
     meta.write_text(json.dumps({
         "place": rec.place, "lat": rec.lat, "lon": rec.lon, "depth_m": rec.depth_m,
@@ -333,6 +387,8 @@ def page(ctx: Context, rec_id: str) -> None:
     if soundscape:
         media.cover(soundscape, folder / "cover.jpg")
     prepare_live(run_dir, folder / "page", home="/")
+    publish_page(ctx.storage, folder, rec_id)
+    ctx.storage.publish(run_dir, f"runs/{rec_id}/", only=_run_records(run_dir))
     with ctx.sessions.begin() as session:
         rec = session.get(Recording, rec_id)
         if rec is None:
@@ -344,32 +400,60 @@ def page(ctx: Context, rec_id: str) -> None:
         rec.status, rec.stage, rec.progress, rec.error = Status.READY, "", 1.0, ""
 
 
+def publish_page(storage: Storage, folder: Path, rec_id: str) -> None:
+    """A recording's listening page, with every clip rendered so far, and its cover."""
+    storage.publish(folder / "page", page_prefix(rec_id))
+    if (folder / "cover.jpg").is_file():
+        storage.put_file(folder / "cover.jpg", cover_key(rec_id))
+
+
+def _run_records(run_dir: Path) -> list[Path]:
+    narration = run_dir / "artifacts" / "narration"
+    return [run_dir / name for name in RUN_RECORDS] + sorted(narration.glob("*"))
+
+
 def clips(ctx: Context, rec_id: str, start: str) -> None:
-    """Render the next clips of a group, from sound `start` on, ahead of the listener."""
+    """Render the next clips of a group, from sound `start` on, ahead of the listener, and put
+    them in the bucket (with `start`'s own, in case it was rendered here but never put there)."""
     out = ctx.settings.files / rec_id / "page"
+    rendered = out / "clips"
     try:
+        before = set(rendered.glob("*"))
         render_ahead(ctx.settings.runs / rec_id, out, int(start))
+        asked = {rendered / f"{start}.jpg", rendered / f"{start}.m4a"}
+        ctx.storage.publish(
+            out, page_prefix(rec_id), only=(set(rendered.glob("*")) - before) | asked
+        )
     finally:
-        (out / "clips" / f"{AHEAD}{start}").unlink(missing_ok=True)
+        ctx.storage.delete(f"{page_prefix(rec_id)}clips/{AHEAD}{start}")
 
 
-def want_clips(page_folder: Path, start: int) -> bool:
+def want_clips(storage: Storage, rec_id: str, start: int) -> bool:
     """Note that the clips from `start` on are wanted; False if that was noted only moments ago
     (they are being rendered), so a page asking again does not queue the same work twice."""
-    note = page_folder / "clips" / f"{AHEAD}{start}"
-    note.parent.mkdir(parents=True, exist_ok=True)
-    if note.is_file() and time.time() - note.stat().st_mtime < AHEAD_FOR_S:
+    note = f"{page_prefix(rec_id)}clips/{AHEAD}{start}"
+    noted = storage.modified(note)
+    if noted is not None and (datetime.now(UTC) - noted).total_seconds() < AHEAD_FOR_S:
         return False
-    note.touch()
+    storage.write(note, b"")
     return True
 
 
 def setup(ctx: Context, scope: str = "") -> None:
-    """Make the map, and bring in the runs already in the runs folder: when the library is
-    empty, or always with scope "all" (runs it already has are left out)."""
-    media.relief(ctx.settings.maps, ctx.settings.files / "relief.jpg")
+    """Make the map, put pages made before there was a bucket in it, and bring in the runs
+    already in the runs folder: when the library is empty, or always with scope "all" (runs it
+    already has are left out)."""
+    relief = ctx.settings.files / "relief.jpg"
+    if media.relief(ctx.settings.maps, relief) and not ctx.storage.exists(RELIEF_KEY):
+        ctx.storage.put_file(relief, RELIEF_KEY)
     with ctx.sessions() as session:
+        ready = [r.id for r in session.query(Recording).filter_by(status=Status.READY)]
         empty = session.query(Recording).first() is None
+    for rec_id in ready:
+        folder = ctx.settings.files / rec_id
+        written = (folder / "page" / SOUNDS).is_file()
+        if written and not ctx.storage.exists(page_prefix(rec_id) + SOUNDS):
+            publish_page(ctx.storage, folder, rec_id)
     if empty or scope == "all":
         for rec_id in import_runs(ctx.sessions, ctx.settings.runs):
             ctx.dispatch("page", rec_id)

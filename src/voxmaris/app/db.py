@@ -51,7 +51,8 @@ class Recording(Base):
     # the file
     source_url: Mapped[str] = mapped_column(Text, default="")
     file_name: Mapped[str] = mapped_column(String(200), default="")
-    file_path: Mapped[str] = mapped_column(Text, default="")
+    file_path: Mapped[str] = mapped_column(Text, default="")  # a job's working copy
+    object_key: Mapped[str] = mapped_column(Text, default="")  # the recording in the bucket
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     duration_s: Mapped[float | None]
     sample_rate: Mapped[int | None]

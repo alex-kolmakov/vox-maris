@@ -304,7 +304,8 @@ def _video_block(run_dir: Path) -> str:
     name = html.escape(f"{run_dir.name}-teaser.mp4")
     block = (
         '<video controls preload="metadata" src="video.mp4"></video><div class="promo">'
-        f'<a class="btn small primary" href="video.mp4" download="{name}">Download the teaser</a>'
+        f'<a class="btn small primary" href="video.mp4?download=1" download="{name}">'
+        "Download the teaser</a>"
     )
     try:
         post = json.loads((run_dir / "artifacts" / "youtube.json").read_text())
@@ -458,9 +459,10 @@ def prepare_live(
     return clips, sounds
 
 
-def read_sounds(out_dir: Path) -> dict[int, dict[str, Any]]:
-    """What each sound of a written page is stored against, by its number on the page."""
-    return {int(n): s for n, s in json.loads((out_dir / SOUNDS).read_text()).items()}
+def read_sounds(text: str) -> dict[int, dict[str, Any]]:
+    """What each sound of a written page is stored against, by its number on the page, from the
+    text of its sounds file."""
+    return {int(n): s for n, s in json.loads(text).items()}
 
 
 def render_ahead(run_dir: Path, out_dir: Path, start: int, count: int = PER_GROUP) -> int:

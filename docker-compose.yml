@@ -1,8 +1,11 @@
 # The whole library, on this machine: `make up` (builds the images and starts everything; every
 # service restarts by itself, also after a reboot) and `make down`. Settings are in `.env`, which
-# `make up` writes the first time (VOXMARIS_DATA, VOXMARIS_PUBLISH, HF_CACHE).
+# `make up` writes the first time (VOXMARIS_DATA, VOXMARIS_PUBLISH, HF_CACHE, and the bucket's
+# keys VOXMARIS_S3_KEY and VOXMARIS_S3_SECRET, made at random and kept only there).
 #   marks-db  Postgres: the recordings and every mark (data in the `marks-data` volume)
 #   queue     Redis: the jobs waiting for a worker (nothing kept in it that matters)
+#   storage   SeaweedFS: the S3-compatible bucket with every recording and everything made from
+#             one (data in the `storage-data` volume); browsers get signed links to it on :8333
 #   web       the library at http://${VOXMARIS_PUBLISH}:8780/
 #   fetch     downloads recordings from links (two at a time)
 #   render    listening pages and clips (two at a time, never behind an analysis)
@@ -14,6 +17,10 @@ x-settings: &settings
   VOXMARIS_MARKS_DSN: postgresql://voxmaris:voxmaris@marks-db:5432/voxmaris  # pragma: allowlist secret
   VOXMARIS_BROKER: redis://queue:6379/0
   VOXMARIS_HOST: ${VOXMARIS_PUBLISH:-127.0.0.1}
+  VOXMARIS_S3_ENDPOINT: http://storage:8333
+  VOXMARIS_S3_PUBLIC: http://${VOXMARIS_PUBLISH:-127.0.0.1}:8333
+  VOXMARIS_S3_KEY: ${VOXMARIS_S3_KEY:?run make up once, or set the bucket keys in .env}
+  VOXMARIS_S3_SECRET: ${VOXMARIS_S3_SECRET:?run make up once, or set the bucket keys in .env}
 
 x-app: &app
   image: voxmaris-app
@@ -57,6 +64,31 @@ services:
       interval: 5s
       retries: 10
 
+  storage:
+    image: chrislusf/seaweedfs:4.51
+    container_name: voxmaris-storage
+    restart: unless-stopped
+    environment:
+      S3_KEY: ${VOXMARIS_S3_KEY:?run make up once, or set the bucket keys in .env}
+      S3_SECRET: ${VOXMARIS_S3_SECRET:?run make up once, or set the bucket keys in .env}
+    # one identity, with the keys from .env; nothing can be read without them or a signed link
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        printf '{"identities":[{"name":"voxmaris","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$$S3_KEY" "$$S3_SECRET" > /tmp/s3.json
+        && exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+        -volume.max=0 -master.volumeSizeLimitMB=1024
+    ports:
+      - "${VOXMARIS_PUBLISH:-127.0.0.1}:8333:8333"
+    volumes:
+      - storage-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q HTTP/"]
+      interval: 5s
+      retries: 20
+
   web:
     <<: *app
     command: ["python", "-m", "voxmaris.app"]
@@ -68,6 +100,7 @@ services:
     depends_on:
       marks-db: { condition: service_healthy }
       queue: { condition: service_healthy }
+      storage: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/recordings', timeout=5)"]
       interval: 10s
@@ -93,3 +126,4 @@ services:
 
 volumes:
   marks-data:
+  storage-data:

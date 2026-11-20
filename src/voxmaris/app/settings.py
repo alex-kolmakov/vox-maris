@@ -1,7 +1,8 @@
 """Everything the app and its jobs are configured by, read from the environment.
 
 The web app and the jobs read the same settings, so a job can run anywhere that can reach the
-database and the files: a Celery worker on this machine today, a serverless job later.
+database, the bucket and the files: a Celery worker on this machine today, a serverless job later.
+The bucket's keys come only from the environment (VOXMARIS_S3_KEY, VOXMARIS_S3_SECRET).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from voxmaris.app.storage import Bucket
 from voxmaris.paths import data_root, maps_dir, runs_dir
 from voxmaris.tools.listen_page import DEFAULT_DSN
 
@@ -24,9 +26,10 @@ def _flag(name: str) -> bool:
 class Settings:
     database: str  # a Postgres address, postgresql://...
     broker: str  # where Celery takes jobs from
-    files: Path  # uploads, downloads, covers and listening pages, one folder per recording
+    files: Path  # jobs' working copies: recordings, covers and listening pages, by recording
     runs: Path  # `voxmaris run` folders
     maps: Path  # where the Natural Earth relief is
+    bucket: Bucket  # where everything the library keeps is published (see storage)
     host: str = "127.0.0.1"  # the address people open the library at
     bind: str = ""  # the address the server listens on, if not `host` (0.0.0.0 in a container)
     port: int = 8780
@@ -56,6 +59,14 @@ def load() -> Settings:
         files=Path(os.environ.get("VOXMARIS_LIBRARY", data / "library")),
         runs=runs_dir(),
         maps=maps_dir(),
+        bucket=Bucket(
+            endpoint=os.environ.get("VOXMARIS_S3_ENDPOINT", "http://127.0.0.1:8333"),
+            public=os.environ.get("VOXMARIS_S3_PUBLIC", ""),
+            name=os.environ.get("VOXMARIS_S3_BUCKET", "voxmaris"),
+            key=os.environ.get("VOXMARIS_S3_KEY", ""),
+            secret=os.environ.get("VOXMARIS_S3_SECRET", ""),
+            region=os.environ.get("VOXMARIS_S3_REGION", "us-east-1"),
+        ),
         host=os.environ.get("VOXMARIS_HOST", "127.0.0.1"),
         bind=os.environ.get("VOXMARIS_BIND", ""),
         port=int(os.environ.get("VOXMARIS_PORT", "8780")),

@@ -1,4 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker migration lock-media-linux up down logs
+.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker migration lock-media-linux up down logs bucket-keys
 
 PROFILE ?= local
 MODEL ?= qwen/qwen3.8-27b
@@ -20,7 +20,7 @@ check:
 PUBLISH ?= 127.0.0.1
 COMMIT = $(shell git status --porcelain | grep -q . || git rev-parse HEAD)
 
-up: .env
+up: .env bucket-keys
 	VOXMARIS_COMMIT=$(COMMIT) docker compose up -d --build
 	@test -n "$(COMMIT)" || echo "note: uncommitted changes, so this build makes no teaser videos"
 
@@ -32,20 +32,28 @@ logs:
 
 .env:
 	printf 'VOXMARIS_DATA=%s\nHF_CACHE=%s\nVOXMARIS_PUBLISH=%s\n' "$(abspath ../vox-maris-data)" "$(HOME)/.cache/huggingface" "$(PUBLISH)" > .env
-	cat .env
+	@echo "wrote .env (data folder, model cache, publish address $(PUBLISH))"
+
+# The bucket's keys, made at random once and kept only in .env (which git ignores).
+bucket-keys: .env
+	@grep -q '^VOXMARIS_S3_KEY=' .env || { \
+		printf 'VOXMARIS_S3_KEY=%s\nVOXMARIS_S3_SECRET=%s\n' "$$(openssl rand -hex 12)" "$$(openssl rand -hex 24)" >> .env; \
+		echo "added the bucket's keys to .env"; }
 
 # For working on the code without the app images: the web app (make app) and the workers (make
-# worker), each in its own terminal, on the database and the queue in Docker. Settings:
-# VOXMARIS_HOST and VOXMARIS_PORT. Stop the app containers first (make down).
-app: .env
-	docker compose up -d --wait marks-db queue
-	uv run python -m voxmaris.app
+# worker), each in its own terminal, on the database, the queue and the bucket in Docker, with the
+# settings in .env. Stop the app containers first (make down).
+DEV = set -a && . ./.env && set +a && export VOXMARIS_S3_ENDPOINT=http://$${VOXMARIS_PUBLISH}:8333 &&
+
+app: .env bucket-keys
+	docker compose up -d --wait marks-db queue storage
+	$(DEV) uv run python -m voxmaris.app
 
 # Three workers, one per queue: downloads (two at a time), analyses (one at a time), and
 # rendering pages and clips (two at a time, never behind an analysis).
-worker: .env
-	docker compose up -d --wait marks-db queue
-	trap 'kill 0' INT TERM EXIT; \
+worker: .env bucket-keys
+	docker compose up -d --wait marks-db queue storage
+	$(DEV) trap 'kill 0' INT TERM EXIT; \
 	uv run celery -A voxmaris.app.tasks worker -Q fetch -c 2 -n fetch@%h --loglevel=INFO & \
 	uv run celery -A voxmaris.app.tasks worker -Q render -c 2 -n render@%h --loglevel=INFO & \
 	uv run celery -A voxmaris.app.tasks worker -Q analyse -c 1 -n analyse@%h --loglevel=INFO

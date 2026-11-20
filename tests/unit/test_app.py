@@ -6,21 +6,29 @@ run without Docker and in seconds; the Postgres test runs when the database is u
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import http.server
 import json
 import os
+import socket
 import sys
 import threading
 import time
+import uuid
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
+import httpx
 import numpy as np
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
+from moto.server import ThreadedMotoServer
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -49,12 +57,13 @@ from voxmaris.app.jobs import (
     video_problem,
     want_clips,
 )
-from voxmaris.app.migrate import FIRST, upgrade
+from voxmaris.app.migrate import FIRST, _config, upgrade
 from voxmaris.app.migrate import main as migrate_main
 from voxmaris.app.settings import Settings
+from voxmaris.app.storage import Bucket, Storage
 from voxmaris.app.web import create_app
 from voxmaris.errors import PermanentError
-from voxmaris.tools.listen_page import render_ahead
+from voxmaris.tools.listen_page import prepare_live, render_ahead
 from voxmaris.tools.marks import MemoryMarks, PostgresMarks
 
 # Stands in for `voxmaris run`: copies a finished run's artifacts, or fails with a message.
@@ -73,12 +82,51 @@ shutil.copytree(fixture / "artifacts", run / "artifacts", dirs_exist_ok=True)
 """
 
 
-def _settings(tmp_path: Path, **values: Any) -> Settings:
+def _settings(tmp_path: Path, s3: str = "http://127.0.0.1:1", **values: Any) -> Settings:
+    bucket = Bucket(endpoint=s3, public="", name=f"t{uuid.uuid4().hex[:12]}", key="test",
+                    secret="test")  # noqa: S106  # pragma: allowlist secret (test server)  # fmt: skip
     return Settings(
         database=f"sqlite:///{tmp_path / 'library.db'}", broker="memory://",
-        files=tmp_path / "files", runs=tmp_path / "runs", maps=tmp_path / "maps",
+        files=tmp_path / "files", runs=tmp_path / "runs", maps=tmp_path / "maps", bucket=bucket,
         hosts=("testserver",), **values,
     )  # fmt: skip
+
+
+@pytest.fixture(scope="session")
+def s3() -> Iterator[str]:
+    """A real S3 API (moto) on this machine, for the whole test run; each test has its own
+    bucket."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False)
+    server.start()
+    yield f"http://127.0.0.1:{port}"
+    server.stop()
+
+
+def _keys(storage: Storage, prefix: str) -> list[str]:
+    found = storage.client.list_objects_v2(Bucket=storage.bucket, Prefix=prefix)
+    return sorted(o["Key"] for o in found.get("Contents", []) if "Key" in o)
+
+
+class _Reply(Protocol):
+    """What a test needs of a response, whichever HTTP library the test client uses."""
+
+    @property
+    def status_code(self) -> int: ...
+
+    @property
+    def text(self) -> str: ...
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+
+def _follow(reply: _Reply) -> httpx.Response:
+    """Where the app sent the browser: the signed link to the bucket."""
+    assert reply.status_code == 307, reply.text
+    return httpx.get(reply.headers["location"])
 
 
 def _events(path: Path, rows: list[dict[str, Any]]) -> Path:
@@ -192,7 +240,7 @@ def test_marks_count_the_sounds_answered_per_recording() -> None:
 @pytest.mark.skipif(_database() is None, reason="needs the database (docker compose up -d)")
 def test_postgres_keeps_the_library_and_counts_marks() -> None:
     dsn = _database() or ""
-    sessions = connect(Settings(dsn, "", Path(), Path(), Path()).sqlalchemy_url)
+    sessions = connect(dataclasses.replace(_settings(Path()), database=dsn).sqlalchemy_url)
     rec_id = "test-" + os.urandom(4).hex()
     try:
         with sessions.begin() as db:
@@ -311,8 +359,8 @@ def test_the_inline_dispatch_runs_each_job_in_its_own_thread() -> None:
 
 # ---- the web app, with jobs run inline ----
 class _Library:
-    def __init__(self, tmp_path: Path, code: int = 0, **settings: Any) -> None:
-        self.settings = _settings(tmp_path, **settings)
+    def __init__(self, tmp_path: Path, s3: str, code: int = 0, **settings: Any) -> None:
+        self.settings = _settings(tmp_path, s3, **settings)
         self.settings.files.mkdir(parents=True)
         self.settings.runs.mkdir()
         (tmp_path / "fixture").mkdir()
@@ -321,9 +369,11 @@ class _Library:
         self.sessions: sessionmaker[Session] = connect(self.settings.database)
         self.marks = MemoryMarks()
         self.dispatch = InlineDispatch(self.run)
-        self.ctx = Context(self.sessions, self.settings, self.dispatch)
-        app = create_app(self.settings, self.sessions, self.dispatch, self.marks)
-        self.client = TestClient(app)
+        self.storage = Storage(self.settings.bucket)
+        self.storage.ensure()
+        self.ctx = Context(self.sessions, self.settings, self.dispatch, self.storage)
+        app = create_app(self.settings, self.sessions, self.dispatch, self.marks, self.storage)
+        self.client = TestClient(app, follow_redirects=False)
         self.wav = write(tmp_path / "upload.wav", noise(120, RATE), RATE)
 
     def run(self, name: Job, *args: str) -> None:
@@ -356,49 +406,73 @@ class _Library:
 
 
 @pytest.fixture
-def library(tmp_path: Path) -> _Library:
-    return _Library(tmp_path)
+def library(tmp_path: Path, s3: str) -> _Library:
+    return _Library(tmp_path, s3)
+
+
+def _uploaded(library: _Library) -> tuple[str, dict[str, Any]]:
+    """A recording uploaded, analysed and ready to listen to."""
+    rec_id = library.add_upload(file_name="Reef 1.wav", lat=20.3, lon=-87.0,
+                                place="Palancar reef")  # fmt: skip
+    ready = library.wait(rec_id, "ready", "failed")
+    assert ready["status"] == "ready", ready["error"]
+    return rec_id, ready
 
 
 @needs_ffmpeg
-def test_an_upload_is_analysed_and_opens_as_a_listening_page_with_marks(
+def test_an_upload_is_analysed_and_its_page_and_media_come_from_the_bucket(
     library: _Library,
 ) -> None:
     client = library.client
     assert client.get("/").status_code == 200 and "The library" in client.get("/").text
-    rec_id = library.add_upload(file_name="Reef 1.wav", lat=20.3, lon=-87.0,
-                                place="Palancar reef")  # fmt: skip
+    rec_id, ready = _uploaded(library)
     assert rec_id == "reef-1"
-    ready = library.wait(rec_id, "ready", "failed")
-    assert ready["status"] == "ready", ready["error"]
     assert ready["place"] == "Palancar reef" and ready["sounds"] == 7 and ready["video"] is True
     assert ready["video_error"] == "narration failed: (No module named x)"
     assert ready["duration_s"] == 120.0 and ready["groups"] and "file_path" not in ready
     meta = json.loads((library.settings.files / rec_id / "meta.json").read_text())
     assert meta["place"] == "Palancar reef" and meta["lat"] == 20.3
+    # the recording, its page and the run's records are in the bucket
+    storage = library.storage
+    assert _keys(storage, "recordings/") == [f"recordings/{rec_id}/Reef_1.wav"]
+    assert f"library/{rec_id}/page/sounds.json" in _keys(storage, f"library/{rec_id}/")
+    assert f"runs/{rec_id}/summary.json" in _keys(storage, f"runs/{rec_id}/")
     listing = client.get("/api/recordings").json()
     assert [r["id"] for r in listing["recordings"]] == [rec_id] and listing["map"] is None
-    assert client.get(f"/media/{rec_id}/cover.jpg").content[:2] == b"\xff\xd8"
-    assert client.get("/media/relief.jpg").status_code == 404
-    moved = client.get(f"/r/{rec_id}", follow_redirects=False)
+    assert _follow(client.get(f"/media/{rec_id}/cover.jpg")).content[:2] == b"\xff\xd8"
+    assert _follow(client.get("/media/relief.jpg")).status_code == 404  # no map in this bucket
+    moved = client.get(f"/r/{rec_id}")
     assert moved.status_code == 301 and moved.headers["location"] == f"/r/{rec_id}/"
     page = client.get(f"/r/{rec_id}/")
     assert page.status_code == 200 and 'href="/">Library' in page.text
-    assert "Download the teaser" in page.text
-    for name in ("data.js", "game.js", "overview.png", "video.mp4"):
+    assert "Download the teaser" in page.text and "video.mp4?download=1" in page.text
+    for name in ("index.html", "data.js", "game.js"):
         assert client.get(f"/r/{rec_id}/{name}").status_code == 200, name
+    for name in ("overview.png", "video.mp4"):
+        assert _follow(client.get(f"/r/{rec_id}/{name}")).status_code == 200, name
+    saved = _follow(client.get(f"/r/{rec_id}/video.mp4", params={"download": 1}))
+    assert saved.headers["content-disposition"] == f'attachment; filename="{rec_id}-teaser.mp4"'
     assert client.get(f"/r/{rec_id}/secret.txt").status_code == 404
-    assert client.get(f"/r/{rec_id}/clips/7.jpg").content[:2] == b"\xff\xd8"
+
+
+@needs_ffmpeg
+def test_clips_come_when_asked_marks_are_kept_and_removing_clears_the_bucket(
+    library: _Library,
+) -> None:
+    client, storage = library.client, library.storage
+    rec_id, _ = _uploaded(library)
+    assert _follow(client.get(f"/r/{rec_id}/clips/7.jpg")).content[:2] == b"\xff\xd8"
     # a clip not rendered yet is asked of the clips job, and is there when the page tries again
     rendered = library.settings.files / rec_id / "page" / "clips"
     for name in ("6.jpg", "6.m4a", "7.jpg", "7.m4a"):
         (rendered / name).unlink()
+        storage.delete(f"library/{rec_id}/page/clips/{name}")
     assert client.get(f"/r/{rec_id}/clips/6.m4a").status_code == 503
     assert client.get(f"/r/{rec_id}/clips/6.m4a").status_code == 503  # asked only once
     library.dispatch.join()
-    assert client.get(f"/r/{rec_id}/clips/6.m4a").status_code == 200
-    assert (rendered / "7.m4a").is_file()  # the rest of its group came with it
-    assert not list(rendered.glob(".wanted-*"))
+    assert _follow(client.get(f"/r/{rec_id}/clips/6.m4a")).status_code == 200
+    assert storage.exists(f"library/{rec_id}/page/clips/7.m4a")  # its group came with it
+    assert not storage.exists(f"library/{rec_id}/page/clips/.wanted-6")
     assert client.get(f"/r/{rec_id}/clips/99.jpg").status_code == 404
     assert client.get(f"/r/{rec_id}/clips/1.exe").status_code == 404
     marks = f"/r/{rec_id}/api/marks"
@@ -415,12 +489,13 @@ def test_an_upload_is_analysed_and_opens_as_a_listening_page_with_marks(
     assert client.delete(f"/api/recordings/{rec_id}").status_code == 204
     assert not (library.settings.files / rec_id).exists()
     assert not (library.settings.runs / rec_id).exists()
+    assert _keys(storage, "") == []  # nothing of it left in the bucket
     assert client.get(f"/r/{rec_id}/").status_code == 404
 
 
 @needs_ffmpeg
-def test_a_link_is_downloaded_then_analysed(tmp_path: Path) -> None:
-    library = _Library(tmp_path, private_links=True)
+def test_a_link_is_downloaded_then_analysed(tmp_path: Path, s3: str) -> None:
+    library = _Library(tmp_path, s3, private_links=True)
     www = tmp_path / "www"
     www.mkdir()
     library.wav.rename(www / "bay.flac.wav")
@@ -437,6 +512,8 @@ def test_a_link_is_downloaded_then_analysed(tmp_path: Path) -> None:
         assert reply.status_code == 201 and reply.json()["id"] == "bay-flac"
         ready = library.wait("bay-flac", "ready", "failed")
         assert ready["status"] == "ready" and ready["file_name"] == "bay.flac.wav"
+        assert ready["object_key"] == "recordings/bay-flac/bay.flac.wav"
+        assert library.storage.exists(ready["object_key"])
         add("/api/recordings", json={"place": "Gone", "source_url": f"{base}/no.wav"})
         assert library.wait("no", "failed")["error"].startswith("The download failed")
         add("/api/recordings", json={"place": "Junk", "source_url": f"{base}/junk.wav"})
@@ -484,8 +561,8 @@ def test_kept_for_later_waits_until_asked_and_bad_requests_are_refused(library: 
     assert client.get("/r/nope/clips/1.jpg").status_code == 404
 
 
-def test_uploads_that_are_too_large_or_cut_short_fail(tmp_path: Path) -> None:
-    library = _Library(tmp_path, max_bytes=1000)
+def test_uploads_that_are_too_large_or_cut_short_fail(tmp_path: Path, s3: str) -> None:
+    library = _Library(tmp_path, s3, max_bytes=1000)
     client = library.client
     big = client.post("/api/recordings", json={"place": "x", "file_name": "big.wav"}).json()["id"]
     assert client.put(f"/api/recordings/{big}/file", content=b"x" * 2000).status_code == 413
@@ -494,12 +571,13 @@ def test_uploads_that_are_too_large_or_cut_short_fail(tmp_path: Path) -> None:
     reply = client.put(f"/api/recordings/{short}/file", content=b"x" * 10,
                        headers={"content-length": "500"})  # fmt: skip
     assert reply.status_code == 400 and "cut short" in library.wait(short, "failed")["error"]
+    assert _keys(library.storage, "recordings/") == []  # nothing half-uploaded is kept
     assert client.post(f"/api/recordings/{short}/analyse").status_code == 409  # no file to retry
 
 
 @needs_ffmpeg
-def test_a_failed_analysis_says_why_and_can_be_retried(tmp_path: Path) -> None:
-    library = _Library(tmp_path, code=1)
+def test_a_failed_analysis_says_why_and_can_be_retried(tmp_path: Path, s3: str) -> None:
+    library = _Library(tmp_path, s3, code=1)
     rec_id = library.add_upload(file_name="r.wav")
     assert library.wait(rec_id, "failed")["error"] == "The analysis stopped: the detector broke"
     library.code = 0
@@ -524,8 +602,10 @@ def test_a_job_for_a_removed_or_waiting_recording_does_nothing(library: _Library
 
 
 @needs_ffmpeg
-def test_setup_makes_the_map_and_brings_in_finished_runs_with_their_pages(tmp_path: Path) -> None:
-    library = _Library(tmp_path)
+def test_setup_makes_the_map_and_brings_in_finished_runs_with_their_pages(
+    tmp_path: Path, s3: str
+) -> None:
+    library = _Library(tmp_path, s3)
     library.settings.maps.mkdir()
     np.save(library.settings.maps / "NE1_50M_SR_W.npy", np.zeros((180, 360, 3), np.uint8))
     _finished(library.settings.runs, "bay")
@@ -533,7 +613,7 @@ def test_setup_makes_the_map_and_brings_in_finished_runs_with_their_pages(tmp_pa
     library.dispatch.join()
     bay = library.wait("bay", "ready", "failed")
     assert bay["status"] == "ready" and bay["place"] == "a test bay" and bay["sounds"] == 5
-    assert (library.settings.files / "relief.jpg").is_file()
+    assert library.storage.exists("library/relief.jpg")
     assert library.client.get("/api/recordings").json()["map"] is not None
     assert library.client.get("/r/bay/").status_code == 200
     # a library with recordings in it takes runs in again only when asked for all of them
@@ -565,17 +645,55 @@ def test_clips_are_rendered_ahead_only_for_sounds_the_page_has(library: _Library
     assert render_ahead(run, out, 2, count=2) == 2  # 2 and 3, of the mid-pitch group
     assert sorted(p.name for p in (out / "clips").glob("*.m4a")) == ["2.m4a", "3.m4a"]
     assert render_ahead(run, out, 2) == 1  # only 4 was left in its group
-    (out / "clips" / ".wanted-5").touch()
+    library.storage.write("library/cove/page/clips/.wanted-5", b"")
     clips(library.ctx, "cove", "5")
-    assert (out / "clips" / "5.m4a").is_file() and not (out / "clips" / ".wanted-5").exists()
+    published = _keys(library.storage, "library/cove/page/clips/")
+    assert "library/cove/page/clips/5.m4a" in published
+    assert "library/cove/page/clips/.wanted-5" not in published
+    # a clip rendered here but never put in the bucket goes there when it is asked for again
+    library.storage.delete("library/cove/page/clips/2.m4a")
+    clips(library.ctx, "cove", "2")
+    assert library.storage.exists("library/cove/page/clips/2.m4a")
 
 
-def test_a_note_keeps_the_same_clips_from_being_asked_for_twice(tmp_path: Path) -> None:
-    assert want_clips(tmp_path, 4) is True
-    assert want_clips(tmp_path, 4) is False
-    stale = time.time() - 600
-    os.utime(tmp_path / "clips" / ".wanted-4", (stale, stale))
-    assert want_clips(tmp_path, 4) is True  # nothing came of it: ask again
+def test_a_note_keeps_the_same_clips_from_being_asked_for_twice(
+    library: _Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert want_clips(library.storage, "cove", 4) is True
+    assert want_clips(library.storage, "cove", 4) is False
+    monkeypatch.setattr("voxmaris.app.jobs.AHEAD_FOR_S", -1.0)  # long ago: nothing came of it
+    assert want_clips(library.storage, "cove", 4) is True
+
+
+@needs_ffmpeg
+def test_setup_puts_pages_made_before_the_bucket_in_it(library: _Library) -> None:
+    run = _finished(library.settings.runs, "old")
+    prepare_live(run, library.settings.files / "old" / "page", "/")
+    with library.sessions.begin() as db:
+        db.add(Recording(id="old", place="x", status=Status.READY))
+    assert library.client.get("/r/old/api/marks").status_code == 404  # not in the bucket yet
+    library.dispatch.join()
+    library.run("setup")
+    assert library.storage.exists("library/old/page/sounds.json")
+
+
+def test_the_bucket_keeps_streams_and_files_and_signs_links(
+    library: _Library, tmp_path: Path
+) -> None:
+    storage = library.storage
+    seen: list[int] = []
+    storage.put_stream(iter([b"ab", b"", b"cd"]), "a/one.bin", seen.append)
+    assert storage.read("a/one.bin") == b"abcd" and seen[-1] == 4
+    assert storage.read("a/missing.bin") is None and storage.modified("a/missing.bin") is None
+    (tmp_path / "two.txt").write_text("hello")
+    storage.put_file(tmp_path / "two.txt", "a/two.txt")
+    storage.get_file("a/two.txt", tmp_path / "back" / "two.txt")
+    assert (tmp_path / "back" / "two.txt").read_text() == "hello"
+    saved = httpx.get(storage.link("a/one.bin", save_as="x.bin"))
+    assert saved.content == b"abcd" and "x.bin" in saved.headers["content-disposition"]
+    storage.remove("a/")
+    assert _keys(storage, "") == []
+    storage.ensure()  # already there: nothing happens
 
 
 # ---- migrations ----
@@ -586,22 +704,26 @@ def test_the_migrations_make_exactly_the_table_the_code_expects(tmp_path: Path) 
     with engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    assert version == FIRST
+    assert version == ScriptDirectory.from_config(_config()).get_current_head()
     upgrade(url)  # nothing to do the second time
 
 
 def test_a_library_made_before_migrations_is_taken_as_the_first_shape(tmp_path: Path) -> None:
     url = f"sqlite:///{tmp_path / 'db.sqlite'}"
     engine = create_engine(url)
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        db.add(Recording(id="kept", place="x"))
-        db.commit()
+    with engine.begin() as connection:  # the table as the first version of the app made it
+        command.upgrade(_config(connection), FIRST)
+        connection.execute(text("DROP TABLE alembic_version"))
+        connection.execute(text("INSERT INTO recordings (id, place, station, habitat, "
+                                "recorded_on, note, source_url, file_name, file_path, status, "
+                                "stage, progress, error, analyse_on_arrival, make_video, video, "
+                                "video_error, named, groups, created_at, updated_at) VALUES "
+                                "('kept', 'x', '', '', '', '', '', '', '', 'ready', '', 1, '', 1, "
+                                "1, 0, '', '[]', '[]', '2026-11-19', '2026-11-19')"))  # fmt: skip
     upgrade(url)
     with Session(engine) as db:
-        assert db.get(Recording, "kept") is not None  # nothing made again, nothing lost
-    with engine.connect() as connection:
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == FIRST
+        kept = db.get(Recording, "kept")
+        assert kept is not None and kept.object_key == ""  # nothing lost; the new field is empty
 
 
 def test_a_new_migration_needs_a_message(capsys: pytest.CaptureFixture[str]) -> None:

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -22,10 +23,13 @@ from urllib.parse import urlparse
 
 import anyio
 import anyio.from_thread
+import anyio.lowlevel
+from anyio.lowlevel import EventLoopToken
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -36,47 +40,53 @@ from voxmaris.app.db import BUSY, COLUMNS, Recording, Status, update
 from voxmaris.app.dispatch import Dispatch
 from voxmaris.app.jobs import (
     PAGE_STAGE,
+    RELIEF_KEY,
     Context,
-    TooLarge,
     UnsafeLink,
-    arrived,
     check_link,
+    cover_key,
     new_id,
+    page_prefix,
     queue,
+    recording_key,
     safe_name,
-    save_stream,
     want_clips,
 )
 from voxmaris.app.settings import Settings
-from voxmaris.tools.listen_page import read_sounds
+from voxmaris.app.storage import Storage
+from voxmaris.tools.listen_page import SOUNDS, read_sounds
 from voxmaris.tools.marks import MarkStore, annotator_name, clean_mark, selection_table
 
-PAGE_FILES = {"index.html", "data.js", "game.js", "overview.png", "video.mp4"}
+PAGE_FILES = {"index.html", "data.js", "game.js"}  # small: read from the bucket and served here
+PAGE_MEDIA = {"overview.png", "video.mp4"}  # large: the browser gets a signed link
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 Sounds = dict[int, dict[str, Any]]  # a page's sounds by number: what a mark is stored against
 
 
 class Pages:
-    """Each written listening page's sounds (what a mark is stored against, by number), read
-    once from the file the page job writes beside it. Nothing here opens a recording."""
+    """Each published listening page's sounds (what a mark is stored against, by number), read
+    once from the bucket, and whether the map is there. Nothing here opens a recording."""
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def __init__(self, storage: Storage) -> None:
+        self.storage = storage
         self.sounds: dict[str, Sounds] = {}
+        self.has_map = False
         self.guard = threading.Lock()
 
-    def folder(self, rec_id: str) -> Path:
-        return self.settings.files / rec_id / "page"
-
     def open(self, rec_id: str) -> Sounds | None:
-        """The page's sounds; None when its page is not written yet."""
+        """The page's sounds; None when its page is not in the bucket yet."""
         with self.guard:
             if rec_id not in self.sounds:
-                try:
-                    self.sounds[rec_id] = read_sounds(self.folder(rec_id))
-                except (OSError, ValueError):
+                text = self.storage.read(page_prefix(rec_id) + SOUNDS)
+                if text is None:
                     return None
+                self.sounds[rec_id] = read_sounds(text.decode())
             return self.sounds[rec_id]
+
+    def map_is_there(self) -> bool:
+        if not self.has_map:
+            self.has_map = self.storage.exists(RELIEF_KEY)
+        return self.has_map
 
     def forget(self, rec_id: str) -> None:
         with self.guard:
@@ -91,11 +101,12 @@ class Services:
     sessions: sessionmaker[Session]
     dispatch: Dispatch
     marks: MarkStore
+    storage: Storage
     pages: Pages
 
     @property
     def jobs(self) -> Context:
-        return Context(self.sessions, self.settings, self.dispatch)
+        return Context(self.sessions, self.settings, self.dispatch, self.storage)
 
 
 def _services(request: Request) -> Services:
@@ -147,12 +158,6 @@ def _found(db: Session, rec_id: str) -> Recording:
     return rec
 
 
-def _file(path: Path) -> FileResponse:
-    if not path.is_file():
-        raise HTTPException(404, "not found")
-    return FileResponse(path)
-
-
 # ---- the library ----
 library = APIRouter()
 
@@ -163,20 +168,25 @@ def library_page() -> str:
 
 
 @library.get("/media/relief.jpg")
-def relief(app: App) -> FileResponse:
-    return _file(app.settings.files / "relief.jpg")
+def relief(app: App) -> RedirectResponse:
+    return _to_bucket(app, RELIEF_KEY)
 
 
 @library.get("/media/{rec_id}/cover.jpg")
-def cover(rec_id: RecId, app: App) -> FileResponse:
-    return _file(app.settings.files / rec_id / "cover.jpg")
+def cover(rec_id: RecId, app: App) -> RedirectResponse:
+    return _to_bucket(app, cover_key(rec_id))
+
+
+def _to_bucket(app: Services, key: str, save_as: str = "") -> RedirectResponse:
+    """Send the browser to a signed link for the object: media never passes through here."""
+    return RedirectResponse(app.storage.link(key, save_as), 307)
 
 
 @library.get("/api/recordings")
 def recordings(app: App, db: Db) -> dict[str, Any]:
     answered = app.marks.answered()
     rows = db.query(Recording).order_by(Recording.created_at)
-    has_map = (app.settings.files / "relief.jpg").is_file()
+    has_map = app.pages.map_is_there()
     return {
         "recordings": [public(r, answered.get(r.id, 0)) for r in rows],
         "map": media.MAP if has_map else None,
@@ -218,9 +228,9 @@ def one(rec_id: RecId, app: App, db: Db) -> dict[str, Any]:
 async def upload(rec_id: RecId, request: Request, app: App) -> dict[str, Any]:
     with app.sessions() as db:
         rec = _found(db, rec_id)
-        if rec.status != Status.UPLOADING:
+        if rec.status != Status.UPLOADING or rec.object_key:
             raise HTTPException(409, "this recording is not waiting for a file")
-        target = app.settings.files / rec_id / rec.file_name
+        key = recording_key(rec_id, rec.file_name)
     try:
         length = int(request.headers["content-length"])
     except (KeyError, ValueError) as err:
@@ -232,20 +242,40 @@ async def upload(rec_id: RecId, request: Request, app: App) -> dict[str, Any]:
     def progress(got: int) -> None:
         update(app.sessions, rec_id, progress=round(got / max(length, 1), 3))
 
+    blocks = _exactly(_blocks(request.stream(), anyio.lowlevel.current_token()), length)
     try:
-        got = await anyio.to_thread.run_sync(
-            save_stream, _blocks(request.stream()), target, length, progress
-        )
-    except (ClientDisconnect, TooLarge):
-        got = -1
-    if got != length:
-        target.unlink(missing_ok=True)
+        await anyio.to_thread.run_sync(app.storage.put_stream, blocks, key, progress)
+    except (ClientDisconnect, CutShort, BotoCoreError, ClientError) as err:
+        await anyio.to_thread.run_sync(_forget_object, app.storage, key)
         update(app.sessions, rec_id, status=Status.FAILED, stage="",
                error="The upload was cut short. Remove this and try again.")  # fmt: skip
-        raise HTTPException(400, "the upload was cut short")
-    await anyio.to_thread.run_sync(arrived, app.jobs, rec_id, target)
+        raise HTTPException(400, "the upload was cut short") from err
+    # the fetch job takes it from the bucket, checks it, and queues its analysis if asked to
+    update(app.sessions, rec_id, object_key=key, stage="Checking the file", progress=1.0)
+    app.dispatch("fetch", rec_id)
     with app.sessions() as db:
         return public(_found(db, rec_id))
+
+
+class CutShort(Exception):
+    pass
+
+
+def _exactly(blocks: Iterator[bytes], length: int) -> Iterator[bytes]:
+    """The blocks, as long as together they are exactly `length` bytes long."""
+    got = 0
+    for block in blocks:
+        got += len(block)
+        if got > length:
+            raise CutShort("more than the length the browser gave")
+        yield block
+    if got != length:
+        raise CutShort(f"{got} of {length} bytes")
+
+
+def _forget_object(storage: Storage, key: str) -> None:
+    with contextlib.suppress(BotoCoreError, ClientError):
+        storage.delete(key)
 
 
 @library.post("/api/recordings/{rec_id}/analyse", status_code=202)
@@ -253,7 +283,7 @@ def analyse_now(rec_id: RecId, app: App, db: Db) -> dict[str, Any]:
     rec = _found(db, rec_id)
     if rec.status in BUSY or rec.status == Status.READY:
         raise HTTPException(409, "it is already analysed or on its way")
-    if rec.file_path and Path(rec.file_path).is_file():
+    if rec.object_key or (rec.file_path and Path(rec.file_path).is_file()):
         queue(app.jobs, rec_id)
     elif rec.source_url:
         update(app.sessions, rec_id, status=Status.DOWNLOADING, stage="Downloading",
@@ -267,13 +297,16 @@ def analyse_now(rec_id: RecId, app: App, db: Db) -> dict[str, Any]:
 
 @library.delete("/api/recordings/{rec_id}", status_code=204)
 def remove(rec_id: RecId, app: App, db: Db) -> Response:
-    """Forget a recording and the files the app made for it. A file the app did not bring in
-    (an imported run's recording) stays where it is, and so do the marks."""
+    """Forget a recording, what the app made for it, and its copies in the bucket. A file the
+    app did not bring in (an imported run's recording) stays where it is, and so do the marks."""
     rec = _found(db, rec_id)
     if rec.status == Status.ANALYSING:
         raise HTTPException(409, "it is being analysed; wait for it to finish")
     mine = app.settings.files / rec_id
-    if rec.file_path and Path(rec.file_path).is_relative_to(mine):
+    brought = bool(rec.object_key) or Path(rec.file_path or "/").is_relative_to(mine)
+    for prefix in (f"library/{rec_id}/", f"runs/{rec_id}/", f"recordings/{rec_id}/"):
+        app.storage.remove(prefix)
+    if brought:
         shutil.rmtree(app.settings.runs / rec_id, ignore_errors=True)
     db.delete(rec)
     db.commit()
@@ -282,15 +315,16 @@ def remove(rec_id: RecId, app: App, db: Db) -> Response:
     return Response(status_code=204)
 
 
-def _blocks(stream: AsyncIterator[bytes]) -> Iterator[bytes]:
-    """The request body, read from a worker thread, block by block."""
+def _blocks(stream: AsyncIterator[bytes], loop: EventLoopToken) -> Iterator[bytes]:
+    """The request body, block by block, for code running in another thread (the bucket's
+    upload reads from threads of its own): each block is fetched on the request's event loop."""
 
     async def following() -> bytes:
         return await anext(stream)
 
     while True:
         try:
-            yield anyio.from_thread.run(following)
+            yield anyio.from_thread.run(following, token=loop)
         except StopAsyncIteration:
             return
 
@@ -321,21 +355,20 @@ def to_page(rec_id: RecId) -> RedirectResponse:
 
 
 @page.get("/")
-def page_index(rec_id: RecId, app: App, _: Page) -> FileResponse:
-    return _file(app.pages.folder(rec_id) / "index.html")
+def page_index(rec_id: RecId, app: App, _: Page) -> Response:
+    return _from_bucket(app, rec_id, "index.html")
 
 
 @page.get("/clips/{sound}.{kind}", response_model=None)
-def clip(rec_id: RecId, sound: int, kind: str, app: App, sounds: Page) -> FileResponse | Response:
+def clip(rec_id: RecId, sound: int, kind: str, app: App, sounds: Page) -> Response:
     """A rendered clip; one not rendered yet is asked of the clips job (with the rest of its
     group after it), and the page tries again shortly."""
     if kind not in ("jpg", "m4a") or sound not in sounds:
         raise HTTPException(404, "no such clip")
-    folder = app.pages.folder(rec_id)
-    path = folder / "clips" / f"{sound}.{kind}"
-    if path.is_file():
-        return FileResponse(path)
-    if want_clips(folder, sound):
+    key = f"{page_prefix(rec_id)}clips/{sound}.{kind}"
+    if app.storage.exists(key):
+        return _to_bucket(app, key)
+    if want_clips(app.storage, rec_id, sound):
         app.dispatch("clips", rec_id, str(sound))
     return Response(status_code=503, headers={"Retry-After": "2"})
 
@@ -378,11 +411,24 @@ def selections(rec_id: RecId, app: App, _: Page, annotator: str = "") -> Respons
     return Response(text, media_type="text/tab-separated-values; charset=utf-8")
 
 
-@page.get("/{name}")
-def page_file(rec_id: RecId, name: str, app: App, _: Page) -> FileResponse:
+@page.get("/{name}", response_model=None)
+def page_file(rec_id: RecId, name: str, app: App, _: Page, download: bool = False) -> Response:
+    """The page's own small files come from here (the page reads its API from this address);
+    its picture and video from the bucket."""
+    if name in PAGE_MEDIA:
+        save_as = f"{rec_id}-teaser.mp4" if download and name == "video.mp4" else ""
+        return _to_bucket(app, page_prefix(rec_id) + name, save_as)
     if name not in PAGE_FILES:
         raise HTTPException(404, "not found")
-    return _file(app.pages.folder(rec_id) / name)
+    return _from_bucket(app, rec_id, name)
+
+
+def _from_bucket(app: Services, rec_id: str, name: str) -> Response:
+    data = app.storage.read(page_prefix(rec_id) + name)
+    if data is None:
+        raise HTTPException(404, "not found")
+    kind = "text/html; charset=utf-8" if name.endswith(".html") else "text/javascript"
+    return Response(data, media_type=kind)
 
 
 # ---- the app ----
@@ -414,10 +460,11 @@ async def _problem(_: Request, err: Exception) -> JSONResponse:
 
 
 def create_app(
-    settings: Settings, sessions: sessionmaker[Session], dispatch: Dispatch, marks: MarkStore
-) -> FastAPI:
+    settings: Settings, sessions: sessionmaker[Session], dispatch: Dispatch, marks: MarkStore,
+    storage: Storage,
+) -> FastAPI:  # fmt: skip
     app = FastAPI(title="Vox Maris library", docs_url="/api/docs", redoc_url=None)
-    app.state.services = Services(settings, sessions, dispatch, marks, Pages(settings))
+    app.state.services = Services(settings, sessions, dispatch, marks, storage, Pages(storage))
     # Only answer to this machine's own names: no DNS rebinding.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.middleware("http")(_same_origin)

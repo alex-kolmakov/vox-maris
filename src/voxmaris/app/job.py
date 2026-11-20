@@ -13,6 +13,7 @@ from voxmaris.app import settings
 from voxmaris.app.db import connect
 from voxmaris.app.dispatch import QUEUES, Job
 from voxmaris.app.jobs import JOBS, Context
+from voxmaris.app.storage import Storage
 
 
 def main(argv: list[str]) -> int:
@@ -21,7 +22,10 @@ def main(argv: list[str]) -> int:
         return 2
     found = settings.load()
     pending: list[tuple[Job, tuple[str, ...]]] = [(argv[0], tuple(argv[1:]))]
-    ctx = Context(connect(found.sqlalchemy_url), found, lambda job, *a: pending.append((job, a)))
+    ctx = Context(
+        connect(found.sqlalchemy_url), found, lambda job, *a: pending.append((job, a)),
+        Storage(found.bucket),
+    )  # fmt: skip
     while pending:
         job, args = pending.pop(0)
         JOBS[job](ctx, *args)

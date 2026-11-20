@@ -14,12 +14,14 @@ from voxmaris.app import settings
 from voxmaris.app.db import connect
 from voxmaris.app.dispatch import CeleryDispatch, Job, make_celery
 from voxmaris.app.jobs import JOBS, Context
+from voxmaris.app.storage import Storage
 
 
 @cache
 def context() -> Context:
     found = settings.load()
-    return Context(connect(found.sqlalchemy_url), found, CeleryDispatch(found.broker))
+    sessions, storage = connect(found.sqlalchemy_url), Storage(found.bucket)
+    return Context(sessions, found, CeleryDispatch(found.broker), storage)
 
 
 def run(job: Job, *args: str) -> None:
