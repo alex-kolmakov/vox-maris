@@ -318,7 +318,7 @@ def test_celery_queues_each_job_on_its_own_queue(monkeypatch: pytest.MonkeyPatch
     assert conf.broker_transport_options["visibility_timeout"] >= 24 * 3600
     # a job whose worker dies is tried a few more times, not handed back without end
     assert conf.task_retry_on_worker_lost and not conf.task_reject_on_worker_lost
-    assert conf.task_annotations["*"]["max_retries"] == 2
+    assert conf.task_annotations["*"] == {"max_retries": 2, "default_retry_delay": 10}
 
 
 def test_a_job_that_keeps_losing_its_worker_fails_its_recording(
