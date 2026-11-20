@@ -14,14 +14,17 @@ usage: python -I workers/narrate.py <request.json>
 import json
 import re
 import sys
+from math import gcd
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 import torch
+from scipy.signal import resample_poly
 
 WHISPER = "mlx-community/whisper-large-v3-turbo"  # on Apple silicon, through mlx-whisper
 WHISPER_ELSEWHERE = "large-v3-turbo"  # the same model through faster-whisper, on CPU (Linux)
+WHISPER_RATE = 16000
 
 
 class Listener:
@@ -38,9 +41,19 @@ class Listener:
 
             model = WhisperModel(WHISPER_ELSEWHERE, device="cpu", compute_type="int8")
             self.engine = "faster-whisper"
+            # the samples themselves, at Whisper's rate: faster-whisper's own file reading goes
+            # through PyAV, whose options change between versions
             self.hear = lambda path: " ".join(
-                s.text for s in model.transcribe(path, language="en")[0]
+                s.text for s in model.transcribe(whisper_samples(path), language="en")[0]
             )
+
+
+def whisper_samples(path):
+    """A narrated segment as Whisper takes it: mono float32 samples at 16 kHz."""
+    audio, rate = sf.read(path, dtype="float32", always_2d=True)
+    mono = audio.mean(axis=1)
+    step = gcd(WHISPER_RATE, rate)
+    return resample_poly(mono, WHISPER_RATE // step, rate // step).astype(np.float32)
 
 
 SEED = 7
