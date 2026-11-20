@@ -25,13 +25,17 @@ QUEUES: dict[Job, str] = {
     "fetch": "fetch", "analyse": "analyse", "page": "render", "clips": "render", "setup": "render",
 }  # fmt: skip
 HOUR = 3600
+TRIES_AFTER_LOSS = 2  # a job whose worker process dies is run this many more times, then fails
 
 
 def make_celery(broker: str) -> Celery:
     celery = Celery("voxmaris", broker=broker)
     celery.conf.update(
         task_acks_late=True,  # a job whose worker dies is run again (jobs are safe to repeat)
-        task_reject_on_worker_lost=True,
+        # ...but only a few times: a job that kills its worker (out of memory, most often)
+        # would otherwise be handed back and kill it again, without end
+        task_retry_on_worker_lost=True,
+        task_annotations={"*": {"max_retries": TRIES_AFTER_LOSS}},
         worker_prefetch_multiplier=1,  # take one job at a time; analyses are long
         # an analysis can take hours; until then the broker must not hand it to another worker
         broker_transport_options={"visibility_timeout": 24 * HOUR},

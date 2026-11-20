@@ -59,6 +59,10 @@ CLIP_VIEW_PAD_S = 1.0
 LOW_SOUND_HZ = 250.0
 LOW_RATE = 1000
 SPEED_UP = 8
+# A clip's spectrogram is averaged down to at most this many time columns before it is drawn:
+# more than any picture is wide (video frames are 1920), so nothing visible is lost, while a
+# full-band clip at 48 kHz would otherwise be drawn from tens of thousands of columns (gigabytes).
+MAX_COLUMNS = 2400
 TARGET_LUFS = -16.0
 LUFS_TOLERANCE = 1.5
 DURATION_TOLERANCE_S = 1.0
@@ -228,6 +232,18 @@ def _retime(src_s: float, breach_src: float, breach: float, total: float) -> str
     )
 
 
+def _fewer_columns(
+    power: NDArray[np.float64], t: NDArray[np.float64], most: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """The spectrogram with neighbouring time columns averaged, so it has at most `most`."""
+    step = -(-power.shape[1] // most)  # ceiling division
+    if step <= 1:
+        return power, t
+    usable = power.shape[1] // step * step
+    pooled = power[:, :usable].reshape(power.shape[0], -1, step).mean(axis=2)
+    return pooled, t[:usable].reshape(-1, step).mean(axis=1)
+
+
 def _window(rate: int, seconds: float) -> int:
     return max(256, int(2 ** round(np.log2(rate * seconds))))
 
@@ -360,7 +376,8 @@ class Studio:
             view.samples, view.rate, nperseg=window, noverlap=int(window * 0.95)
         )
         keep = (f >= view.f_lo) & (f <= view.f_hi)
-        db = 10 * np.log10(power[keep] + 1e-20)
+        power, t = _fewer_columns(power[keep], t, MAX_COLUMNS)
+        db = 10 * np.log10(power + 1e-20)
         shown = db - np.percentile(db, 30)
         ax.pcolormesh(
             t,

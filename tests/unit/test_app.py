@@ -316,6 +316,34 @@ def test_celery_queues_each_job_on_its_own_queue(monkeypatch: pytest.MonkeyPatch
     conf = make_celery("memory://").conf
     assert conf.task_acks_late and conf.worker_prefetch_multiplier == 1
     assert conf.broker_transport_options["visibility_timeout"] >= 24 * 3600
+    # a job whose worker dies is tried a few more times, not handed back without end
+    assert conf.task_retry_on_worker_lost and not conf.task_reject_on_worker_lost
+    assert conf.task_annotations["*"]["max_retries"] == 2
+
+
+def test_a_job_that_keeps_losing_its_worker_fails_its_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = _settings(tmp_path)
+    sessions = connect(found.database)
+    with sessions.begin() as db:
+        db.add(Recording(id="maui", place="x", status=Status.QUEUED))
+    monkeypatch.setattr(
+        tasks,
+        "context",
+        lambda: Context(sessions, found, InlineDispatch(print), Storage(found.bucket)),
+    )
+    WorkerLostError = type("WorkerLostError", (Exception,), {})
+    tasks.lost(sender=tasks.clips, args=["maui", "5"], exception=WorkerLostError())
+    with sessions() as db:
+        assert (db.get(Recording, "maui") or Recording()).status == Status.QUEUED  # clips: left
+    tasks.lost(sender=tasks.page, args=["maui"], exception=WorkerLostError())
+    with sessions() as db:
+        rec = db.get(Recording, "maui")
+        assert rec is not None and rec.status == Status.FAILED and "more memory" in rec.error
+    tasks.lost(sender=tasks.analyse, args=["maui"], exception=ValueError("broken"))
+    with sessions() as db:
+        assert (db.get(Recording, "maui") or Recording()).error == "Something went wrong: broken"
 
 
 def test_the_worker_tasks_hand_the_id_to_the_job(monkeypatch: pytest.MonkeyPatch) -> None:

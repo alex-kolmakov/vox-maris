@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from tests.audio import noise, write
@@ -173,3 +174,14 @@ def test_the_editor_flags_long_stills_and_bad_chapters() -> None:
     assert any("chapters" in w for w in warnings)
     good = [("a", 0.0), ("b", 40.0), ("c", 80.0)]
     assert render_video.review(_Editor([4.0]), 120.0, good) == []  # type: ignore[arg-type]
+
+
+def test_a_spectrogram_is_drawn_from_no_more_columns_than_a_picture_can_show() -> None:
+    power = np.arange(2 * 10, dtype=np.float64).reshape(2, 10)
+    t = np.arange(10, dtype=np.float64)
+    pooled, times = render_video._fewer_columns(power, t, 4)
+    # every 3 columns averaged: 3 columns fit, the last one (which does not fill a step) is left
+    assert pooled.shape == (2, 3) and pooled[0].tolist() == [1.0, 4.0, 7.0]
+    assert times.tolist() == [1.0, 4.0, 7.0]
+    same, _ = render_video._fewer_columns(power, t, 10)
+    assert same is power  # already few enough: untouched
