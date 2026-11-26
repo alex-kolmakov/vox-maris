@@ -37,6 +37,23 @@ GLOBE_SHARE = 0.55  # of the prelude, when there is also a depth to show
 ACCENT = (0, 229, 255)
 TEXT = (232, 238, 245)
 
+# The project's two looks, from the listening page's colours: water, land (dark to light relief),
+# the space around the globe, the site marker, and the label's box and text.
+THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
+    "dark": {
+        "water_lo": (8, 26, 40), "water_hi": (22, 56, 76),
+        "land_lo": (34, 52, 66), "land_hi": (120, 142, 154),
+        "space": (6, 16, 26), "accent": (63, 216, 200),
+        "box": (14, 28, 42), "text": (230, 239, 246),
+    },
+    "light": {
+        "water_lo": (178, 202, 210), "water_hi": (222, 234, 238),
+        "land_lo": (70, 96, 111), "land_hi": (150, 168, 176),
+        "space": (237, 243, 244), "accent": (0, 107, 125),
+        "box": (255, 255, 255), "text": (11, 33, 50),
+    },
+}  # fmt: skip
+
 Image.MAX_IMAGE_PIXELS = None  # the pinned map is 10800 x 5400
 
 
@@ -73,8 +90,33 @@ def world() -> NDArray[np.uint8]:
     return image
 
 
+@lru_cache(maxsize=2)
+def themed_world(theme: str) -> NDArray[np.uint8]:
+    """The pinned map in one of the project's looks: its water and land recoloured from the
+    theme's palette, keeping the map's own relief shading as light and dark."""
+    if theme not in THEMES:
+        return world()
+    colours = {k: np.array(v, np.float32) for k, v in THEMES[theme].items()}
+    image = world().astype(np.float32)
+    red, blue = image[..., 0], image[..., 2]
+    # how much each pixel is water, soft at the coast so a close view has no jagged edge
+    water = ndimage.gaussian_filter(np.clip((blue - red - 4.0) / 24.0, 0.0, 1.0), 1.2)[..., None]
+    shade = image.mean(axis=2)
+    lo, hi = np.percentile(shade, [2, 98])
+    shade = np.clip((shade - lo) / max(hi - lo, 1.0), 0.0, 1.0)[..., None]
+    ocean = colours["water_lo"] + (colours["water_hi"] - colours["water_lo"]) * shade**1.5
+    land = colours["land_lo"] + (colours["land_hi"] - colours["land_lo"]) * shade
+    out: NDArray[np.uint8] = np.clip(ocean * water + land * (1.0 - water), 0, 255).astype(np.uint8)
+    return out
+
+
 def globe(
-    lat0: float, lon0: float, radius: float, size: tuple[int, int], image: NDArray[np.uint8]
+    lat0: float,
+    lon0: float,
+    radius: float,
+    size: tuple[int, int],
+    image: NDArray[np.uint8],
+    space: tuple[int, int, int] = SPACE,
 ) -> Image.Image:
     """An orthographic view of the map centred on (lat0, lon0); radius is the globe's in pixels."""
     width, height = size
@@ -94,7 +136,7 @@ def globe(
     out = np.empty((height, width, 3), np.uint8)
     for channel in range(3):
         sampled = ndimage.map_coordinates(image[..., channel], [rows, cols], order=1, mode="wrap")
-        out[..., channel] = np.where(on, sampled, SPACE[channel])
+        out[..., channel] = np.where(on, sampled, space[channel])
     limb = (rho > 0.97) & on  # a thin bright edge so the globe reads as a globe
     out[limb] = (out[limb] * 0.6 + 100).astype(np.uint8)
     return Image.fromarray(out)
@@ -109,9 +151,15 @@ def _ease(t: float) -> float:
     return float(0.5 - 0.5 * np.cos(np.pi * min(max(t, 0.0), 1.0)))
 
 
-def place_frame(meta: dict[str, Any], t: float, size: tuple[int, int]) -> Image.Image:
-    """t from 0 to 1: the globe turns to the place, then the view closes in on it."""
+def place_frame(
+    meta: dict[str, Any], t: float, size: tuple[int, int], theme: str = "", label: bool = True
+) -> Image.Image:
+    """t from 0 to 1: the globe turns to the place, then the view closes in on it. `theme` is
+    one of THEMES, or empty for the map's own colours; `label` names the place at the end."""
     width, height = size
+    look = THEMES.get(theme, {})
+    accent, text = look.get("accent", ACCENT), look.get("text", TEXT)
+    box = look.get("box", (0, 0, 0))
     lat, lon = float(meta["lat"]), float(meta["lon"])
     turn, zoom = _ease(t / 0.45), _ease((t - 0.45) / 0.55)
     start_lat, start_lon = lat * 0.3, lon - 60.0
@@ -120,7 +168,9 @@ def place_frame(meta: dict[str, Any], t: float, size: tuple[int, int]) -> Image.
     near = (width / 2) / np.sin(np.radians(FINAL_VIEW_DEG / 2))
     radius = 0.42 * height * (near / (0.42 * height)) ** zoom
     half = (width // 2, height // 2)
-    frame = globe(centre_lat, centre_lon, radius / 2, half, world()).resize(
+    space = look.get("space", SPACE)
+    image = themed_world(theme) if look else world()
+    frame = globe(centre_lat, centre_lon, radius / 2, half, image, space).resize(
         size, Image.Resampling.LANCZOS
     )
     draw = ImageDraw.Draw(frame)
@@ -128,17 +178,16 @@ def place_frame(meta: dict[str, Any], t: float, size: tuple[int, int]) -> Image.
         alpha = min(1.0, (zoom - 0.6) / 0.25)
         r = 18
         cx, cy = width / 2, height / 2
-        colour = tuple(int(c * alpha) for c in ACCENT)
+        colour = tuple(int(c * alpha + s * (1 - alpha)) for c, s in zip(accent, space, strict=True))
         draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=colour, width=5)
         draw.ellipse((cx - 5, cy - 5, cx + 5, cy + 5), fill=colour)
-        if meta.get("place"):
-            label = str(meta["place"])
-            box = draw.textbbox((0, 0), label, font=_font(40))
-            x0 = cx - (box[2] - box[0]) / 2
-            draw.rectangle((x0 - 14, cy + 36, x0 + box[2] - box[0] + 14, cy + 96), fill=(0, 0, 0))
-            draw.text(
-                (x0, cy + 42), label, font=_font(40), fill=tuple(int(c * alpha) for c in TEXT)
-            )
+        if label and meta.get("place"):
+            name = str(meta["place"])
+            bounds = draw.textbbox((0, 0), name, font=_font(40))
+            x0 = cx - (bounds[2] - bounds[0]) / 2
+            draw.rectangle((x0 - 14, cy + 36, x0 + bounds[2] - bounds[0] + 14, cy + 96), fill=box)
+            shown = tuple(int(c * alpha + b * (1 - alpha)) for c, b in zip(text, box, strict=True))
+            draw.text((x0, cy + 42), name, font=_font(40), fill=shown)
     return frame
 
 

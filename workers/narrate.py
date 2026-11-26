@@ -119,16 +119,17 @@ def median_pitch(audio, rate):
 
 
 class Kokoro:
-    def __init__(self, voice):
+    def __init__(self, voice, speed=KOKORO_SPEED):
         from kokoro import KPipeline  # noqa: PLC0415  (only the Kokoro environment has it)
 
         self.voice = voice
+        self.speed = speed
         self.rate = KOKORO_RATE
         self.target = None  # one consistent voice already
         self.pipeline = KPipeline(lang_code=voice[0])
 
     def say(self, sentence, attempt):
-        speed = KOKORO_SPEED - KOKORO_SLOWER_EACH_TRY * attempt
+        speed = self.speed - KOKORO_SLOWER_EACH_TRY * attempt
         parts = self.pipeline(sentence, voice=self.voice, speed=speed)
         return np.concatenate([r.audio.numpy() for r in parts])
 
@@ -183,7 +184,8 @@ def main():
     request = json.loads(Path(sys.argv[1]).read_text())
     out = Path(request["out_dir"])
     voice = request["voice"]
-    engine = Kokoro(voice) if KOKORO_VOICE.match(voice) else Ming(voice, request["ming_dir"])
+    speed = request.get("speed") or KOKORO_SPEED
+    engine = Kokoro(voice, speed) if KOKORO_VOICE.match(voice) else Ming(voice, request["ming_dir"])
     listener = Listener()
     (out / "listener.json").write_text(json.dumps({"engine": listener.engine}))
     report = {}

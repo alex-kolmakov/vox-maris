@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from math import gcd
 from pathlib import Path
@@ -30,7 +30,8 @@ from scipy import signal
 from voxmaris.contracts import SourceRef
 from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
-from voxmaris.tools import overlays, prelude
+from voxmaris.tools import background, overlays, prelude
+from voxmaris.tools.background import BackgroundLoop
 from voxmaris.tools.dive import DiveOutput
 from voxmaris.tools.narrate import NarrateOutput
 
@@ -40,6 +41,18 @@ WIDTH, HEIGHT = 1920, 1080
 PRELUDE_FPS = 15
 PRELUDE_MIN_S = 8.0
 PRELUDE_VOICE_AT = 0.8
+HOOK_VOICE_AFTER_S = 0.4  # the narrator comes in this long after the opening sound has played
+BACKGROUND_FPS = 30
+HOOK_MAX_S = 3.0  # a cold open: only the first seconds of the busiest stretch
+HOOK_VOICE_IN_S = 2.0  # the narrator comes in over the sound, this far into it
+HOOK_LABEL = (0.05, 0.07)  # where the place and date sit, as shares of the frame
+STRIP = (1400, 300)  # the spectrogram drawn as the opening sound plays
+INTO_MAP_S = 0.6  # from the water to the globe, when the map comes after the hook
+LABEL_OUT_S = 0.5  # the place's name fades before the drop, so it does not zoom past the edges
+CAPTION_MAX_PX = 1600
+DROP_S = 2.0  # from the map into the water: the map closes in while the water opens from the site
+DROP_EDGE_PX = 60.0  # how soft the edge of the opening water is
+SCRIM = (0.04, 0.07, 0.12, 0.55)  # between a moving background and the text and pictures on it
 DIVE_FPS = 30
 DIVE_AFTER_S = 6.0  # under the surface, with the recording and the depth readout
 DIVE_LEAD_S = 0.5  # the voice is done this long before the camera goes under
@@ -166,27 +179,65 @@ def _fade(z: Audio, seconds: float) -> Audio:
     return z
 
 
-def _caption_parts(text: str, limit: int = 65) -> list[str]:
-    parts = [""]
+def _caption_parts(text: str, limit: int = 60) -> list[str]:
+    """Caption pieces of at most about `limit` characters: whole sentences where they fit,
+    short ones together; a long sentence in even pieces, broken after a comma where one is
+    near, so no piece is a stray word."""
+    parts: list[str] = []
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
-        if parts[-1] and len(parts[-1]) + len(sentence) > limit:
-            parts.append(sentence)
-        else:
-            parts[-1] = f"{parts[-1]} {sentence}".strip()
-    return parts
+        if parts and len(parts[-1]) + 1 + len(sentence) <= limit:
+            parts[-1] = f"{parts[-1]} {sentence}"
+            continue
+        words = sentence.split()
+        pieces = max(1, -(-len(sentence) // limit))
+        while words:
+            if pieces == 1:
+                parts.append(" ".join(words))
+                break
+            target = len(" ".join(words)) / pieces
+            best, best_cost = 1, float("inf")
+            for cut in range(1, len(words)):
+                length = len(" ".join(words[:cut]))
+                cost = abs(length - target) - (12 if words[cut - 1].endswith(",") else 0)
+                if length <= limit and cost < best_cost:
+                    best, best_cost = cut, cost
+            parts.append(" ".join(words[:best]))
+            words, pieces = words[best:], pieces - 1
+    return parts or [""]
 
 
 def _caption_on(path: Path, caption: str) -> None:
     """Burn a caption into an animated frame the way still frames show theirs."""
     image = Image.open(path).convert("RGB")
+    _draw_caption(image, caption)
+    image.save(path)
+
+
+def _draw_caption(image: Image.Image, caption: str) -> None:
     draw = ImageDraw.Draw(image)
     font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 42)
-    box = draw.textbbox((0, 0), caption, font=font)
+    lines = [""]
+    for word in caption.split():  # never wider than the frame: wrap onto a second line
+        joined = f"{lines[-1]} {word}".strip()
+        if lines[-1] and draw.textlength(joined, font=font) > CAPTION_MAX_PX:
+            lines.append(word)
+        else:
+            lines[-1] = joined
+    text = "\n".join(lines)
+    box = draw.multiline_textbbox((0, 0), text, font=font, align="center", spacing=10)
     width, height = box[2] - box[0], box[3] - box[1]
-    x, y = (WIDTH - width) / 2, HEIGHT * 0.925 - height / 2
+    x, y = (WIDTH - width) / 2, HEIGHT * 0.94 - height
     draw.rectangle((x - 18, y - 14, x + width + 18, y + height + 18), fill=(0, 0, 0))
-    draw.text((x, y), caption, font=font, fill=(232, 238, 245))
-    image.save(path)
+    draw.multiline_text(
+        (x - box[0], y - box[1]), text, font=font, fill=(232, 238, 245), align="center", spacing=10
+    )
+
+
+def _caption_at(captions: list[str], ends: NDArray[np.float64], start: float, t: float) -> str:
+    """The caption part showing at `t`: none before `start` or after the last part ends."""
+    if not captions or not start <= t < ends[-1]:
+        return ""
+    return captions[int(np.searchsorted(ends, t, side="right"))]
 
 
 def _caption_marks(parts: list[str], seconds: float) -> NDArray[np.float64]:
@@ -200,13 +251,15 @@ def _fades(total: float) -> str:
     return f"fade=t=in:st=0:d={FADE_S},fade=t=out:st={max(total - FADE_S, 0):.3f}:d={FADE_S}"
 
 
-def _play_in_turn(sounds: list[Audio], first_at: float) -> list[float]:
+def _play_in_turn(
+    sounds: list[Audio], first_at: float, gap: float = BETWEEN_CLIPS_S
+) -> list[float]:
     """Start times that play each sound after the last, with a pause so they do not blur."""
     out = []
     at = first_at
     for audio in sounds:
         out.append(at)
-        at += len(audio) / AUDIO_RATE + BETWEEN_CLIPS_S
+        at += len(audio) / AUDIO_RATE + gap
     return out
 
 
@@ -262,6 +315,15 @@ class Studio:
         self.voice_seconds = 0.0
         self.words = 0
         self.plan = json.loads((artifacts / inp.plan).read_text())
+        background = self.plan.get("background")
+        self.background = (
+            BackgroundLoop(Path(background), (WIDTH, HEIGHT), bool(self.plan.get("water_grade")))
+            if background
+            else None
+        )
+        self.theme = str(self.plan.get("theme", ""))  # the map's look: "dark", "light", or its own
+        self.pad = float(self.plan.get("clip_pad_s", CLIP_VIEW_PAD_S))
+        self.gap = float(self.plan.get("between_clips_s", BETWEEN_CLIPS_S))
         self.script: dict[str, str] = json.loads((artifacts / inp.script).read_text())
         self.sections = self.plan["sections"]
         with sf.SoundFile(inp.source.path) as handle:
@@ -320,6 +382,8 @@ class Studio:
         marks: tuple[float, ...] = (),
         highlight: tuple[float, float] | None = None,
     ) -> None:
+        if not self.plan.get("ribbon", True):
+            return
         ax = figure.add_axes((0.04, 0.012, 0.92, 0.018))
         ax.set_xlim(0, self.total)
         ax.set_ylim(0, 1)
@@ -346,11 +410,21 @@ class Studio:
         ax.set_yscale("log")
         ax.set_ylim(10, self.top)
         ax.set_xlabel("hours")
-        ax.set_ylabel("pitch (Hz)")
+        self._pitch_axis(ax)
         for section in self.sections[1:]:
             ax.axvline(section["start_s"] / 3600, color="white", lw=1.2, alpha=0.7)
         for mark in marks:
             ax.axvline(mark / 3600, color=ACCENT, lw=2.5)
+
+    def _pitch_axis(self, ax: Axes) -> None:
+        """Pitch in Hz, or, when the plan asks for plain axes (a public video), only which way
+        is higher: numbers that mean nothing to most viewers are left out."""
+        if not self.plan.get("plain_axes"):
+            ax.set_ylabel("pitch (Hz)")
+            return
+        ax.set_yticks([], minor=False)
+        ax.set_yticks([], minor=True)
+        ax.set_ylabel("pitch: low to high")
 
     def _view(self, clip: dict[str, float], low: float | None = None) -> ClipView:
         """How a clip is shown and played: padded in time, banded in pitch, low sounds sped up."""
@@ -358,8 +432,8 @@ class Studio:
         speed = SPEED_UP if is_low else 1
         f_lo = max(5.0, clip["f_lo"] / 1.5 if low is None else low)
         f_hi = min(500.0 if is_low else self.top, max(clip["f_hi"] * 1.5, f_lo * 3))
-        start = max(0.0, clip["t0"] - CLIP_VIEW_PAD_S * speed)
-        end = min(self.total, clip["t1"] + CLIP_VIEW_PAD_S * speed)
+        start = max(0.0, clip["t0"] - self.pad * speed)
+        end = min(self.total, clip["t1"] + self.pad * speed)
         rate = LOW_RATE if is_low else self.rate
         x = self.read(start, end - start)
         y = signal.resample_poly(x, LOW_RATE, self.rate) if is_low else x
@@ -391,7 +465,7 @@ class Studio:
         )
         ax.set_xlim(0, view.seconds)
         ax.set_ylim(view.f_lo, view.f_hi)
-        ax.set_ylabel("pitch (Hz)")
+        self._pitch_axis(ax)
         ax.set_xlabel("seconds" if view.speed == 1 else "seconds, played faster so it can be heard")
         return view.seconds, view.speed, view.f_lo, view.f_hi
 
@@ -481,7 +555,10 @@ class Studio:
             figure = self._frame(title, subtitle, caption)
             draw(figure)
             path = self.frames_dir / f"{sid}_{index}.png"
-            figure.savefig(path, dpi=100)
+            if self.background is not None:
+                figure.savefig(path, dpi=100, facecolor=SCRIM)
+            else:
+                figure.savefig(path, dpi=100)
             images.append(path)
             if not sid.startswith("e_cta"):
                 self.stills.append(seconds)
@@ -498,6 +575,7 @@ class Studio:
         voice_at: float | Callable[[list[Track]], float] = 0.4,
         after: float = 1.2,
         stages: Stages | None = None,
+        captioned: bool = True,
     ) -> float:
         """One segment: picture, voice, sounds. `tracks` and `voice_at` may depend on timing."""
         voice = self._narration(sid)
@@ -509,6 +587,8 @@ class Studio:
         mix = self._mix(voice, placed, starts, total)
         if stages is None:
             captions, spans = self._still_schedule(sid, voice, starts, total)
+            if not captioned:  # the picture already says it
+                captions = [""] * len(captions)
             draws = [draw] * len(captions)
         else:
             captions, spans, draws = self._staged_schedule(sid, voice, starts, total, stages)
@@ -522,10 +602,22 @@ class Studio:
         listing.write_text("\n".join([*rows, f"file '{images[-1].resolve()}'"]) + "\n")
         wave = self.frames_dir / f"{sid}.wav"
         sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
+        out = self.frames_dir / f"{sid}.mp4"
+        if self.background is None:
+            _ffmpeg(
+                *("-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wave)),
+                *("-vf", f"fps=30,{_fades(total)},format=yuv420p"),
+                "-t", f"{total:.3f}", *_ENCODE_ARGS, str(out),
+            )  # fmt: skip
+            return total
+        # over the moving background, which runs on from the segment before: no fade to black
+        under = self.frames_dir / f"{sid}_under.mp4"
+        background.write(self.background, self.clock, total, BACKGROUND_FPS, under)
         _ffmpeg(
-            *("-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wave)),
-            *("-vf", f"fps=30,{_fades(total)},format=yuv420p"),
-            "-t", f"{total:.3f}", *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
+            *("-i", str(under), "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(wave)),
+            "-filter_complex", "[1:v]format=rgba[top];[0:v][top]overlay=0:0,format=yuv420p[v]",
+            *("-map", "[v]", "-map", "2:a"),
+            "-t", f"{total:.3f}", *_ENCODE_ARGS, str(out),
         )  # fmt: skip
         return total
 
@@ -534,6 +626,8 @@ class Studio:
         """From space to the place, then down to the hydrophone, under the spoken context."""
         if self.inp.dive is not None:
             return self._dive_prelude(item, self.inp.dive)
+        if self.background is not None:
+            return self._map_into_water(item)
         sid = item["id"]
         voice = self._narration(sid)
         total = max(PRELUDE_MIN_S, PRELUDE_VOICE_AT + voice.seconds + 1.0)
@@ -618,6 +712,123 @@ class Studio:
         mix[-edge:] *= np.linspace(1, 0, edge)
         return mix
 
+    def _hook(self, item: dict[str, Any]) -> float:
+        """A cold open under water: the first seconds of the recording's busiest stretch, drawn
+        as they play, with the place and date in a corner; the narrator comes in over the end
+        of the sound, captioned on the moving picture."""
+        if self.background is None:
+            raise PermanentError("a hook needs a background clip in the plan")
+        sid = item["id"]
+        voice = self._narration(sid)
+        clip = {**item["clip"], "t1": min(item["clip"]["t1"], item["clip"]["t0"] + HOOK_MAX_S)}
+        audio = self._band_audio(clip)
+        sound_s = len(audio) / AUDIO_RATE
+        voice_at = 0.4 + min(sound_s, HOOK_VOICE_IN_S)
+        total = max(voice_at + voice.seconds + 0.8, 0.4 + sound_s + 0.5)
+        mix = self._mix(voice, [(0.4, audio)], voice_at, total)
+        captions = _caption_parts(self.script.get(sid, "")) if voice.seconds else []
+        ends = voice_at + _caption_marks(captions, max(voice.seconds, 0.01))
+        strip = self._strip(clip)
+        meta = self.plan.get("meta", {})
+        label = " · ".join(str(meta[k]) for k in ("place", "date") if meta.get(k))
+        font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 30)
+
+        def draw(image: Image.Image, t: float) -> None:
+            shown = round(strip.width * min(max((t - 0.4) / sound_s, 0.0), 1.0))
+            if shown:
+                left = (WIDTH - strip.width) // 2
+                image.paste(
+                    strip.crop((0, 0, shown, strip.height)),
+                    (left, 330),
+                    strip.crop((0, 0, shown, strip.height)),
+                )
+            if label:
+                ImageDraw.Draw(image).text(
+                    (WIDTH * HOOK_LABEL[0], HEIGHT * HOOK_LABEL[1]), label, font=font,
+                    fill=(200, 222, 232),
+                )  # fmt: skip
+            text = _caption_at(captions, ends, voice_at, t)
+            if text:
+                _draw_caption(image, text)
+
+        under = self.frames_dir / f"{sid}_under.mp4"
+        background.write(self.background, self.clock, total, BACKGROUND_FPS, under, draw)
+        self._mux(sid, under, mix, total)
+        return total
+
+    def _strip(self, clip: dict[str, float]) -> Image.Image:
+        """The clip's spectrogram as a see-through picture, to be drawn on the moving water."""
+        x = self.read(clip["t0"], clip["t1"] - clip["t0"])
+        window = _window(self.rate, 0.02)
+        f, _, power = signal.spectrogram(x, self.rate, nperseg=window, noverlap=window * 3 // 4)
+        keep = f <= min(self.top, 8000.0)
+        db = 10 * np.log10(power[keep] + 1e-20)
+        level = np.clip(
+            (db - np.percentile(db, 50)) / (np.percentile(db, 99.7) - np.percentile(db, 50)), 0, 1
+        )
+        colours = plt.get_cmap("magma")(level[::-1])  # low pitch at the bottom
+        colours[..., 3] = np.clip(level[::-1] * 1.6, 0, 1) * 0.95
+        image = Image.fromarray((colours * 255).astype(np.uint8), "RGBA")
+        return image.resize(STRIP, Image.Resampling.BILINEAR)
+
+    def _mux(self, sid: str, video: Path, mix: Audio, total: float) -> None:
+        wave = self.frames_dir / f"{sid}.wav"
+        sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
+        _ffmpeg(
+            "-i", str(video), "-i", str(wave), "-map", "0:v", "-map", "1:a",
+            "-t", f"{total:.3f}", *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
+        )  # fmt: skip
+
+    def _map_into_water(self, item: dict[str, Any]) -> float:
+        """The globe turns to the place and closes in on it, under the spoken context; then the
+        map keeps closing in while the water opens out from the site, and the background runs
+        on from there. No surface to cross: the geography is exact, the water is generated.
+        After a hook, the water first gives way to the globe."""
+        assert self.background is not None  # noqa: S101
+        sid = item["id"]
+        meta = self.plan.get("meta", {})
+        voice = self._narration(sid)
+        least = float(self.plan.get("map_min_s", PRELUDE_MIN_S))
+        on_map = max(least, PRELUDE_VOICE_AT + voice.seconds + 1.0)
+        total = on_map + DROP_S
+        mix = self._mix(voice, [], PRELUDE_VOICE_AT, total)
+        captions = _caption_parts(self.script.get(sid, "")) if voice.seconds else []
+        ends = PRELUDE_VOICE_AT + _caption_marks(captions, max(voice.seconds, 0.01))
+        size = (WIDTH, HEIGHT)
+        theme = self.theme
+        last_map = np.asarray(prelude.place_frame(meta, 1.0, size, theme, label=False))
+        loop = self.background
+        start = self.clock
+        from_water = start > 0
+
+        def on_the_map(t: float) -> NDArray[np.float32]:
+            image = np.asarray(prelude.place_frame(meta, t / on_map, size, theme), np.float32)
+            fading = _ramp(t, on_map - LABEL_OUT_S, on_map)
+            if fading > 0:  # the place's name goes before the drop
+                image = image * (1 - fading) + last_map.astype(np.float32) * fading
+            if from_water and t < INTO_MAP_S:
+                weight = _ramp(t, 0.0, INTO_MAP_S)
+                image = image * weight + loop.frame_at(start + t).astype(np.float32) * (1 - weight)
+            return image
+
+        def frames() -> Iterator[NDArray[np.uint8]]:
+            for index in range(round(total * BACKGROUND_FPS)):
+                t = index / BACKGROUND_FPS
+                if t < on_map:
+                    image = Image.fromarray(on_the_map(t).astype(np.uint8))
+                    text = _caption_at(captions, ends, PRELUDE_VOICE_AT, t)
+                    if text:
+                        _draw_caption(image, text)
+                    yield np.asarray(image)
+                else:
+                    into = (t - on_map) / DROP_S
+                    yield _drop_in(last_map, loop.frame_at(start + t), into)
+
+        under = self.frames_dir / f"{sid}_under.mp4"
+        background.encode(frames(), size, BACKGROUND_FPS, under)
+        self._mux(sid, under, mix, total)
+        return total
+
     def _intro(self, item: dict[str, Any]) -> float:
         """The busiest seconds play over the whole recording; then the voice says what it is."""
         clip = item["clip"]
@@ -641,13 +852,16 @@ class Studio:
         rows = self.plan["rows"]
         figure.text(0.04, 0.8, self._found_text(), fontsize=40, weight="bold", color=TEXT)
         for index, row in enumerate(rows):
+            if self.plan.get("reveal_rows") and (lit is None or index > lit):
+                break  # a row appears when it is talked about, not before
             y = 0.68 - index * 0.1
             on = lit is None or index == lit
             colour = ACCENT if index == lit else (TEXT if on else "#5c6b7d")
             weight = "bold" if index == lit else "normal"
             figure.text(0.05, y, row["screen"], fontsize=30, weight=weight, color=colour)
-            detail_colour = "#8fa3b8" if on else "#45505e"
-            figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color=detail_colour)
+            if self.plan.get("show_counts", True):  # a plan may leave the counts to the page
+                detail_colour = "#8fa3b8" if on else "#45505e"
+                figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color=detail_colour)
 
     def _found_text(self) -> str:
         return f"{'at least ' if self.plan.get('capped') else ''}{self.plan['found']:,} sounds"
@@ -677,7 +891,7 @@ class Studio:
             return draw
 
         def starts(voice: float) -> list[float]:
-            return _play_in_turn(sounds, 0.4 + voice + LEAD_S)
+            return _play_in_turn(sounds, 0.4 + voice + LEAD_S, self.gap)
 
         return self.build(
             item["id"], "What was found", "", picture(0),
@@ -716,7 +930,7 @@ class Studio:
             return draw
 
         def starts(voice: float) -> list[float]:
-            return _play_in_turn(sounds, 0.4 + voice + LEAD_S)
+            return _play_in_turn(sounds, 0.4 + voice + LEAD_S, self.gap)
 
         return self.build(
             item["id"], "Parts that differ", "a typical sound from each", picture(None),
@@ -728,24 +942,33 @@ class Studio:
         )  # fmt: skip
 
     def _cta(self, item: dict[str, Any]) -> float:
-        url = self.inp.page_url or "link in the description"
+        """Where to go: the count, what to do there and the link; with a picture of the page
+        when the plan has one. Not captioned: the card already says it."""
+        url = self.inp.page_url or self.plan.get("page_url") or "link in the description"
+        page = self.plan.get("page_image")
 
         def draw(figure: Figure) -> None:
-            figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
-            figure.text(
-                0.5,
-                0.5,
-                "Listen to every one. Mark what you think it is.",
-                fontsize=40,
-                ha="center",
-            )
-            figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
+            if not page:
+                figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
+                figure.text(0.5, 0.5, "Listen to every one. Mark what you think it is.",
+                            fontsize=40, ha="center")  # fmt: skip
+                figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
+                return
+            figure.text(0.06, 0.64, self._found_text(), fontsize=52, weight="bold")
+            figure.text(0.06, 0.52, "Listen to every one.", fontsize=38)
+            figure.text(0.06, 0.45, "Tell us what you hear.", fontsize=38)
+            figure.text(0.06, 0.32, url, fontsize=34, color="#8fd3ff")
+            ax = figure.add_axes((0.5, 0.17, 0.46, 0.66), anchor="E")
+            ax.imshow(plt.imread(page))
+            ax.axis("off")
 
-        return self.build(item["id"], "", "", draw, after=4.0)
+        after = float(self.plan.get("cta_after_s", 4.0))
+        return self.build(item["id"], "", "", draw, after=after, captioned=False)
 
     def render(self) -> tuple[list[Path], float, list[tuple[str, float]]]:
         handlers = {
-            "prelude": self._prelude, "intro": self._intro, "found": self._found,
+            "hook": self._hook, "prelude": self._prelude, "intro": self._intro,
+            "found": self._found,
             "row": self._row, "parts": self._parts, "cta": self._cta,
         }  # fmt: skip
         elapsed = 0.0
@@ -762,7 +985,7 @@ class Studio:
     def thumbnail(self, path: Path) -> None:
         first = next(
             (s["examples"][0] for s in self.plan["segments"] if s["kind"] == "row"),
-            next(s["clip"] for s in self.plan["segments"] if s["kind"] == "intro"),
+            next(s["clip"] for s in self.plan["segments"] if s["kind"] in ("intro", "hook")),
         )
         figure = plt.figure(figsize=(12.8, 7.2), dpi=100)
         ax = figure.add_axes((0.0, 0.0, 1.0, 1.0))
@@ -865,6 +1088,30 @@ def _remix_audio(source: Path, audio_filter: str, output: Path) -> None:
         "-i", str(source), "-c:v", "copy", "-af", audio_filter,
         "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), str(output),
     )  # fmt: skip
+
+
+def _drop_in(
+    the_map: NDArray[np.uint8], water: NDArray[np.uint8], into: float
+) -> NDArray[np.uint8]:
+    """`into` from 0 to 1: the map closes in on the site at its centre while the water opens out
+    from there in a widening circle with a soft edge."""
+    eased = 0.5 - 0.5 * np.cos(np.pi * min(max(into, 0.0), 1.0))
+    height, width = the_map.shape[:2]
+    zoom = 1.0 + 2.0 * eased
+    big = Image.fromarray(the_map).resize(
+        (round(width * zoom), round(height * zoom)), Image.Resampling.BILINEAR
+    )
+    left, top = (big.width - width) // 2, (big.height - height) // 2
+    closer = np.asarray(big.crop((left, top, left + width, top + height)), np.float32)
+    closer *= 1.0 - 0.6 * eased  # the map darkens as it goes, so no bright ring is left around
+    ys, xs = np.ogrid[:height, :width]
+    distance = np.hypot(xs - width / 2, ys - height / 2)
+    radius = eased * (np.hypot(width, height) / 2 + DROP_EDGE_PX)
+    reveal = np.clip((radius - distance) / DROP_EDGE_PX, 0.0, 1.0)[..., None]
+    mixed: NDArray[np.uint8] = (closer * (1.0 - reveal) + water.astype(np.float32) * reveal).astype(
+        np.uint8
+    )
+    return mixed
 
 
 def _finish(paths: list[Path], directory: Path, output: Path) -> None:

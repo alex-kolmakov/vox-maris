@@ -24,6 +24,7 @@ class NarrateInput(BaseModel):
     python: str
     worker: str
     ming_dir: str = ""
+    speed: float = 0.0  # Kokoro's speaking speed; 0 keeps the worker's default
 
 
 class SegmentAudio(BaseModel):
@@ -63,6 +64,7 @@ class Narrate(Tool[NarrateInput, NarrateOutput]):
                     "voice": inp.voice,
                     "regenerations": inp.regenerations,
                     "ming_dir": inp.ming_dir,
+                    "speed": inp.speed,
                     "out_dir": str(out),
                 }
             )

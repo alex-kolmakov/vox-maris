@@ -79,6 +79,7 @@ class _Reader(render_video.Studio):
     def __init__(self, source: str, plan: dict[str, Any], soundscape: dict[str, Any]) -> None:
         self.inp = SimpleNamespace(source=SimpleNamespace(path=source))  # type: ignore[assignment]
         self.plan, self.sections = plan, plan["sections"]
+        self.pad = render_video.CLIP_VIEW_PAD_S
         with sf.SoundFile(source) as handle:
             self.rate, self.frames = int(handle.samplerate), len(handle)
         self.total = self.frames / self.rate

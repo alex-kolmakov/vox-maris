@@ -21,3 +21,4 @@ nebius-key.txt
 
 # prototype media is generated from the data folder by prototype/library/make_data.py
 prototype/library/assets/
+nebius-*.txt
