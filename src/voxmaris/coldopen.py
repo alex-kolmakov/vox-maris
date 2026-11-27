@@ -57,7 +57,7 @@ STYLE = {
     "water_grade": True,
     "clip_pad_s": 0.3,
     "between_clips_s": 0.8,
-    "map_min_s": 4.5,
+    "map_min_s": 6.5,  # long enough to read the site card while the globe closes in
     "cta_after_s": 1.5,
     "link_only": True,
     "site_card": True,

@@ -58,7 +58,7 @@ COPIED = ("sounds.json", "soundscape.json")
 VOICE_SPEED = 0.82  # Kokoro; slower than its default so each line can be followed
 MIN_RECALL = 0.8  # Whisper should hear at least this share of each line's words
 DURATION_S = (35.0, 65.0)
-MIN_MOTION = 0.0015  # mean frame-to-frame change of the background; below this it reads as a still
+MIN_MOTION = 0.006  # change of the most-changing pixels; still clips measured 0.0013-0.0034
 
 
 @dataclass(frozen=True)
@@ -139,14 +139,19 @@ def _background_prompt(meta: dict[str, Any], writing: Writing | None) -> Backdro
 
 
 def _motion(clip: Path) -> float:
-    """How much the clip changes from frame to frame, as a share of full scale."""
+    """How much the clip's moving parts change from frame to frame: the mean change of the 5% of
+    pixels that change most. A whole-frame mean calls a lit animal on black water still."""
     raw = subprocess.run(  # noqa: S603  (fixed argument list, no shell)
         ["ffmpeg", "-v", "error", "-i", str(clip), "-vf", "scale=160:88,format=gray",  # noqa: S607
          "-f", "rawvideo", "-"],
         capture_output=True, check=True,
     ).stdout  # fmt: skip
     frames = np.frombuffer(raw, np.uint8).reshape(-1, 88, 160).astype(np.float32) / 255
-    return float(np.abs(np.diff(frames, axis=0)).mean()) if len(frames) > 1 else 0.0
+    if len(frames) < 2:
+        return 0.0
+    change = np.abs(np.diff(frames, axis=0)).reshape(len(frames) - 1, -1)
+    most = np.sort(change, axis=1)[:, -max(1, change.shape[1] // 20) :]
+    return float(most.mean())
 
 
 def _checks(
