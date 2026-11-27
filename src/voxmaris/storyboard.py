@@ -364,6 +364,24 @@ def _grounding_issues(sid: str, text: str, plan: dict[str, Any]) -> list[str]:
     return issues
 
 
+_SOME_A = re.compile(r"\b(some|others|many|most) (are|were) (\w+ )?an?\b", re.IGNORECASE)
+_NAME = re.compile(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]+")
+
+
+def _cold_open_issues(script: dict[str, str]) -> list[str]:
+    """A plural followed by "a", and a place named in both the hook and the line after it."""
+    issues = [
+        f"{sid}: '{m.group(0)}' mixes a plural with 'a'; use a plural or 'the pulse of a ...'"
+        for sid, text in script.items()
+        for m in _SOME_A.finditer(text)
+    ]
+    hook, where = script.get("h_hook", ""), script.get("m_where", "")
+    again = sorted(set(_NAME.findall(hook.strip())) & set(_NAME.findall(where.strip())))
+    if again:
+        issues.append(f"m_where: already said in the opening line, leave out: {', '.join(again)}")
+    return issues
+
+
 def script_issues(
     script: dict[str, str], plan: dict[str, Any], allowed_words: frozenset[str] = frozenset()
 ) -> list[str]:
@@ -403,4 +421,4 @@ def script_issues(
             sped_up_seen = True
         if len(words) > budgets[sid] * MAX_OVER_BUDGET:
             issues.append(f"{sid}: {len(words)} words, budget is about {budgets[sid]}; shorten it")
-    return issues
+    return issues + _cold_open_issues({k: v for k, v in script.items() if k in budgets})

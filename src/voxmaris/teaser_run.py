@@ -71,6 +71,7 @@ class TeaserSettings:
     wan_worker: str
     backgrounds: Path
     background: Path | None = None  # an existing clip instead of a generated one
+    script_from: Path | None = None  # a saved script.json, used word for word
     steps: int = 25
 
 
@@ -178,7 +179,16 @@ def make_teaser(
     plan = cold_open(analysis, clear, _reader(source_path))
     plan["page_url"] = settings.page_url or plan.get("page_url", "")
     facts = build_teaser_facts(plan)
-    script = _script(plan, facts, writing)
+    if settings.script_from is not None:
+        reused = json.loads(settings.script_from.read_text())
+        spoken = {s["id"] for s in plan["segments"] if s["words"]}
+        if set(reused) != spoken:
+            raise ValueError(
+                f"the saved script has {sorted(reused)}, the plan needs {sorted(spoken)}"
+            )
+        script = ScriptResult(reused, "reused", (), 0)
+    else:
+        script = _script(plan, facts, writing)
     prompt, prompt_source = _background_prompt(plan.get("meta", {}), writing)
     (art / "background_prompt.json").write_text(
         json.dumps({"prompt": prompt, "negative": NEGATIVE, "source": prompt_source}, indent=1)

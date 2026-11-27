@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -173,3 +174,24 @@ def test_the_command_runs_the_stage(
     ])  # fmt: skip
     assert code == 0
     assert (tmp_path / "runs" / "t" / "artifacts" / "checks.json").is_file()
+
+
+def test_a_saved_script_is_used_word_for_word(
+    tmp_path: Path, settings: teaser_run.TeaserSettings, limits: Limits,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    monkeypatch.setattr(teaser_run, "RenderVideo", _Render)
+    finished = _finished(tmp_path)
+    teaser_run.make_teaser(finished, tmp_path / "runs", "a", settings, None, limits, {})
+    saved = tmp_path / "runs" / "a" / "artifacts" / "script.json"
+    script = json.loads(saved.read_text())
+    script["e_cta"] = "Listen to them all, and tell us what you hear."
+    saved.write_text(json.dumps(script))
+    again = replace(settings, script_from=saved)
+    checks = teaser_run.make_teaser(finished, tmp_path / "runs", "b", again, None, limits, {})
+    assert checks["script_source"] == "reused"
+    used = json.loads((tmp_path / "runs" / "b" / "artifacts" / "script.json").read_text())
+    assert used == script
+    saved.write_text(json.dumps({"e_cta": "Only one line."}))
+    with pytest.raises(ValueError, match="the plan needs"):
+        teaser_run.make_teaser(finished, tmp_path / "runs", "c", again, None, limits, {})

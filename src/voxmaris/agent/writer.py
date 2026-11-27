@@ -25,7 +25,7 @@ from voxmaris.storyboard import script_issues
 from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "27"
+PROMPT_VERSION = "28"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -45,17 +45,21 @@ Write one line for each segment you are given. Each has a job:
   made (place, date) as the facts give them, and how deep (depth, zone) only if the facts give
   them. If a note is given, use it as given. Never describe the picture itself: no flying,
   falling, diving, sinking or what the water looks like.
-- hook: the video opens on the sound itself, under water. One sentence: how deep (depth) and
-  roughly where (a region from the place, such as "off California"), and that the sea there is
-  not silent. Do not name the exact place: the next line does.
+- hook: the video opens on the sound itself, under water. One sentence that starts with the
+  depth (depth) and says roughly where (a region from the place, such as "off California"), and
+  that the sea there is not silent. Do not name the exact place: the next line does.
 - where: after the opening, the map closes in on the place. One sentence: the listener given
-  listened here, at the place as given, for the time given (listened_for).
-- count: one short sentence: how many separate sounds were picked out (separate_sounds_found).
-  Nothing else: the lines after it name the kinds, so do not name any here.
+  listened here, at the place, for the time given (listened_for). Leave out any part of the
+  place the hook already said, such as the state or country.
+- count: one short sentence with an active verb and who did it: how many separate sounds were
+  picked out (separate_sounds_found), for example "Software picked out more than ...". Nothing
+  else: the lines after it name the kinds, so do not name any here.
 - sound: one short sentence that introduces the sound about to play as one kind among those
   found (this_kind), for example "Some are possibly a fin whale pulse." Its sound plays right
   after you speak: never "that was" or "this was". If how_many is given, say it, for example
-  "But most, nothing could name." The first sound line starts with "Some", never "Others".
+  "But most, no model could name." The first sound line starts with "Some", never "Others".
+  After "Some are" or "Others are" use a plural, never "a": "Some may be the pulse of a fin
+  whale", not "Some are possibly a fin whale pulse".
   Do not describe the sound.
 - intro: the busiest few seconds have just played over a picture of the whole recording. Say
   how long the recording is, and that this was its busiest moment.
@@ -65,7 +69,9 @@ Write one line for each segment you are given. Each has a job:
   fin whale pulse, more than fifty times." Its sound plays right after you speak, so
   do not describe it. For sounds no detector recognised, do not guess what they are.
 - parts: name the busy stretches and how much busier they are; a sound from each plays next.
-- cta: invite them to the page to listen to every sound and mark what they think it is.
+- cta: invite them to listen to every sound and say what they hear. At most two clauses,
+  starting with "Listen", speaking to the viewer, for example "Listen to them all, and tell us
+  what you hear." Never a string of orders.
 
 Rules:
 - Never use digits, hertz, clock times, decimals, percentages or scores.

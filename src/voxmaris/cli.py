@@ -118,6 +118,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     teaser.add_argument("--steps", type=int, default=STEPS, help="Wan denoising steps")
     teaser.add_argument(
+        "--script-from", type=Path, default=None,
+        help="reuse an approved script.json word for word; the model's wording can vary by run",
+    )  # fmt: skip
+    teaser.add_argument(
         "--media-python",
         default=os.environ.get("VOXMARIS_MEDIA_PYTHON") or str(WORKERS / ".venv/bin/python"),
     )
@@ -151,8 +155,12 @@ def _teaser(args: argparse.Namespace) -> int:
         media_python=args.media_python, narrate_worker=str(WORKERS / "narrate.py"),
         wan_python=args.wan_python, wan_worker=str(WORKERS / "wan/batch.py"),
         backgrounds=backgrounds_dir(), background=args.background, steps=args.steps,
+        script_from=args.script_from,
     )  # fmt: skip
-    chosen = {"agent": args.agent, "voice": args.voice, "speed": args.speed, "steps": args.steps}
+    chosen = {
+        "agent": args.agent, "voice": args.voice, "speed": args.speed, "steps": args.steps,
+        "script_from": str(args.script_from or ""),
+    }  # fmt: skip
     manifest = build_manifest(repo, commit, chosen, Path(__file__).resolve().parent)
     if model is not None:
         manifest["language_model"] = lm_model_fingerprint(model.profile.model)

@@ -25,7 +25,7 @@ from numpy.typing import NDArray
 from scipy import signal
 
 from voxmaris.storyboard import span_words
-from voxmaris.teaser import depth_words
+from voxmaris.teaser import _number, about_words, depth_words
 
 HOOK_WORDS = 14
 WHERE_WORDS = 16
@@ -37,6 +37,7 @@ AWAY_FROM_NAMED_S = 30.0  # never a stretch already shown as a named sound
 MIN_LOW_HZ = 150.0  # low enough to need speeding up blurs into a blob on screen
 BANDS = 16
 SHAPE_WEIGHT = 2.0  # where the energy sits counts for more than tonality, movement or length
+SHOWN_DB = 12.0  # a pitch row is drawn when it stands this far above the noise somewhere
 STANDS_OUT_DB = 6.0  # energy counts only this far above the noise around the sound
 TONAL_DB = 6.0  # a frame is tonal when one pitch stands this much further out still
 TONAL_SHARE = 0.5  # a sound is tonal when at least this share of its frames are
@@ -60,11 +61,11 @@ STYLE = {
 Reader = Callable[[float, float], tuple[NDArray[np.float64], int]]  # (start, seconds) -> audio
 
 
-def _looks(read: Reader, clip: dict[str, Any]) -> NDArray[np.float64]:
-    """What a sound's spectrogram looks like, as numbers: where its energy stands out from the
-    noise around it over pitch bands (a unit vector), how tonal it is, how its pitch moves, and
-    how long it lasts. Two sounds that draw alike are close; a whistle, a groan and a stack of
-    harmonics are far apart."""
+def _stands_out(
+    read: Reader, clip: dict[str, Any]
+) -> tuple[NDArray[np.float64], NDArray[np.float64], int]:
+    """The sound's spectrogram in dB above the noise around it (only what stands out), with the
+    frequencies of its rows and the sample rate."""
     start = max(0.0, clip["t0"] - NOISE_PAD_S)
     x, rate = read(start, clip["t1"] - start + NOISE_PAD_S)
     window = 512 if rate >= 8000 else 256
@@ -72,7 +73,27 @@ def _looks(read: Reader, clip: dict[str, Any]) -> NDArray[np.float64]:
     db = 10 * np.log10(power + 1e-20)
     noise = np.median(db, axis=1, keepdims=True)  # mostly the seconds around the sound
     inside = (t >= clip["t0"] - start) & (t <= clip["t1"] - start)
-    above = np.clip(db[:, inside] - noise - STANDS_OUT_DB, 0, None)
+    return np.clip(db[:, inside] - noise - STANDS_OUT_DB, 0, None), f, int(rate)
+
+
+def shown_band(read: Reader, clip: dict[str, Any]) -> tuple[float, float]:
+    """The pitch range to draw the sound in: from its lowest to its highest row that stands out
+    clearly, so every harmonic of a stack is on screen, not only the one the detector boxed."""
+    above, f, _ = _stands_out(read, clip)
+    level = above.max(axis=1)
+    rows = np.flatnonzero((level >= SHOWN_DB) & (f >= MIN_LOW_HZ))
+    if rows.size == 0:
+        return float(clip["f_lo"]), float(clip["f_hi"])
+    lo, hi = float(f[rows[0]]), float(f[rows[-1]])
+    return min(lo, float(clip["f_lo"])), max(hi, float(clip["f_hi"]))
+
+
+def _looks(read: Reader, clip: dict[str, Any]) -> NDArray[np.float64]:
+    """What a sound's spectrogram looks like, as numbers: where its energy stands out from the
+    noise around it over pitch bands (a unit vector), how tonal it is, how its pitch moves, and
+    how long it lasts. Two sounds that draw alike are close; a whistle, a groan and a stack of
+    harmonics are far apart."""
+    above, f, rate = _stands_out(read, clip)
     edges = np.geomspace(50.0, min(rate / 2, 8000.0), BANDS + 1)
     rows = [(f >= lo) & (f < hi) for lo, hi in pairwise(edges)]
     bands = np.array([above[r].mean() if r.any() else 0.0 for r in rows])
@@ -84,15 +105,17 @@ def _looks(read: Reader, clip: dict[str, Any]) -> NDArray[np.float64]:
     moves = float(np.std(np.log2(np.maximum(peaks, 50.0)))) if peaks.size > 1 else 0.0
     length = math.log(max(clip["t1"] - clip["t0"], 0.05))
     main = float(np.log2(np.median(peaks))) if peaks.size else 0.0
-    # the last two are not distances: the main pitch in octaves, and the share of tonal frames
-    return np.concatenate([shape * SHAPE_WEIGHT, [tonal, moves, 0.5 * length, main, tonal]])
+    # how far its ridge stands out where it sounds: a smudge is low, a clear call high
+    sharp = float(strongest[lit].mean()) if lit.any() else 0.0
+    # the last three are not distances: main pitch in octaves, share of tonal frames, sharpness
+    return np.concatenate([shape * SHAPE_WEIGHT, [tonal, moves, 0.5 * length, main, tonal, sharp]])
 
 
 def _alike(a: NDArray[np.float64], b: NDArray[np.float64]) -> bool:
     """Both tonal, with their main pitch within half an octave: they draw as the same kind of
     line, whatever else differs."""
-    tonal = a[-1] >= TONAL_SHARE and b[-1] >= TONAL_SHARE
-    return bool(tonal and abs(a[-2] - b[-2]) < SAME_PITCH_OCTAVES)
+    tonal = a[-2] >= TONAL_SHARE and b[-2] >= TONAL_SHARE
+    return bool(tonal and abs(a[-3] - b[-3]) < SAME_PITCH_OCTAVES)
 
 
 def _near(sound: dict[str, Any], times: list[float]) -> bool:
@@ -124,9 +147,12 @@ def distinct_unknowns(
 
     looks = np.array([look(s) for s in pool])
     named_looks = [look(clip) for clip in named]
+    sharpness = looks[:, -1]
+    blurred = np.flatnonzero(sharpness < np.median(sharpness))  # smudges read as noise on screen
     banned = [i for i, a in enumerate(looks) if any(_alike(a, b) for b in named_looks)]
-    points = looks[:, :-2]
-    reference = [b[:-2] for b in named_looks]
+    banned += blurred.tolist()
+    points = looks[:, :-3]
+    reference = [b[:-3] for b in named_looks]
     chosen: list[int] = []
     for _ in range(min(count, len(pool))):
         if reference:
@@ -140,12 +166,29 @@ def distinct_unknowns(
         chosen.append(best)
         reference.append(points[best])
         banned += [i for i, a in enumerate(looks) if _alike(a, looks[best])]
-    picks = sorted((pool[i] for i in chosen), key=lambda s: s["t0"])
-    return [{k: float(s[k]) for k in ("t0", "t1", "f_lo", "f_hi")} for s in picks]
+    # the most striking last, just before the link
+    picks = [pool[i] for i in sorted(chosen, key=lambda i: sharpness[i])]
+    out = []
+    for s in picks:
+        lo, hi = shown_band(read, s)
+        out.append({"t0": float(s["t0"]), "t1": float(s["t1"]), "f_lo": lo, "f_hi": hi})
+    return out
+
+
+def to_the_hundred(n: int) -> str:
+    """A count said as words, rounded down to the hundred, so it matches the number on screen:
+    7,868 is "more than seven thousand eight hundred"."""
+    if n < 1000:
+        return about_words(n)
+    thousands, hundreds = divmod(n // 100, 10)
+    said = f"{_number(thousands)} thousand" + (f" {_number(hundreds)} hundred" if hundreds else "")
+    return f"more than {said}" if n % 100 else said
 
 
 def _hook(intro: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+    # the uploader's depth, said without "about": a hedge in the first words blunts the hook
     depth = depth_words(meta["depth_m"])["depth"] if "depth_m" in meta else ""
+    depth = depth.removeprefix("about ")
     return {
         "id": "h_hook",
         "kind": "hook",
@@ -195,7 +238,7 @@ def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -
         {
             **found,
             "kind": "count",
-            "facts": {"separate_sounds_found": found["facts"]["separate_sounds_found"]},
+            "facts": {"separate_sounds_found": to_the_hundred(int(plan["found"]))},
         }
         for found in by_kind.get("found", [])
     ]
@@ -216,8 +259,9 @@ def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -
         **STYLE,
         "style": "cold_open",
         "segments": segments,
-        "chapters": [
+        "chapters": [  # three or more, each at least ten seconds, as YouTube needs
             {"title": "Under water", "segment": "h_hook"},
             {"title": "What was found", "segment": "i_found"},
+            *([{"title": "Not recognised", "segment": rows[-1]["id"]}] if len(rows) > 1 else []),
         ],
     }

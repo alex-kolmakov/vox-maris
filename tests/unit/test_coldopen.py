@@ -78,6 +78,7 @@ def _plan() -> dict[str, Any]:
     clip = {"t0": 10.0, "t1": 15.0, "f_lo": 10.0, "f_hi": 8000.0}
     return {
         "total_s": 14400.0,
+        "found": 7868,
         "meta": {"place": "Smooth Ridge", "lat": 36.7, "lon": -122.2, "depth_m": 900.0},
         "segments": [
             {"id": "m_prelude", "kind": "prelude", "words": 34, "facts": {}},
@@ -99,9 +100,11 @@ def test_cold_open_starts_under_water_and_ends_on_the_link(
     plan = cold_open(_plan(), clear, rec.read)
     assert [s["kind"] for s in plan["segments"]] == ["hook", "where", "count", "sound", "cta"]
     assert plan["link_only"] and not plan["show_counts"]
-    assert plan["segments"][2]["facts"] == {"separate_sounds_found": "more than seven thousand"}
+    assert plan["segments"][2]["facts"] == {
+        "separate_sounds_found": "more than seven thousand eight hundred"
+    }
     assert plan["segments"][3]["facts"] == {"this_kind": "probably humpback whale song"}
-    assert plan["segments"][0]["facts"]["depth"] == "about nine hundred metres down"
+    assert plan["segments"][0]["facts"]["depth"] == "nine hundred metres down"
     assert plan["segments"][1]["facts"]["listened_for"] == "about four hours"
 
 
@@ -167,3 +170,16 @@ def test_a_turned_background_has_no_empty_corners(tmp_path: Any) -> None:
     for t in (0.0, 11.0, 22.5, 45.0, 67.5):
         frame = loop.frame_at(t)
         assert frame[[0, 0, -1, -1], [0, -1, 0, -1]].min() > 20  # every corner is picture
+
+
+def test_a_plural_with_a_and_a_place_said_twice_are_sent_back() -> None:
+    from voxmaris.storyboard import _cold_open_issues  # noqa: PLC0415
+
+    issues = _cold_open_issues({
+        "h_hook": "Nine hundred metres down off California, the sea is not silent.",
+        "m_where": "One hydrophone listened at Smooth Ridge, California, for four hours.",
+        "r2_row": "Others are possibly a fin whale pulse.",
+    })  # fmt: skip
+    assert any("r2_row" in i for i in issues)
+    assert any("California" in i for i in issues)
+    assert not _cold_open_issues({"r2_row": "Some may be the pulse of a fin whale."})
