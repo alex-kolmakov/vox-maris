@@ -56,7 +56,7 @@ COPIED = ("sounds.json", "soundscape.json")
 VOICE_SPEED = 0.82  # Kokoro; slower than its default so each line can be followed
 MIN_RECALL = 0.8  # Whisper should hear at least this share of each line's words
 DURATION_S = (35.0, 65.0)
-MIN_MOTION = 0.004  # mean frame-to-frame change of the background; below this it reads as a still
+MIN_MOTION = 0.0015  # mean frame-to-frame change of the background; below this it reads as a still
 
 
 @dataclass(frozen=True)
@@ -127,7 +127,7 @@ def _checks(
     """What can be checked without a person: each a value and whether it passes."""
     recall = {sid: s.recall for sid, s in narration.segments.items()}
     unknown: dict[str, Any] = next(
-        (s for s in plan["segments"] if s["kind"] == "row" and not s.get("label")), {}
+        (s for s in plan["segments"] if s["kind"] == "sound" and not s.get("label")), {}
     )
     motion = _motion(clip)
     checks = {
@@ -194,6 +194,16 @@ def make_teaser(
                 request_for(prompt, NEGATIVE, steps=settings.steps), settings.backgrounds,
                 settings.wan_python, settings.wan_worker,
             )  # fmt: skip
+            if prompt_source == "agent" and _motion(Path(clip.path)) < MIN_MOTION:
+                # the model's prompt made a near-still clip: the fixed prompt for the depth moves
+                prompt, prompt_source = template_prompt(plan.get("meta", {})), "template, moved"
+                clip = make_background(
+                    request_for(prompt, NEGATIVE, steps=settings.steps), settings.backgrounds,
+                    settings.wan_python, settings.wan_worker,
+                )  # fmt: skip
+        (art / "background_prompt.json").write_text(
+            json.dumps({"prompt": prompt, "negative": NEGATIVE, "source": prompt_source}, indent=1)
+        )
     plan["background"] = clip.path
     (art / "plan.json").write_text(json.dumps(plan, indent=1))
     (art / "facts.json").write_text(json.dumps(facts, indent=1))

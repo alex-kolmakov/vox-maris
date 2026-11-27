@@ -964,6 +964,7 @@ class Studio:
             "intro": self._intro,
             "found": self._found,
             "row": self._row, "parts": self._parts, "cta": self._cta,
+            "count": self._found, "sound": self._row,
         }  # fmt: skip
         elapsed = 0.0
         starts: dict[str, float] = {}
@@ -978,7 +979,7 @@ class Studio:
 
     def thumbnail(self, path: Path) -> None:
         first = next(
-            (s["examples"][0] for s in self.plan["segments"] if s["kind"] == "row"),
+            (s["examples"][0] for s in self.plan["segments"] if s["kind"] in ("row", "sound")),
             next(s["clip"] for s in self.plan["segments"] if s["kind"] in ("intro", "hook")),
         )
         figure = plt.figure(figsize=(12.8, 7.2), dpi=100)

@@ -29,8 +29,9 @@ Write it from the depth, the place and the note you are given:
 - Light for the depth: 0-30 m clear turquoise with soft sun rays from above; 30-200 m blue,
   dim light from far above; 200-1000 m almost black with a faint blue glow; below 1000 m black.
   Under sea ice: a dark ceiling of ice above with faint blue-green light coming through.
-- Motion is essential, or the clip looks like a still image: the camera moves slowly and
-  steadily forward, and the particles stream gently past it. Continuous, smooth, no cuts.
+- Motion is essential, or the clip looks like a still image: the camera travels steadily
+  forward through the water, and countless particles stream toward the camera and past it on
+  all sides, the nearest ones large and soft. Say it this plainly. Continuous, smooth, no cuts.
 - Natural colour, soft focus.
 
 Never put anything in the water: no instrument, device, cable, mooring, camera, diver, person,
@@ -42,7 +43,7 @@ NEGATIVE = (
     "static, still image, frozen, freeze frame, slideshow, camera shake, handheld, jitter, "
     "flicker, strobe, spinning, tumbling, morphing, text, watermark, logo, subtitles, people, "
     "divers, boat, submarine, hydrophone, instrument, machine, cable, fish, animals, coral, rocks, "
-    "seabed, cartoon, oversaturated, neon"
+    "cartoon, oversaturated, neon"
 )
 
 BANNED = re.compile(
@@ -52,19 +53,20 @@ BANNED = re.compile(
     r"sand|text|logo|words?|letters?)\b",
     re.IGNORECASE,
 )
+TOWARD = re.compile(r"\b(toward|towards)\b.{0,20}\bcamera\b", re.IGNORECASE)
 MOTION = re.compile(r"\b(forward|drift\w*|stream\w*|mov\w*|glid\w*|flow\w*)\b", re.IGNORECASE)
 
 TEMPLATES = {
     "shallow": (
         "Underwater in clear turquoise water. Soft beams of sunlight slant down from above and "
-        "sway gently. The camera moves slowly and steadily forward while tiny specks drift past "
-        "on all sides. Continuous smooth motion, soft focus, natural colour, nothing else in the "
-        "water."
+        "sway gently. The camera travels steadily forward and tiny specks stream toward the "
+        "camera and drift past on all sides. Continuous smooth motion, soft focus, natural "
+        "colour, nothing else in the water."
     ),
     "twilight": (
-        "Underwater in deep blue water, dim light from far above. The camera moves slowly and "
-        "steadily forward while tiny white specks stream gently past on all sides. Continuous "
-        "smooth motion, soft focus, natural colour, nothing else in the water."
+        "Underwater in deep blue water, dim light from far above. The camera travels steadily "
+        "forward and tiny white specks stream toward the camera and drift past on all sides. "
+        "Continuous smooth motion, soft focus, natural colour, nothing else in the water."
     ),
     "deep": (
         "Underwater in the dark deep sea, almost black water with a faint blue glow. The camera "
@@ -75,9 +77,9 @@ TEMPLATES = {
     ),
     "ice": (
         "Underwater beneath sea ice: a dark ceiling of ice above with faint blue-green light "
-        "glowing through it. The camera moves slowly and steadily forward while tiny specks drift "
-        "past on all sides. Continuous smooth motion, soft focus, natural colour, nothing else in "
-        "the water."
+        "glowing through it. The camera travels steadily forward and tiny specks stream toward "
+        "the camera and drift past on all sides. Continuous smooth motion, soft focus, natural "
+        "colour, nothing else in the water."
     ),
 }
 
@@ -95,8 +97,10 @@ def prompt_issues(prompt: str) -> list[str]:
     issues = [f"nothing may be in the water; remove: {m.group(0)}" for m in BANNED.finditer(prompt)]
     if not WORDS[0] <= words <= WORDS[1]:
         issues.append(f"{words} words; write {WORDS[0]} to {WORDS[1]}")
-    if not MOTION.search(prompt):
-        issues.append("say how the camera moves forward and the particles drift past")
+    if not (MOTION.search(prompt) and TOWARD.search(prompt)):
+        issues.append(
+            "say that the camera travels forward and the particles stream toward it and past it"
+        )
     return issues
 
 

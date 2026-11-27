@@ -82,7 +82,7 @@ def _plan() -> dict[str, Any]:
         "segments": [
             {"id": "m_prelude", "kind": "prelude", "words": 34, "facts": {}},
             {"id": "i_intro", "kind": "intro", "words": 18, "clip": clip, "facts": {}},
-            {"id": "i_found", "kind": "found", "words": 16, "facts": {"x": "y"}},
+            {"id": "i_found", "kind": "found", "words": 16, "facts": {"separate_sounds_found": "more than seven thousand", "recognised": "x"}},
             {"id": "r1_row", "kind": "row", "words": 12, "row": 0, "label": "humpback",
              "examples": [_sound(10.0, 1.0, 2800.0, 4200.0)],
              "facts": {"this_row": "probably humpback whale song", "how_often": "often"}},
@@ -97,9 +97,10 @@ def test_cold_open_starts_under_water_and_ends_on_the_link(
 ) -> None:
     rec, clear, _ = recording
     plan = cold_open(_plan(), clear, rec.read)
-    assert [s["kind"] for s in plan["segments"]] == ["hook", "where", "found", "row", "cta"]
+    assert [s["kind"] for s in plan["segments"]] == ["hook", "where", "count", "sound", "cta"]
     assert plan["link_only"] and not plan["show_counts"]
-    assert "how_often" not in plan["segments"][3]["facts"]
+    assert plan["segments"][2]["facts"] == {"separate_sounds_found": "more than seven thousand"}
+    assert plan["segments"][3]["facts"] == {"this_kind": "probably humpback whale song"}
     assert plan["segments"][0]["facts"]["depth"] == "about nine hundred metres down"
     assert plan["segments"][1]["facts"]["listened_for"] == "about four hours"
 

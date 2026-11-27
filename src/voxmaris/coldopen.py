@@ -184,9 +184,21 @@ def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -
     named = [c for row in by_kind.get("row", []) if row.get("label") for c in row["examples"]]
     rows = []
     for row in by_kind.get("row", []):
-        facts = {k: v for k, v in row["facts"].items() if k != "how_often"}
-        examples = row["examples"] if row.get("label") else distinct_unknowns(clear, named, read)
-        rows.append({**row, "facts": facts, "examples": examples or row["examples"]})
+        facts = {"this_kind": row["facts"]["this_row"]}
+        if row.get("label"):
+            examples = row["examples"]
+        else:
+            examples = distinct_unknowns(clear, named, read) or row["examples"]
+            facts["how_many"] = "most of the sounds found"
+        rows.append({**row, "kind": "sound", "facts": facts, "examples": examples})
+    counts = [
+        {
+            **found,
+            "kind": "count",
+            "facts": {"separate_sounds_found": found["facts"]["separate_sounds_found"]},
+        }
+        for found in by_kind.get("found", [])
+    ]
     cta = {
         **by_kind["cta"][0],
         "words": CTA_WORDS,
@@ -195,7 +207,7 @@ def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -
     segments = [
         _hook(by_kind["intro"][0], meta),
         _where(meta, plan["total_s"]),
-        *by_kind.get("found", []),
+        *counts,
         *rows,
         cta,
     ]
