@@ -1,0 +1,168 @@
+"""The cold-open teaser: its plan, the unknown sounds it picks, its background prompt, captions."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from voxmaris.agent.background_prompt import prompt_issues, template_prompt
+from voxmaris.coldopen import cold_open, distinct_unknowns
+from voxmaris.tools.background import BackgroundLoop
+from voxmaris.tools.render_video import _caption_parts
+
+RATE = 16000
+
+
+def _tone(hz: float, seconds: float, sweep: float = 0.0) -> NDArray[np.float64]:
+    t = np.arange(int(seconds * RATE)) / RATE
+    return np.sin(2 * np.pi * (hz * t + sweep * t * t / 2))
+
+
+class Recording:
+    """Quiet noise with sounds placed in it: a reader over a made-up recording."""
+
+    def __init__(self, seconds: float) -> None:
+        rng = np.random.default_rng(1)
+        self.x = 0.01 * rng.standard_normal(int(seconds * RATE))
+
+    def put(self, at: float, sound: NDArray[np.float64]) -> None:
+        i = int(at * RATE)
+        self.x[i : i + len(sound)] += 0.3 * sound
+
+    def read(self, start: float, seconds: float) -> tuple[NDArray[np.float64], int]:
+        i = int(max(start, 0.0) * RATE)
+        return self.x[i : i + int(seconds * RATE)], RATE
+
+
+def _sound(t0: float, seconds: float, lo: float, hi: float, db: float = 40.0) -> dict[str, Any]:
+    return {"t0": t0, "t1": t0 + seconds, "f_lo": lo, "f_hi": hi, "peak_db": db}
+
+
+@pytest.fixture
+def recording() -> tuple[Recording, list[dict[str, Any]], dict[str, Any]]:
+    rec = Recording(400.0)
+    named = _sound(10.0, 1.0, 2800.0, 4200.0)
+    rec.put(10.0, _tone(3000.0, 1.0, sweep=1000.0))  # the "whale": a tonal upsweep near 3 kHz
+    clear = [named]
+    for k, at in enumerate(range(60, 360, 20)):
+        if k % 3 == 0:  # tonal near the whale's pitch: looks like it
+            rec.put(at, _tone(3200.0, 1.0))
+            clear.append(_sound(at, 1.0, 2900.0, 3500.0))
+        elif k % 3 == 1:  # a low groan
+            rec.put(at, _tone(400.0 + k, 1.5))
+            clear.append(_sound(at, 1.5, 300.0, 600.0))
+        else:  # a stack of harmonics
+            rec.put(
+                at, np.sum([_tone(f, 1.2) for f in (900.0, 1800.0, 2700.0, 3600.0)], axis=0) / 4
+            )
+            clear.append(_sound(at, 1.2, 800.0, 4000.0))
+    return rec, clear, named
+
+
+def test_unknowns_are_unlike_the_named_sound_and_repeatable(
+    recording: tuple[Recording, list[dict[str, Any]], dict[str, Any]],
+) -> None:
+    rec, clear, named = recording
+    picks = distinct_unknowns(clear, [named], rec.read)
+    assert picks == distinct_unknowns(clear, [named], rec.read)
+    assert picks
+    for pick in picks:
+        assert abs(pick["t0"] - named["t0"]) >= 30.0
+        assert not (pick["f_lo"] == 2900.0 and pick["f_hi"] == 3500.0)  # never the look-alike
+
+
+def _plan() -> dict[str, Any]:
+    clip = {"t0": 10.0, "t1": 15.0, "f_lo": 10.0, "f_hi": 8000.0}
+    return {
+        "total_s": 14400.0,
+        "meta": {"place": "Smooth Ridge", "lat": 36.7, "lon": -122.2, "depth_m": 900.0},
+        "segments": [
+            {"id": "m_prelude", "kind": "prelude", "words": 34, "facts": {}},
+            {"id": "i_intro", "kind": "intro", "words": 18, "clip": clip, "facts": {}},
+            {"id": "i_found", "kind": "found", "words": 16, "facts": {"x": "y"}},
+            {"id": "r1_row", "kind": "row", "words": 12, "row": 0, "label": "humpback",
+             "examples": [_sound(10.0, 1.0, 2800.0, 4200.0)],
+             "facts": {"this_row": "probably humpback whale song", "how_often": "often"}},
+            {"id": "e_cta", "kind": "cta", "words": 16, "facts": {}},
+        ],
+        "chapters": [],
+    }  # fmt: skip
+
+
+def test_cold_open_starts_under_water_and_ends_on_the_link(
+    recording: tuple[Recording, list[dict[str, Any]], dict[str, Any]],
+) -> None:
+    rec, clear, _ = recording
+    plan = cold_open(_plan(), clear, rec.read)
+    assert [s["kind"] for s in plan["segments"]] == ["hook", "where", "found", "row", "cta"]
+    assert plan["link_only"] and not plan["show_counts"]
+    assert "how_often" not in plan["segments"][3]["facts"]
+    assert plan["segments"][0]["facts"]["depth"] == "about nine hundred metres down"
+    assert plan["segments"][1]["facts"]["listened_for"] == "about four hours"
+
+
+def test_cold_open_needs_a_place() -> None:
+    plan = _plan()
+    plan["meta"] = {}
+    with pytest.raises(ValueError, match="coordinates"):
+        cold_open(plan, [], Recording(1.0).read)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "A hydrophone on a tripod stands on the seabed as the camera moves slowly forward through "
+        "the dark water with specks drifting past on all sides, soft focus, natural colour.",
+        "Dark water, nothing else.",
+        "Underwater in deep blue water, dim light from far above, tiny white specks hang still in "
+        "the water, soft focus, natural colour, nothing else in the water at all, calm and quiet.",
+    ],
+)
+def test_background_prompts_with_a_subject_or_no_motion_are_refused(prompt: str) -> None:
+    assert prompt_issues(prompt)
+
+
+@pytest.mark.parametrize(
+    ("meta", "word"),
+    [({"depth_m": 900.0}, "deep sea"), ({"depth_m": 14.0}, "turquoise"),
+     ({"depth_m": 64.0}, "deep blue"), ({"depth_m": 500.0, "note": "under sea ice"}, "ice")],
+)  # fmt: skip
+def test_template_prompts_fit_the_depth_and_pass_the_checks(
+    meta: dict[str, Any], word: str
+) -> None:
+    prompt = template_prompt(meta)
+    assert word in prompt
+    assert prompt_issues(prompt) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Nine hundred metres down off California, the sea is not silent.",
+        "One hydrophone listened here, on Smooth Ridge in Monterey Bay, for four hours.",
+        "Some are probably a humpback whale singing.",
+    ],
+)
+def test_captions_fit_and_never_leave_a_word_alone(line: str) -> None:
+    parts = _caption_parts(line)
+    assert " ".join(parts) == line
+    assert all(len(p) <= 60 for p in parts)
+    assert all(len(p.split()) > 1 for p in parts)
+
+
+def test_a_turned_background_has_no_empty_corners(tmp_path: Any) -> None:
+    import subprocess  # noqa: PLC0415
+
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x406080:s=160x90:d=2:r=10",
+         str(clip)],
+        check=True,
+    )  # fmt: skip
+    loop = BackgroundLoop(clip, (160, 90))
+    for t in (0.0, 11.0, 22.5, 45.0, 67.5):
+        frame = loop.frame_at(t)
+        assert frame[[0, 0, -1, -1], [0, -1, 0, -1]].min() > 20  # every corner is picture

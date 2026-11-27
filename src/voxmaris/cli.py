@@ -12,7 +12,7 @@ from pathlib import Path
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
-from voxmaris.paths import models_dir, runs_dir
+from voxmaris.paths import backgrounds_dir, models_dir, runs_dir
 from voxmaris.provenance import (
     DirtyRepositoryError,
     build_manifest,
@@ -20,6 +20,8 @@ from voxmaris.provenance import (
     require_committed,
 )
 from voxmaris.teaser import read_meta
+from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser
+from voxmaris.tools.background_clip import STEPS
 from voxmaris.tools.dive import Dive, FileBackend, backend_for
 from voxmaris.videoprofile import load_video_profile
 from voxmaris.workflow import AgentConfig, MediaConfig, ToolSet, run_recording
@@ -96,13 +98,77 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("VOXMARIS_MING_DIR") or str(models_dir()),
         help="folder holding Ming-3.0-tts and Ming-3.0-tts-0.5b; default $VOXMARIS_DATA/models",
     )
+    teaser = commands.add_parser(
+        "teaser", help="make the cold-open teaser from a finished run, the same way every time"
+    )
+    teaser.add_argument("finished", type=Path, help="the finished analysis run's folder")
+    teaser.add_argument("--id", required=True, help="the teaser's run id")
+    teaser.add_argument("--runs-dir", type=Path, default=runs_dir())
+    teaser.add_argument("--limits", type=Path, default=None)
+    teaser.add_argument(
+        "--agent", default="local",
+        help="model profile that writes the script and background prompt; 'none' for templates",
+    )  # fmt: skip
+    teaser.add_argument("--page-url", default="", help="the link the video ends on")
+    teaser.add_argument("--title", default=None)
+    teaser.add_argument("--voice", default="bf_emma")
+    teaser.add_argument("--speed", type=float, default=VOICE_SPEED)
+    teaser.add_argument(
+        "--background", type=Path, default=None, help="an existing clip instead of a new one"
+    )
+    teaser.add_argument("--steps", type=int, default=STEPS, help="Wan denoising steps")
+    teaser.add_argument(
+        "--media-python",
+        default=os.environ.get("VOXMARIS_MEDIA_PYTHON") or str(WORKERS / ".venv/bin/python"),
+    )
+    teaser.add_argument(
+        "--wan-python",
+        default=os.environ.get("VOXMARIS_WAN_PYTHON") or str(WORKERS / "wan/.venv/bin/python"),
+    )
+    teaser.add_argument(
+        "--allow-dirty", action="store_true", help="for trying changes; the manifest says so"
+    )
     return parser
+
+
+def _teaser(args: argparse.Namespace) -> int:
+    """Make the teaser and print its automatic checks. Exits 1 if any check failed."""
+    repo = WORKERS.parent
+    try:
+        commit = require_committed(repo)
+    except DirtyRepositoryError as exc:
+        if not args.allow_dirty:
+            sys.stderr.write(f"{exc}\n")
+            return 2
+        commit = f"dirty: {exc}"
+    model = None
+    if args.agent != "none":
+        profile = load_profile(args.agent)
+        model = Model(profile, lambda: build_model(profile))
+    title = args.title or args.id
+    settings = TeaserSettings(
+        voice=args.voice, speed=args.speed, page_url=args.page_url, title=title,
+        media_python=args.media_python, narrate_worker=str(WORKERS / "narrate.py"),
+        wan_python=args.wan_python, wan_worker=str(WORKERS / "wan/batch.py"),
+        backgrounds=backgrounds_dir(), background=args.background, steps=args.steps,
+    )  # fmt: skip
+    chosen = {"agent": args.agent, "voice": args.voice, "speed": args.speed, "steps": args.steps}
+    manifest = build_manifest(repo, commit, chosen, Path(__file__).resolve().parent)
+    if model is not None:
+        manifest["language_model"] = lm_model_fingerprint(model.profile.model)
+    checks = make_teaser(
+        args.finished, args.runs_dir, args.id, settings, model, Limits.load(args.limits), manifest
+    )
+    sys.stdout.write(json.dumps(checks, indent=2) + "\n")
+    return 0 if checks["passed"] else 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one recording and print its summary. Exits 1 if it failed or stopped, 2 if dirty."""
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     args = build_parser().parse_args(argv)
+    if args.command == "teaser":
+        return _teaser(args)
     record = Record(id=args.id, source_path=str(args.source))
     agent = None
     if args.agent:

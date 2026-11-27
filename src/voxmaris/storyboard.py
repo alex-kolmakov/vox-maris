@@ -76,6 +76,7 @@ def span_words(seconds: float) -> str:
     bands = (
         (3, "a couple of minutes"), (20, "several minutes"), (40, "about half an hour"),
         (75, "about an hour"), (100, "around an hour and a half"), (150, "about two hours"),
+        (210, "about three hours"), (270, "about four hours"), (330, "about five hours"),
     )  # fmt: skip
     return next((word for limit, word in bands if minutes < limit), "several hours")
 

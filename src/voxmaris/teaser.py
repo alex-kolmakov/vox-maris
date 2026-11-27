@@ -489,7 +489,7 @@ def _template_line(kind: str, beat: dict[str, Any]) -> str:
         s
         for s in (
             f"This was recorded in {place}." if place else "",
-            f"The hydrophone sat {beat['depth']}, in {beat['zone']}." if beat.get("depth") else "",
+            f"The hydrophone sat {beat['depth']}, in {beat['zone']}." if beat.get("zone") else "",
         )
         if s
     )
@@ -501,5 +501,8 @@ def _template_line(kind: str, beat: dict[str, Any]) -> str:
         "row": f"{row[:1].upper()}{row[1:]}, {beat.get('how_often', '')}.",
         "parts": f"Some stretches are much busier: {beat.get('busy_stretches', '').split(';')[0]}.",
         "cta": "Every sound is on the page. Listen, and mark what you think it is.",
+        "hook": f"{beat.get('depth', 'Down here').capitalize()}, the sea is not silent.",
+        "where": f"One hydrophone listened here, at {beat.get('place', 'this place')}, for "
+        f"{beat.get('listened_for', 'hours')}.",
     }
     return lines[kind].replace(", .", ".")

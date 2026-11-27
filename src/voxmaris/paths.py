@@ -36,5 +36,10 @@ def maps_dir() -> Path:
     return data_root() / "maps"
 
 
+def backgrounds_dir() -> Path:
+    """Generated background clips, named by the hash of what made them, so each is made once."""
+    return data_root() / "backgrounds"
+
+
 def models_dir() -> Path:
     return data_root() / "models"

@@ -942,32 +942,26 @@ class Studio:
         )  # fmt: skip
 
     def _cta(self, item: dict[str, Any]) -> float:
-        """Where to go: the count, what to do there and the link; with a picture of the page
-        when the plan has one. Not captioned: the card already says it."""
+        """Where to go. With `link_only` in the plan, the card is the link and nothing else;
+        otherwise the count and what to do there as well. Not captioned: the card says it."""
         url = self.inp.page_url or self.plan.get("page_url") or "link in the description"
-        page = self.plan.get("page_image")
 
         def draw(figure: Figure) -> None:
-            if not page:
-                figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
-                figure.text(0.5, 0.5, "Listen to every one. Mark what you think it is.",
-                            fontsize=40, ha="center")  # fmt: skip
-                figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
+            if self.plan.get("link_only"):
+                figure.text(0.5, 0.5, url, fontsize=60, ha="center", va="center", color=TEXT)
                 return
-            figure.text(0.06, 0.64, self._found_text(), fontsize=52, weight="bold")
-            figure.text(0.06, 0.52, "Listen to every one.", fontsize=38)
-            figure.text(0.06, 0.45, "Tell us what you hear.", fontsize=38)
-            figure.text(0.06, 0.32, url, fontsize=34, color="#8fd3ff")
-            ax = figure.add_axes((0.5, 0.17, 0.46, 0.66), anchor="E")
-            ax.imshow(plt.imread(page))
-            ax.axis("off")
+            figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
+            figure.text(0.5, 0.5, "Listen to every one. Mark what you think it is.",
+                        fontsize=40, ha="center")  # fmt: skip
+            figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
 
         after = float(self.plan.get("cta_after_s", 4.0))
         return self.build(item["id"], "", "", draw, after=after, captioned=False)
 
     def render(self) -> tuple[list[Path], float, list[tuple[str, float]]]:
         handlers = {
-            "hook": self._hook, "prelude": self._prelude, "intro": self._intro,
+            "hook": self._hook, "prelude": self._prelude, "where": self._prelude,
+            "intro": self._intro,
             "found": self._found,
             "row": self._row, "parts": self._parts, "cta": self._cta,
         }  # fmt: skip

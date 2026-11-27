@@ -1,0 +1,211 @@
+"""The cold-open teaser: the analysis plan reshaped, with no model and no randomness.
+
+  hook    the busiest seconds under water, drawn as they play; one line: how deep, where, and
+          that the sea is not silent
+  where   the water gives way to the globe, which closes in on the place; then the water opens
+          out at the site again
+  found   the total, said once
+  rows    one sentence each, each followed by its sound; a row appears when it is talked about
+  cta     the link, and nothing else
+
+Counts per kind of sound are neither said nor shown: the sounds themselves stand in for them.
+The unrecognised row plays sounds chosen to look and sound unlike the named ones and unlike each
+other, so "whale" and "unknown" are never confused on screen.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from itertools import pairwise
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy import signal
+
+from voxmaris.storyboard import span_words
+from voxmaris.teaser import depth_words
+
+HOOK_WORDS = 14
+WHERE_WORDS = 16
+CTA_WORDS = 12
+UNKNOWN_EXAMPLES = 3
+UNKNOWN_S = (0.6, 3.0)  # long enough to hear, short enough to keep the row brief
+LOUDEST_SHARE = 0.3  # candidates come from the loudest share of the clear sounds
+AWAY_FROM_NAMED_S = 30.0  # never a stretch already shown as a named sound
+MIN_LOW_HZ = 150.0  # low enough to need speeding up blurs into a blob on screen
+BANDS = 16
+SHAPE_WEIGHT = 2.0  # where the energy sits counts for more than tonality, movement or length
+STANDS_OUT_DB = 6.0  # energy counts only this far above the noise around the sound
+TONAL_DB = 6.0  # a frame is tonal when one pitch stands this much further out still
+TONAL_SHARE = 0.5  # a sound is tonal when at least this share of its frames are
+SAME_PITCH_OCTAVES = 0.5
+NOISE_PAD_S = 2.0  # the seconds either side that tell what the noise is
+STYLE = {
+    "show_counts": False,
+    "reveal_rows": True,
+    "plain_axes": True,
+    "ribbon": False,
+    "theme": "dark",
+    "water_grade": True,
+    "clip_pad_s": 0.3,
+    "between_clips_s": 0.8,
+    "map_min_s": 4.5,
+    "cta_after_s": 1.5,
+    "link_only": True,
+}
+
+
+Reader = Callable[[float, float], tuple[NDArray[np.float64], int]]  # (start, seconds) -> audio
+
+
+def _looks(read: Reader, clip: dict[str, Any]) -> NDArray[np.float64]:
+    """What a sound's spectrogram looks like, as numbers: where its energy stands out from the
+    noise around it over pitch bands (a unit vector), how tonal it is, how its pitch moves, and
+    how long it lasts. Two sounds that draw alike are close; a whistle, a groan and a stack of
+    harmonics are far apart."""
+    start = max(0.0, clip["t0"] - NOISE_PAD_S)
+    x, rate = read(start, clip["t1"] - start + NOISE_PAD_S)
+    window = 512 if rate >= 8000 else 256
+    f, t, power = signal.spectrogram(x, rate, nperseg=window, noverlap=window * 3 // 4)
+    db = 10 * np.log10(power + 1e-20)
+    noise = np.median(db, axis=1, keepdims=True)  # mostly the seconds around the sound
+    inside = (t >= clip["t0"] - start) & (t <= clip["t1"] - start)
+    above = np.clip(db[:, inside] - noise - STANDS_OUT_DB, 0, None)
+    edges = np.geomspace(50.0, min(rate / 2, 8000.0), BANDS + 1)
+    rows = [(f >= lo) & (f < hi) for lo, hi in pairwise(edges)]
+    bands = np.array([above[r].mean() if r.any() else 0.0 for r in rows])
+    shape = bands / (np.linalg.norm(bands) + 1e-9)
+    strongest = above.max(axis=0)
+    lit = strongest > 0
+    peaks = f[np.argmax(above, axis=0)][lit]
+    tonal = float(np.mean(strongest > TONAL_DB)) if strongest.size else 0.0
+    moves = float(np.std(np.log2(np.maximum(peaks, 50.0)))) if peaks.size > 1 else 0.0
+    length = math.log(max(clip["t1"] - clip["t0"], 0.05))
+    main = float(np.log2(np.median(peaks))) if peaks.size else 0.0
+    # the last two are not distances: the main pitch in octaves, and the share of tonal frames
+    return np.concatenate([shape * SHAPE_WEIGHT, [tonal, moves, 0.5 * length, main, tonal]])
+
+
+def _alike(a: NDArray[np.float64], b: NDArray[np.float64]) -> bool:
+    """Both tonal, with their main pitch within half an octave: they draw as the same kind of
+    line, whatever else differs."""
+    tonal = a[-1] >= TONAL_SHARE and b[-1] >= TONAL_SHARE
+    return bool(tonal and abs(a[-2] - b[-2]) < SAME_PITCH_OCTAVES)
+
+
+def _near(sound: dict[str, Any], times: list[float]) -> bool:
+    return any(abs(sound["t0"] - t) < AWAY_FROM_NAMED_S for t in times)
+
+
+def distinct_unknowns(
+    clear: list[dict[str, Any]], named: list[dict[str, Any]], read: Reader,
+    count: int = UNKNOWN_EXAMPLES,
+) -> list[dict[str, float]]:  # fmt: skip
+    """`count` loud, clear sounds, each as unlike the named examples and the ones already chosen
+    as possible (farthest-point choice on how their spectrograms look). Same input, same choice."""
+    named_times = [clip["t0"] for clip in named]
+    pool = [
+        s
+        for s in clear
+        if UNKNOWN_S[0] <= s["t1"] - s["t0"] <= UNKNOWN_S[1]
+        and s["f_lo"] >= MIN_LOW_HZ
+        and not _near(s, named_times)
+    ]
+    if not pool:
+        return []
+    loudness = np.array([s["peak_db"] for s in pool])
+    floor = np.quantile(loudness, 1 - LOUDEST_SHARE)
+    pool = sorted((s for s in pool if s["peak_db"] >= floor), key=lambda s: s["t0"])
+
+    def look(clip: dict[str, Any]) -> NDArray[np.float64]:
+        return _looks(read, clip)
+
+    looks = np.array([look(s) for s in pool])
+    named_looks = [look(clip) for clip in named]
+    banned = [i for i, a in enumerate(looks) if any(_alike(a, b) for b in named_looks)]
+    points = looks[:, :-2]
+    reference = [b[:-2] for b in named_looks]
+    chosen: list[int] = []
+    for _ in range(min(count, len(pool))):
+        if reference:
+            distance = np.min([np.linalg.norm(points - r, axis=1) for r in reference], axis=0)
+        else:  # nothing to differ from yet: start from the loudest
+            distance = np.array([s["peak_db"] for s in pool], float)
+        distance[chosen + banned] = -np.inf
+        if np.isneginf(distance).all():
+            break
+        best = int(np.argmax(distance))
+        chosen.append(best)
+        reference.append(points[best])
+        banned += [i for i, a in enumerate(looks) if _alike(a, looks[best])]
+    picks = sorted((pool[i] for i in chosen), key=lambda s: s["t0"])
+    return [{k: float(s[k]) for k in ("t0", "t1", "f_lo", "f_hi")} for s in picks]
+
+
+def _hook(intro: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+    depth = depth_words(meta["depth_m"])["depth"] if "depth_m" in meta else ""
+    return {
+        "id": "h_hook",
+        "kind": "hook",
+        "words": HOOK_WORDS,
+        "clip": intro["clip"],
+        "facts": {
+            **({"depth": depth} if depth else {}),
+            **({"place": meta["place"]} if "place" in meta else {}),
+            "playing_now": "the busiest few seconds of the recording",
+        },
+    }
+
+
+def _where(meta: dict[str, Any], total_s: float) -> dict[str, Any]:
+    return {
+        "id": "m_where",
+        "kind": "where",
+        "words": WHERE_WORDS,
+        "facts": {
+            **({"place": meta["place"]} if "place" in meta else {}),
+            "listened_for": span_words(total_s),
+            "listener": "one hydrophone",
+        },
+    }
+
+
+def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -> dict[str, Any]:
+    """The analysis plan as a cold-open teaser. Needs the busiest-seconds clip (the intro) and
+    the place on the map; anything else the plan has is kept as it is."""
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for segment in plan["segments"]:
+        by_kind.setdefault(segment["kind"], []).append(segment)
+    meta = plan.get("meta", {})
+    if "intro" not in by_kind or not ("lat" in meta and "lon" in meta):
+        raise ValueError("a cold open needs the busiest seconds and the place's coordinates")
+    named = [c for row in by_kind.get("row", []) if row.get("label") for c in row["examples"]]
+    rows = []
+    for row in by_kind.get("row", []):
+        facts = {k: v for k, v in row["facts"].items() if k != "how_often"}
+        examples = row["examples"] if row.get("label") else distinct_unknowns(clear, named, read)
+        rows.append({**row, "facts": facts, "examples": examples or row["examples"]})
+    cta = {
+        **by_kind["cta"][0],
+        "words": CTA_WORDS,
+        "facts": {"what_viewers_can_do": "listen to every sound on the page, and say what it is"},
+    }
+    segments = [
+        _hook(by_kind["intro"][0], meta),
+        _where(meta, plan["total_s"]),
+        *by_kind.get("found", []),
+        *rows,
+        cta,
+    ]
+    return {
+        **plan,
+        **STYLE,
+        "style": "cold_open",
+        "segments": segments,
+        "chapters": [
+            {"title": "Under water", "segment": "h_hook"},
+            {"title": "What was found", "segment": "i_found"},
+        ],
+    }
