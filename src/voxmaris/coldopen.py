@@ -54,7 +54,7 @@ STYLE = {
     "plain_axes": True,
     "ribbon": False,
     "theme": "dark",
-    "water_grade": True,
+    "water_grade": False,  # the background is photorealistic footage: no colour grade
     "clip_pad_s": 0.3,
     "between_clips_s": 0.8,
     "map_min_s": 6.5,  # long enough to read the site card while the globe closes in

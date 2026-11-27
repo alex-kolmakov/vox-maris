@@ -4,6 +4,7 @@ language model for the background prompt."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -44,17 +45,12 @@ for r in requests:
                                                         for r in requests}}))
 """
 GOOD = TEMPLATES["deep"]
-ALIVE = (
-    "A translucent jellyfish pulses slowly across almost black water with a faint blue glow, "
-    "drifting through the middle distance while the camera moves gently forward and fine white "
-    "specks drift past. Continuous smooth motion, soft focus, natural colour."
-)
-BAD = "A hydrophone rests on the seabed. " + ALIVE
+BAD = GOOD.replace("in black water", "in black water over a hydrophone")
 
 
-def _answer(prompt: str, subject: str = "jellyfish") -> ModelResponse:
-    chosen = {"subject": subject, "why_here": "common at this depth", "uncertain": "",
-              "light": "dark, it is deep", "prompt": prompt}  # fmt: skip
+def _answer(prompt: str, style: str = "deep") -> ModelResponse:
+    chosen = {"style": style, "water": "dark midwater of the bay", "uncertain": "",
+              "prompt": prompt}  # fmt: skip
     return ModelResponse(
         parts=[ToolCallPart("final_result", chosen)],
         usage=RequestUsage(input_tokens=100, output_tokens=50),
@@ -64,13 +60,12 @@ def _answer(prompt: str, subject: str = "jellyfish") -> ModelResponse:
 def test_background_prompt_with_an_instrument_is_sent_back(
     store: RunStore, tracer: Tracer, budget: Budget, limits: Limits
 ) -> None:
-    script = Script(_answer(BAD), _answer(ALIVE, "whale"), _answer(ALIVE))
+    script = Script(_answer(BAD), _answer(GOOD, "blue"), _answer(GOOD))
     writing = Writing(script.model, PROFILE, store, tracer, budget, limits)
     with tracer.span(SpanKind.RUN, "test"):
         written = write_background_prompt({"depth_m": 900.0, "place": "Smooth Ridge"}, writing)
-    assert written.prompt == ALIVE
-    assert written.subject == "jellyfish"
-    assert len(script.seen) == 3  # the instrument and the whale were both sent back
+    assert written.prompt == GOOD
+    assert len(script.seen) == 3  # the instrument and the wrong style were both sent back
 
 
 def _finished(tmp_path: Path) -> Path:
@@ -203,3 +198,27 @@ def test_a_saved_script_is_used_word_for_word(
     saved.write_text(json.dumps({"e_cta": "Only one line."}))
     with pytest.raises(ValueError, match="the plan needs"):
         teaser_run.make_teaser(finished, tmp_path / "runs", "c", again, None, limits, {})
+
+
+def test_a_clip_per_recording_and_a_page_to_compare_them(
+    tmp_path: Path, settings: teaser_run.TeaserSettings, limits: Limits,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    from voxmaris.backgrounds_report import PAGE, make_backgrounds  # noqa: PLC0415
+
+    monkeypatch.setattr(teaser_run, "MIN_MOTION", 0.0)  # the stand-in clip is a test pattern
+    first = _finished(tmp_path)
+    second = tmp_path / "second"
+    shutil.copytree(first, second)
+    plan = json.loads((second / "artifacts" / "plan.json").read_text())
+    plan["meta"]["depth_m"] = 14.0
+    (second / "artifacts" / "plan.json").write_text(json.dumps(plan))
+    rows = make_backgrounds(
+        [first, second], tmp_path / "runs", "clips", settings, None, limits, {"commit": "x"}
+    )
+    report = tmp_path / "runs" / "clips" / "report"
+    assert [r["run"] for r in rows] == ["finished", "second"]
+    assert "ROV" in rows[0]["prompt"] and "sun rays" in rows[1]["prompt"]
+    assert all((report / r["clip"]).is_file() for r in rows)
+    page = (report / PAGE).read_text()
+    assert "Test Bay" in page and page.count("<video") == 2

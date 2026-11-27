@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from voxmaris.agent.profiles import build_model, load_profile
+from voxmaris.backgrounds_report import PAGE, make_backgrounds
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
 from voxmaris.paths import backgrounds_dir, models_dir, runs_dir
@@ -136,23 +137,72 @@ def build_parser() -> argparse.ArgumentParser:
     teaser.add_argument(
         "--allow-dirty", action="store_true", help="for trying changes; the manifest says so"
     )
+    clips = commands.add_parser(
+        "backgrounds", help="one background clip per finished run, with a page to compare them"
+    )
+    clips.add_argument("finished", type=Path, nargs="+", help="finished analysis run folders")
+    clips.add_argument("--id", required=True, help="the report's run id")
+    clips.add_argument("--runs-dir", type=Path, default=runs_dir())
+    clips.add_argument("--limits", type=Path, default=None)
+    clips.add_argument("--agent", default="local", help="model profile; 'none' for templates")
+    clips.add_argument("--format", choices=("landscape", "vertical"), default="vertical")
+    clips.add_argument("--steps", type=int, default=STEPS, help="Wan denoising steps")
+    clips.add_argument(
+        "--wan-python",
+        default=os.environ.get("VOXMARIS_WAN_PYTHON") or str(WORKERS / "wan/.venv/bin/python"),
+    )
+    clips.add_argument("--allow-dirty", action="store_true")
     return parser
+
+
+def _committed(args: argparse.Namespace) -> str | None:
+    """The commit everything is made from; None, with the reason printed, if it is not clean."""
+    try:
+        return require_committed(WORKERS.parent)
+    except DirtyRepositoryError as exc:
+        if not args.allow_dirty:
+            sys.stderr.write(f"{exc}\n")
+            return None
+        return f"dirty: {exc}"
+
+
+def _model(args: argparse.Namespace) -> Model | None:
+    if args.agent == "none":
+        return None
+    profile = load_profile(args.agent)
+    return Model(profile, lambda: build_model(profile))
+
+
+def _backgrounds(args: argparse.Namespace) -> int:
+    """Make a clip per finished run and print where the page is. Exits 1 if any is near-still."""
+    commit = _committed(args)
+    if commit is None:
+        return 2
+    model = _model(args)
+    settings = TeaserSettings(
+        voice="", speed=0.0, page_url="", title="", media_python="", narrate_worker="",
+        wan_python=args.wan_python, wan_worker=str(WORKERS / "wan/batch.py"),
+        backgrounds=backgrounds_dir(), steps=args.steps, shape=args.format,
+    )  # fmt: skip
+    chosen = {"agent": args.agent, "steps": args.steps, "format": args.format}
+    manifest = build_manifest(WORKERS.parent, commit, chosen, Path(__file__).resolve().parent)
+    if model is not None:
+        manifest["language_model"] = lm_model_fingerprint(model.profile.model)
+    rows = make_backgrounds(
+        args.finished, args.runs_dir, args.id, settings, model, Limits.load(args.limits), manifest
+    )
+    page = args.runs_dir / args.id / "report" / PAGE
+    sys.stdout.write(f"{page}\n")
+    return 0 if all(row["moves"] for row in rows) else 1
 
 
 def _teaser(args: argparse.Namespace) -> int:
     """Make the teaser and print its automatic checks. Exits 1 if any check failed."""
     repo = WORKERS.parent
-    try:
-        commit = require_committed(repo)
-    except DirtyRepositoryError as exc:
-        if not args.allow_dirty:
-            sys.stderr.write(f"{exc}\n")
-            return 2
-        commit = f"dirty: {exc}"
-    model = None
-    if args.agent != "none":
-        profile = load_profile(args.agent)
-        model = Model(profile, lambda: build_model(profile))
+    commit = _committed(args)
+    if commit is None:
+        return 2
+    model = _model(args)
     title = args.title or args.id
     settings = TeaserSettings(
         voice=args.voice, speed=args.speed, page_url=args.page_url, title=title,
@@ -181,6 +231,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "teaser":
         return _teaser(args)
+    if args.command == "backgrounds":
+        return _backgrounds(args)
     record = Record(id=args.id, source_path=str(args.source))
     agent = None
     if args.agent:

@@ -133,8 +133,10 @@ def test_background_prompts_with_a_subject_or_no_motion_are_refused(prompt: str)
 
 @pytest.mark.parametrize(
     ("meta", "word"),
-    [({"depth_m": 900.0}, "deep sea"), ({"depth_m": 14.0}, "turquoise"),
-     ({"depth_m": 64.0}, "deep blue"), ({"depth_m": 500.0, "note": "under sea ice"}, "ice")],
+    [({"depth_m": 900.0}, "ROV"), ({"depth_m": 14.0}, "sun rays"),
+     ({"depth_m": 64.0}, "monotone deep blue"),
+     ({"depth_m": 500.0, "note": "under sea ice"}, "ROV"),  # the ice is far out of sight
+     ({"depth_m": 20.0, "note": "under sea ice"}, "beneath sea ice")],
 )  # fmt: skip
 def test_template_prompts_fit_the_depth_and_pass_the_checks(
     meta: dict[str, Any], word: str
