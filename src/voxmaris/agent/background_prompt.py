@@ -17,7 +17,7 @@ from pydantic_ai import Agent, ModelRetry
 
 from voxmaris.agent.writer import Writing, _guarded, _run
 
-PROMPT_VERSION = "2"
+PROMPT_VERSION = "3"
 WORDS = (25, 70)
 
 SYSTEM = """\
@@ -35,9 +35,12 @@ dolphin, porpoise or seal: the video must never suggest what made a sound.
 - Light for the depth: 0-30 m clear turquoise with soft sun rays from above; 30-200 m blue,
   dim light from far above; 200-1000 m almost black with a faint blue glow; below 1000 m black.
   Under sea ice: a dark ceiling of ice above with faint blue-green light coming through.
-- Motion is essential, or the clip looks like a still image: the subject moves slowly through
-  the frame, the camera drifts gently forward, and fine particles drift past. Continuous,
-  smooth, no cuts. The subject stays small to medium in frame, in the middle distance.
+- The subject must be plainly visible: it fills about a third of the frame, close to the
+  camera, and is lit softly from the front as in deep-sea footage, or glows with its own light,
+  so it stands out clearly against the water, even where the water is black.
+- Motion is essential, or the clip looks like a still image: the subject visibly moves the
+  whole time (a bell pulsing, a body swaying, swimming across the frame), the camera drifts
+  gently forward, and fine particles drift past. Continuous, smooth, no cuts.
 - Natural colour, soft focus, nothing else in the water.
 
 Never: an instrument, device, cable, mooring, camera, diver, person, boat, submarine, text or
