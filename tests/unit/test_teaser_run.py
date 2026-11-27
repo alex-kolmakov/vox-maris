@@ -44,12 +44,19 @@ for r in requests:
                                                         for r in requests}}))
 """
 GOOD = TEMPLATES["deep"]
-BAD = "A hydrophone rests on the seabed. " + GOOD
+ALIVE = (
+    "A translucent jellyfish pulses slowly across almost black water with a faint blue glow, "
+    "drifting through the middle distance while the camera moves gently forward and fine white "
+    "specks drift past. Continuous smooth motion, soft focus, natural colour."
+)
+BAD = "A hydrophone rests on the seabed. " + ALIVE
 
 
-def _answer(prompt: str) -> ModelResponse:
+def _answer(prompt: str, subject: str = "jellyfish") -> ModelResponse:
+    chosen = {"subject": subject, "why_here": "common at this depth", "uncertain": "",
+              "light": "dark, it is deep", "prompt": prompt}  # fmt: skip
     return ModelResponse(
-        parts=[ToolCallPart("final_result", {"light": "dark, it is deep", "prompt": prompt})],
+        parts=[ToolCallPart("final_result", chosen)],
         usage=RequestUsage(input_tokens=100, output_tokens=50),
     )
 
@@ -57,12 +64,13 @@ def _answer(prompt: str) -> ModelResponse:
 def test_background_prompt_with_an_instrument_is_sent_back(
     store: RunStore, tracer: Tracer, budget: Budget, limits: Limits
 ) -> None:
-    script = Script(_answer(BAD), _answer(GOOD))
+    script = Script(_answer(BAD), _answer(ALIVE, "whale"), _answer(ALIVE))
     writing = Writing(script.model, PROFILE, store, tracer, budget, limits)
     with tracer.span(SpanKind.RUN, "test"):
         written = write_background_prompt({"depth_m": 900.0, "place": "Smooth Ridge"}, writing)
-    assert written.prompt == GOOD
-    assert len(script.seen) == 2
+    assert written.prompt == ALIVE
+    assert written.subject == "jellyfish"
+    assert len(script.seen) == 3  # the instrument and the whale were both sent back
 
 
 def _finished(tmp_path: Path) -> Path:

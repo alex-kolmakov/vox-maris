@@ -56,6 +56,45 @@ def place_card(frame: Image.Image, meta: dict[str, Any], visible: float) -> Imag
     return Image.alpha_composite(frame.convert("RGBA"), layer)
 
 
+def site_lines(meta: dict[str, Any]) -> list[str]:
+    """What the site card says: where exactly, how deep, and when. "about" when the position was
+    given as approximate."""
+    lines = []
+    if "lat" in meta and "lon" in meta:
+        about = "about " if str(meta.get("position", "")).startswith("approx") else ""
+        lines.append(about + coordinates(float(meta["lat"]), float(meta["lon"])))
+    if "depth_m" in meta:
+        lines.append(f"{float(meta['depth_m']):,.0f} m deep")
+    if meta.get("date"):
+        lines.append(str(meta["date"]))
+    return lines
+
+
+def site_card(
+    frame: Image.Image, meta: dict[str, Any], visible: float, origin: tuple[int, int], size: int
+) -> Image.Image:
+    """Coordinates, depth and date on the map, so the narrator need not read them out. The first
+    line is the largest; `origin` is the card's top left, `size` the first line's font size."""
+    lines = site_lines(meta)
+    if not lines or visible <= 0:
+        return frame
+    layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    alpha = int(255 * min(visible, 1.0))
+    fonts = [_font(size, True)] + [_font(round(size * 0.8), False)] * (len(lines) - 1)
+    pad, gap = round(size * 0.6), round(size * 0.35)
+    widest = max(draw.textlength(line, font=font) for line, font in zip(lines, fonts, strict=True))
+    tall = sum(round(f.size * 1.2) for f in fonts) + gap * (len(lines) - 1)
+    x, y = origin
+    _panel(draw, (x, y, int(x + widest + 2 * pad), y + tall + 2 * pad), int(170 * visible))
+    y += pad
+    for index, (line, font) in enumerate(zip(lines, fonts, strict=True)):
+        colour = ACCENT if index == 0 else TEXT
+        draw.text((x + pad, y), line, font=font, fill=(*colour, alpha))
+        y += round(font.size * 1.2) + gap
+    return Image.alpha_composite(frame.convert("RGBA"), layer)
+
+
 def depth_readout(
     frame: Image.Image, now_m: float, depth_m: float, zones: list[tuple[float, str]], visible: float
 ) -> Image.Image:

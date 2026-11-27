@@ -507,8 +507,7 @@ def _template_line(kind: str, beat: dict[str, Any]) -> str:
             if beat.get("how_many")
             else f"Some are {beat.get('this_kind', 'another kind')}."
         ),
-        "hook": f"{beat.get('depth', 'Down here').capitalize()}, the sea is not silent.",
-        "where": f"One hydrophone listened here, at {beat.get('place', 'this place')}, for "
-        f"{beat.get('listened_for', 'hours')}.",
+        "hook": f"{beat.get('the_water_here', 'The ocean').capitalize()} can sound like this.",
+        "where": f"This was {beat.get('place', 'the place on the map')}.",
     }
     return lines[kind].replace(", .", ".")

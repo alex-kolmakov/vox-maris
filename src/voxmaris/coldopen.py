@@ -24,11 +24,16 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import signal
 
-from voxmaris.storyboard import span_words
-from voxmaris.teaser import _number, about_words, depth_words
+from voxmaris.teaser import _number, about_words
 
-HOOK_WORDS = 14
-WHERE_WORDS = 16
+HOOK_WORDS = 12
+WHERE_WORDS = 9
+DARKNESS = (
+    (30.0, "bright, sunlit shallow water"),
+    (200.0, "dim blue water, where sunlight fades"),
+    (600.0, "near-dark water, far below the sunlight"),
+    (11000.0, "the pitch-black ocean at depth"),
+)
 CTA_WORDS = 12
 UNKNOWN_EXAMPLES = 3
 UNKNOWN_S = (0.6, 3.0)  # long enough to hear, short enough to keep the row brief
@@ -55,6 +60,7 @@ STYLE = {
     "map_min_s": 4.5,
     "cta_after_s": 1.5,
     "link_only": True,
+    "site_card": True,
 }
 
 
@@ -185,32 +191,36 @@ def to_the_hundred(n: int) -> str:
     return f"more than {said}" if n % 100 else said
 
 
+def darkness(depth_m: float) -> str:
+    """How dark the water is at a depth, in the words the opening line may use."""
+    for deepest, words in DARKNESS:
+        if depth_m < deepest:
+            return words
+    return DARKNESS[-1][1]
+
+
 def _hook(intro: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
-    # the uploader's depth, said without "about": a hedge in the first words blunts the hook
-    depth = depth_words(meta["depth_m"])["depth"] if "depth_m" in meta else ""
-    depth = depth.removeprefix("about ")
+    """The opening: the sound itself, then one line about how dark the water is. No place and no
+    numbers: the next slide shows them."""
+    light = {"the_water_here": darkness(float(meta["depth_m"]))} if "depth_m" in meta else {}
     return {
         "id": "h_hook",
         "kind": "hook",
         "words": HOOK_WORDS,
         "clip": intro["clip"],
-        "facts": {
-            **({"depth": depth} if depth else {}),
-            **({"place": meta["place"]} if "place" in meta else {}),
-            "playing_now": "the busiest few seconds of the recording",
-        },
+        "facts": {**light, "playing_now": "the busiest few seconds of the recording"},
     }
 
 
 def _where(meta: dict[str, Any], total_s: float) -> dict[str, Any]:
+    """The place, said briefly; coordinates, depth and date are on the screen instead."""
     return {
         "id": "m_where",
         "kind": "where",
         "words": WHERE_WORDS,
         "facts": {
             **({"place": meta["place"]} if "place" in meta else {}),
-            "listened_for": span_words(total_s),
-            "listener": "one hydrophone",
+            "on_screen_already": "coordinates, depth and date",
         },
     }
 

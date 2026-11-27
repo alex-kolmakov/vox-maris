@@ -28,7 +28,9 @@ from numpy.typing import NDArray
 
 from voxmaris.agent.background_prompt import (
     NEGATIVE,
+    SUBJECT_NEGATIVE,
     prompt_issues,
+    subject_issues,
     template_prompt,
     write_background_prompt,
 )
@@ -98,17 +100,42 @@ def _script(plan: dict[str, Any], facts: dict[str, Any], writing: Writing | None
     return write_script(plan, facts, writing)
 
 
-def _background_prompt(meta: dict[str, Any], writing: Writing | None) -> tuple[str, str]:
-    """The prompt and where it came from: the model, or the fixed prompt for the depth."""
+@dataclass(frozen=True)
+class Backdrop:
+    """The background's prompt, its negative prompt, where it came from, and, for the model's,
+    the subject it chose and why."""
+
+    prompt: str
+    negative: str
+    source: str
+    subject: dict[str, str]
+
+    def issues(self) -> list[str]:
+        if self.subject:
+            return subject_issues(self.prompt, self.subject["subject"])
+        return prompt_issues(self.prompt)
+
+
+def _template_backdrop(meta: dict[str, Any], source: str = "template") -> Backdrop:
+    return Backdrop(template_prompt(meta), NEGATIVE, source, {})
+
+
+def _background_prompt(meta: dict[str, Any], writing: Writing | None) -> Backdrop:
+    """The model's prompt, with a living subject it chose for the place and depth; else the
+    fixed prompt for the depth."""
     if writing is not None:
         try:
             with writing.tracer.span(SpanKind.STEP, "background_prompt"):
                 written = write_background_prompt(meta, writing)
-            if not prompt_issues(written.prompt):
-                return written.prompt, "agent"
+            chosen = Backdrop(
+                written.prompt, SUBJECT_NEGATIVE, "agent",
+                written.model_dump(include={"subject", "why_here", "uncertain", "light"}),
+            )  # fmt: skip
+            if not chosen.issues():
+                return chosen
         except (AgentStoppedError, BudgetRefusedError):
             pass
-    return template_prompt(meta), "template"
+    return _template_backdrop(meta)
 
 
 def _motion(clip: Path) -> float:
@@ -124,7 +151,7 @@ def _motion(clip: Path) -> float:
 
 def _checks(
     plan: dict[str, Any], script: ScriptResult, facts: dict[str, Any], narration: NarrateOutput,
-    video: VideoReport, prompt: str, clip: Path,
+    video: VideoReport, backdrop: Backdrop, clip: Path,
 ) -> dict[str, Any]:  # fmt: skip
     """What can be checked without a person: each a value and whether it passes."""
     recall = {sid: s.recall for sid, s in narration.segments.items()}
@@ -143,7 +170,8 @@ def _checks(
         "duration_ok": DURATION_S[0] <= video.duration_s <= DURATION_S[1],
         "loudness_lufs": video.loudness_lufs,
         "render_warnings": list(video.warnings),
-        "background_prompt_issues": prompt_issues(prompt),
+        "background_prompt_issues": backdrop.issues(),
+        "background_subject": backdrop.subject.get("subject", ""),
         "background_motion": round(motion, 5),
         "background_moves": motion >= MIN_MOTION,
         "unknown_examples": len(unknown.get("examples", [])),
@@ -190,10 +218,8 @@ def make_teaser(
         script = ScriptResult(reused, "reused", (), 0)
     else:
         script = _script(plan, facts, writing)
-    prompt, prompt_source = _background_prompt(plan.get("meta", {}), writing)
-    (art / "background_prompt.json").write_text(
-        json.dumps({"prompt": prompt, "negative": NEGATIVE, "source": prompt_source}, indent=1)
-    )
+    backdrop = _background_prompt(plan.get("meta", {}), writing)
+    (art / "background_prompt.json").write_text(json.dumps(backdrop.__dict__, indent=1))
     if settings.background is not None:
         clip = BackgroundClip(
             path=str(settings.background), request={"given": str(settings.background)},
@@ -203,21 +229,19 @@ def make_teaser(
         portrait = settings.shape == "vertical"
         with tracer.span(SpanKind.STEP, "background_clip"):
             clip = make_background(
-                request_for(prompt, NEGATIVE, settings.steps, vertical=portrait),
-                settings.backgrounds,
-                settings.wan_python, settings.wan_worker,
+                request_for(backdrop.prompt, backdrop.negative, settings.steps, vertical=portrait),
+                settings.backgrounds, settings.wan_python, settings.wan_worker,
             )  # fmt: skip
-            if prompt_source == "agent" and _motion(Path(clip.path)) < MIN_MOTION:
+            if backdrop.source == "agent" and _motion(Path(clip.path)) < MIN_MOTION:
                 # the model's prompt made a near-still clip: the fixed prompt for the depth moves
-                prompt, prompt_source = template_prompt(plan.get("meta", {})), "template, moved"
+                backdrop = _template_backdrop(plan.get("meta", {}), "template, moved")
                 clip = make_background(
-                    request_for(prompt, NEGATIVE, settings.steps, vertical=portrait),
-                settings.backgrounds,
-                    settings.wan_python, settings.wan_worker,
+                    request_for(
+                        backdrop.prompt, backdrop.negative, settings.steps, vertical=portrait
+                    ),
+                    settings.backgrounds, settings.wan_python, settings.wan_worker,
                 )  # fmt: skip
-        (art / "background_prompt.json").write_text(
-            json.dumps({"prompt": prompt, "negative": NEGATIVE, "source": prompt_source}, indent=1)
-        )
+        (art / "background_prompt.json").write_text(json.dumps(backdrop.__dict__, indent=1))
     plan["background"] = clip.path
     (art / "plan.json").write_text(json.dumps(plan, indent=1))
     (art / "facts.json").write_text(json.dumps(facts, indent=1))
@@ -242,7 +266,7 @@ def make_teaser(
         ),
         ToolContext(limits=limits, artifacts_dir=art),
     ).output  # fmt: skip
-    checks = _checks(plan, script, facts, narration, video, prompt, Path(clip.path))
+    checks = _checks(plan, script, facts, narration, video, backdrop, Path(clip.path))
     (art / "checks.json").write_text(json.dumps(checks, indent=1))
     full = {
         **manifest,
@@ -253,7 +277,8 @@ def make_teaser(
         "script_source": script.source,
         "script_open_issues": list(script.open_issues),
         "background": {
-            "prompt_source": prompt_source,
+            "prompt_source": backdrop.source,
+            "subject": backdrop.subject,
             **clip.model_dump(),
             "clip_sha256": file_sha(Path(clip.path)),
         },

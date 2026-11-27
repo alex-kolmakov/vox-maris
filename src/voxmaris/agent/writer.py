@@ -25,7 +25,7 @@ from voxmaris.storyboard import script_issues
 from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "28"
+PROMPT_VERSION = "29"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -45,12 +45,12 @@ Write one line for each segment you are given. Each has a job:
   made (place, date) as the facts give them, and how deep (depth, zone) only if the facts give
   them. If a note is given, use it as given. Never describe the picture itself: no flying,
   falling, diving, sinking or what the water looks like.
-- hook: the video opens on the sound itself, under water. One sentence that starts with the
-  depth (depth) and says roughly where (a region from the place, such as "off California"), and
-  that the sea there is not silent. Do not name the exact place: the next line does.
-- where: after the opening, the map closes in on the place. One sentence: the listener given
-  listened here, at the place, for the time given (listened_for). Leave out any part of the
-  place the hook already said, such as the state or country.
+- hook: the video opens on the sound itself, under water, before anything else. One short
+  sentence: what the water here is like (the_water_here) and that it can sound like this, for
+  example "The pitch-black ocean at depth can sound like this." No place, no numbers.
+- where: the map closes in on the place, with its coordinates, depth and date on screen. Name
+  the place briefly and nothing else, for example "This was Smooth Ridge, in Monterey Bay."
+  Never read out what is on screen already.
 - count: one short sentence with an active verb and who did it: how many separate sounds were
   picked out (separate_sounds_found), for example "Software picked out more than ...". Nothing
   else: the lines after it name the kinds, so do not name any here.

@@ -104,8 +104,10 @@ def test_cold_open_starts_under_water_and_ends_on_the_link(
         "separate_sounds_found": "more than seven thousand eight hundred"
     }
     assert plan["segments"][3]["facts"] == {"this_kind": "probably humpback whale song"}
-    assert plan["segments"][0]["facts"]["depth"] == "nine hundred metres down"
-    assert plan["segments"][1]["facts"]["listened_for"] == "about four hours"
+    assert plan["segments"][0]["facts"]["the_water_here"] == "the pitch-black ocean at depth"
+    assert "place" not in plan["segments"][0]["facts"]  # the opening is the sound alone
+    assert plan["segments"][1]["facts"]["place"] == "Smooth Ridge"
+    assert plan["site_card"]
 
 
 def test_cold_open_needs_a_place() -> None:

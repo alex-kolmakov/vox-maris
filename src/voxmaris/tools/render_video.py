@@ -93,6 +93,7 @@ BACKGROUND_FPS = 30
 HOOK_MAX_S = 3.0  # a cold open: only the first seconds of the busiest stretch
 HOOK_VOICE_IN_S = 2.0  # the narrator comes in over the sound, this far into it
 INTO_MAP_S = 0.6  # from the water to the globe, when the map comes after the hook
+SITE_CARD_IN = (0.45, 0.6)  # the site card fades in as the globe starts closing in (shares)
 LABEL_OUT_S = 0.5  # the place's name fades before the drop, so it does not zoom past the edges
 DROP_S = 2.0  # from the map into the water: the map closes in while the water opens from the site
 DROP_EDGE_PX = 60.0  # how soft the edge of the opening water is
@@ -783,7 +784,9 @@ class Studio:
         ends = voice_at + _caption_marks(captions, max(voice.seconds, 0.01))
         strip = self._strip(clip)
         meta = self.plan.get("meta", {})
-        label = " · ".join(str(meta[k]) for k in ("place", "date") if meta.get(k))
+        # with a site card on the map, the opening is the sound alone: no place, no date
+        place_and_date = ("place", "date") if not self.plan.get("site_card") else ()
+        label = " · ".join(str(meta[k]) for k in place_and_date if meta.get(k))
         layout = self.layout
         font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), layout.label_font)
         if font.getlength(label) > self.size[0] * (1 - 2 * layout.label_xy[0]):
@@ -857,6 +860,8 @@ class Studio:
         loop = self.background
         start = self.clock
         from_water = start > 0
+        card = bool(self.plan.get("site_card"))
+        layout = self.layout
 
         def on_the_map(t: float) -> NDArray[np.float32]:
             image = np.asarray(prelude.place_frame(meta, t / on_map, size, theme), np.float32)
@@ -873,6 +878,15 @@ class Studio:
                 t = index / BACKGROUND_FPS
                 if t < on_map:
                     image = Image.fromarray(on_the_map(t).astype(np.uint8))
+                    shown = _ramp(t / on_map, *SITE_CARD_IN) * (
+                        1 - _ramp(t, on_map - LABEL_OUT_S, on_map)
+                    )
+                    if card and shown > 0:  # coordinates, depth, date: on screen, not said
+                        origin = (round(size[0] * layout.label_xy[0]),
+                                  round(size[1] * layout.label_xy[1]))  # fmt: skip
+                        image = overlays.site_card(
+                            image, meta, shown, origin, round(layout.label_font * 1.5)
+                        ).convert("RGB")
                     text = _caption_at(captions, ends, PRELUDE_VOICE_AT, t)
                     if text:
                         _draw_caption(image, text, self.layout)
