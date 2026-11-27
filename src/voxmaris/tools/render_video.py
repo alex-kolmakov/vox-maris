@@ -67,6 +67,8 @@ class Layout:
     centre_x: float = 0.5  # the middle of the clear area: on a phone, left of the buttons
     still_caption_chars: int = 80  # still frames wrap their captions at this many characters
     still_caption_font: int = 30
+    text_x: float = 0.05  # where titles, the count and the list sit across the frame...
+    text_align: str = "left"  # ...and how they line up there
 
 
 LANDSCAPE = Layout(
@@ -77,12 +79,12 @@ LANDSCAPE = Layout(
 )  # fmt: skip
 # A phone short: the app's own title and buttons cover the bottom fifth and the right edge, so
 # everything that matters sits in the middle, and the text is bigger.
-VERTICAL = Layout(
-    size=(1080, 1920), caption_bottom=0.74, caption_font=52, caption_max_px=860,
+VERTICAL = Layout(  # everything on the centre line, as a phone short is framed
+    size=(1080, 1920), caption_bottom=0.74, caption_font=52, caption_max_px=800,
     still_caption_y=0.255, title_y=0.9, count_y=0.855, count_font=46, first_row_y=0.8,
-    row_step=0.04, row_font=34, picture=(0.1, 0.33, 0.72, 0.33), whole=(0.1, 0.33, 0.72, 0.42),
-    strip=(820, 520), strip_top=0.3, label_xy=(0.07, 0.1), label_font=34, link_font=44,
-    centre_x=0.46, still_caption_chars=30, still_caption_font=36,
+    row_step=0.04, row_font=34, picture=(0.12, 0.33, 0.76, 0.33), whole=(0.12, 0.33, 0.76, 0.42),
+    strip=(860, 520), strip_top=0.3, label_xy=(0.07, 0.1), label_font=34, link_font=44,
+    centre_x=0.5, still_caption_chars=30, still_caption_font=36, text_x=0.5, text_align="center",
 )  # fmt: skip
 LAYOUTS = {"landscape": LANDSCAPE, "vertical": VERTICAL}
 PRELUDE_FPS = 15
@@ -95,8 +97,7 @@ HOOK_VOICE_IN_S = 2.0  # the narrator comes in over the sound, this far into it
 INTO_MAP_S = 0.6  # from the water to the globe, when the map comes after the hook
 SITE_CARD_IN = (0.25, 0.38)  # the site card fades in as the globe starts closing in (shares)
 LABEL_OUT_S = 0.5  # the place's name fades before the drop, so it does not zoom past the edges
-DROP_S = 2.0  # from the map into the water: the map closes in while the water opens from the site
-DROP_EDGE_PX = 60.0  # how soft the edge of the opening water is
+DROP_S = 2.0  # from the map into the water: the map closes in while the water fades up
 SCRIM = (0.04, 0.07, 0.12, 0.55)  # between a moving background and the text and pictures on it
 DIVE_FPS = 30
 DIVE_AFTER_S = 6.0  # under the surface, with the recording and the depth readout
@@ -419,10 +420,11 @@ class Studio:
     def _frame(self, title: str, subtitle: str, caption: str) -> Figure:
         layout = self.layout
         figure = plt.figure(figsize=(self.size[0] / 100, self.size[1] / 100), dpi=100)
+        x, align = (0.04, "left") if layout.text_align == "left" else (layout.text_x, "center")
         if title:
-            figure.text(0.04, layout.title_y, title, fontsize=38, weight="bold")
+            figure.text(x, layout.title_y, title, fontsize=38, weight="bold", ha=align)
         if subtitle:
-            figure.text(0.04, layout.title_y - 0.045, subtitle, fontsize=20, color="#8fd3ff")
+            figure.text(x, layout.title_y - 0.045, subtitle, fontsize=20, color="#8fd3ff", ha=align)
         if caption:
             figure.text(
                 layout.centre_x, layout.still_caption_y,
@@ -927,9 +929,10 @@ class Studio:
         """What was found, one line each; the row being played is lit."""
         rows = self.plan["rows"]
         layout = self.layout
+        x, align = layout.text_x, layout.text_align
         figure.text(
-            0.05, layout.count_y, self._found_text(), fontsize=layout.count_font, weight="bold",
-            color=TEXT,
+            x, layout.count_y, self._found_text(), fontsize=layout.count_font, weight="bold",
+            color=TEXT, ha=align,
         )  # fmt: skip
         for index, row in enumerate(rows):
             if self.plan.get("reveal_rows") and (lit is None or index > lit):
@@ -939,11 +942,12 @@ class Studio:
             colour = ACCENT if index == lit else (TEXT if on else "#5c6b7d")
             weight = "bold" if index == lit else "normal"
             figure.text(
-                0.05, y, row["screen"], fontsize=layout.row_font, weight=weight, color=colour
-            )
+                x, y, row["screen"], fontsize=layout.row_font, weight=weight, color=colour,
+                ha=align,
+            )  # fmt: skip
             if self.plan.get("show_counts", True):  # a plan may leave the counts to the page
                 detail_colour = "#8fa3b8" if on else "#45505e"
-                figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color=detail_colour)
+                figure.text(x, y - 0.04, row["detail"], fontsize=20, color=detail_colour, ha=align)
 
     def _found_text(self) -> str:
         return f"{'at least ' if self.plan.get('capped') else ''}{self.plan['found']:,} sounds"
@@ -1180,8 +1184,8 @@ def _remix_audio(source: Path, audio_filter: str, output: Path) -> None:
 def _drop_in(
     the_map: NDArray[np.uint8], water: NDArray[np.uint8], into: float
 ) -> NDArray[np.uint8]:
-    """`into` from 0 to 1: the map closes in on the site at its centre while the water opens out
-    from there in a widening circle with a soft edge."""
+    """`into` from 0 to 1: the map keeps closing in on the site at its centre while the water
+    fades up through it, the same fade as the water gives way to the map."""
     eased = 0.5 - 0.5 * np.cos(np.pi * min(max(into, 0.0), 1.0))
     height, width = the_map.shape[:2]
     zoom = 1.0 + 2.0 * eased
@@ -1190,15 +1194,9 @@ def _drop_in(
     )
     left, top = (big.width - width) // 2, (big.height - height) // 2
     closer = np.asarray(big.crop((left, top, left + width, top + height)), np.float32)
-    closer *= 1.0 - 0.6 * eased  # the map darkens as it goes, so no bright ring is left around
-    ys, xs = np.ogrid[:height, :width]
-    distance = np.hypot(xs - width / 2, ys - height / 2)
-    radius = eased * (np.hypot(width, height) / 2 + DROP_EDGE_PX)
-    reveal = np.clip((radius - distance) / DROP_EDGE_PX, 0.0, 1.0)[..., None]
-    mixed: NDArray[np.uint8] = (closer * (1.0 - reveal) + water.astype(np.float32) * reveal).astype(
-        np.uint8
-    )
-    return mixed
+    mixed = closer * (1.0 - eased) + water.astype(np.float32) * eased
+    out: NDArray[np.uint8] = mixed.astype(np.uint8)
+    return out
 
 
 def _finish(paths: list[Path], directory: Path, output: Path) -> None:
