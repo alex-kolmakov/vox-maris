@@ -75,8 +75,53 @@ def words(text):
     return WORD.findall(text.lower())
 
 
+ONES = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+]
+TENS = ["_", "_", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+NUMBER = re.compile(r"\d[\d,]*")
+
+
+def spoken(n):
+    """A whole number in words, as the script has it: Whisper writes "900" for "nine hundred"."""
+    if n < 20:
+        return ONES[n]
+    if n < 100:
+        return TENS[n // 10] + ("" if n % 10 == 0 else " " + ONES[n % 10])
+    for unit, name in (
+        (10**9, "billion"),
+        (10**6, "million"),
+        (1000, "thousand"),
+        (100, "hundred"),
+    ):
+        if n >= unit:
+            rest = n % unit
+            return f"{spoken(n // unit)} {name}" + (f" {spoken(rest)}" if rest else "")
+    return str(n)
+
+
 def recall(script, heard):
     wanted = words(script)
+    heard = NUMBER.sub(lambda m: f" {spoken(int(m.group(0).replace(',', '')))} ", heard)
     got = set(words(heard))
     return sum(w in got for w in wanted) / max(len(wanted), 1)
 

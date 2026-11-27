@@ -25,7 +25,7 @@ from voxmaris.storyboard import script_issues
 from voxmaris.teaser import template_script
 from voxmaris.trace import Tracer
 
-PROMPT_VERSION = "26"
+PROMPT_VERSION = "27"
 _MAX_ISSUES = 20
 FALLBACK_REASONING = "none"
 
@@ -55,7 +55,8 @@ Write one line for each segment you are given. Each has a job:
 - sound: one short sentence that introduces the sound about to play as one kind among those
   found (this_kind), for example "Some are possibly a fin whale pulse." Its sound plays right
   after you speak: never "that was" or "this was". If how_many is given, say it, for example
-  "But most, nothing could name." Do not describe the sound.
+  "But most, nothing could name." The first sound line starts with "Some", never "Others".
+  Do not describe the sound.
 - intro: the busiest few seconds have just played over a picture of the whole recording. Say
   how long the recording is, and that this was its busiest moment.
 - found: how many separate sounds were picked out, and what the detectors recognised
