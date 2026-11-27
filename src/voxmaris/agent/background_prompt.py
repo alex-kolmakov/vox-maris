@@ -1,22 +1,19 @@
-"""Write the prompt for the teaser's moving background, with the run's language model.
+"""The Wan prompt for the teaser's moving background: real ROV footage of the water at the depth.
 
-The background should look like real footage filmed where the recording was made, in the style
-real footage from that depth has:
+The prompt is fixed for each kind of water, from the deep-sea prompt the owner approved:
 
-  deep (200 m and below)   an ROV's own white lights in black water: a pool of light in front of
-                           the camera falling off to black, marine snow flaring as it crosses
-                           the beams (backscatter), a slow forward drift
-  blue (30 to 200 m)       natural light only: red long gone, monotone blue, low contrast, dim
-                           light from far above fading to dark below
-  shallow (above 30 m)     a diver's camera in natural light: sun rays and moving caustics, the
-                           colour and clarity of that place's water (clear turquoise on a
-                           tropical reef, green and murky on a temperate coast)
+  deep (200 m and below)   black water lit only by the ROV's own white lights, marine snow
+                           rising through the beams as the vehicle descends (the approved prompt,
+                           word for word)
+  blue (30 to 200 m)       open ocean in natural light, cobalt blue fading to black below
+  shallow (above 30 m)     sunlit water with caustics and sun rays, in that place's colour
+  ice (under sea ice, shallower than 100 m)   a ceiling of ice glowing faintly from above
 
-What the water at a place is like comes from the model's own knowledge, so it is saved with the
-run. Nothing may be in the water: no animal, plant or seabed to look at, and above all no
-instrument (a generated hydrophone has never once looked right). A code check refuses any of
-them, and any failure falls back to a fixed prompt for the depth, so a background is always
-possible.
+Only the shallow water's colour depends on the place, so only there does the language model
+write anything: a few words for the colour and clarity it knows that water to have (clear
+turquoise over a tropical reef, green and hazy off a temperate coast). A code check refuses
+anything else, and without the model the shallow prompt simply leaves the colour out. Nothing
+may be in the water: no animal, plant, seabed, instrument or part of the vehicle.
 """
 
 from __future__ import annotations
@@ -29,143 +26,132 @@ from pydantic_ai import Agent, ModelRetry
 
 from voxmaris.agent.writer import Writing, _guarded, _run
 
-PROMPT_VERSION = "4"
-WORDS = (30, 80)
+PROMPT_VERSION = "6"
 DEEP_M = 200.0
 BLUE_M = 30.0
 ICE_CEILING_M = 100.0  # deeper than this, the ice above is far out of sight
+COLOUR_WORDS = (2, 8)
 
-SYSTEM = """\
-You write one prompt for a text-to-video model. It makes a five-second clip that plays, looped,
-as the moving background of a short video about an underwater sound recording made at the place
-and depth you are given. It must look like real documentary footage filmed there, not CGI.
-
-Use the style real footage from that depth has:
-- deep (200 m and deeper): filmed by a deep-sea ROV with its own white lights. The water is
-  black; the only light is a soft pool in front of the camera from the vehicle's lamps, falling
-  off to black at the edges. Marine snow, pale flakes of sinking organic matter, flares bright
-  as it crosses the beams (backscatter) and streams toward the camera as it drifts slowly
-  forward. Natural colour under white light, slight film grain.
-- blue (30 to 200 m): natural light only. Red is long gone: monotone deep blue, low contrast,
-  dim light from far above fading to near black below. Fine particles drift toward the camera
-  as it moves slowly forward.
-- shallow (above 30 m): a diver's camera in natural light. Soft sun rays slant down and caustic
-  light ripples from the surface. Give the water the colour and clarity it really has at that
-  place, from what you know: clear turquoise over a tropical reef, green and murky off a
-  temperate coast with plankton, green-blue in a cold kelp coast. Particles drift toward the
-  camera as it moves slowly forward.
-Under sea ice the ice is visible only in shallow water; deeper than about 100 m it is far out of
-sight and the deep style applies.
-
-Only water, light and drifting particles: nothing to look at. Never an animal, fish, plant, kelp,
-coral, rock, seabed, instrument, device, cable, lamp, vehicle, diver, person, boat, text or logo.
-Say plainly that the camera moves forward and the particles stream toward the camera.
-One flowing paragraph, 30 to 80 words, starting with "Photorealistic underwater footage".
-"""
-
-NEGATIVE = (
-    "CGI, 3D render, illustration, painting, cartoon, anime, video game, stylized, oversaturated, "
-    "neon, static, still image, frozen, freeze frame, slideshow, camera shake, handheld, jitter, "
-    "flicker, strobe, spinning, tumbling, morphing, text, watermark, logo, subtitles, people, "
-    "divers, boat, submarine, ROV, lamp, hydrophone, instrument, machine, cable, fish, animals, "
-    "plants, coral, rocks, seabed"
-)
-
-BANNED = re.compile(
-    r"\b(hydrophones?|instruments?|microphones?|devices?|sensors?|cables?|moorings?|buoys?|"
-    r"people|person|boats?|ships?|submarines?|animals?|fish(es)?|whales?|dolphins?|sharks?|"
-    r"jellyfish|siphonophores?|plants?|kelp|seagrass|coral|rocks?|seabed|sea floor|seafloor|"
-    r"sand|text|logo|words?|letters?)\b",
-    re.IGNORECASE,
-)
-TOWARD = re.compile(r"\b(toward|towards)\b.{0,20}\bcamera\b", re.IGNORECASE)
-MOTION = re.compile(r"\b(forward|drift\w*|stream\w*|mov\w*|glid\w*|flow\w*)\b", re.IGNORECASE)
-OPENING = "Photorealistic underwater footage"
-
-TEMPLATES = {
-    "shallow": (
-        "Photorealistic underwater footage in shallow sunlit water filmed by a diver's camera. "
-        "Soft sun rays slant down from the surface and caustic light ripples through the water. "
-        "The camera moves slowly forward and tiny particles stream toward the camera and drift "
-        "past on all sides. Natural colour, gentle continuous motion."
+_FRAME = {True: "Vertical 9:16", False: "Horizontal 16:9"}
+_KIND = {"deep": "deep-sea", "blue": "underwater", "shallow": "underwater", "ice": "under-ice"}
+_WATER = {
+    "deep": (
+        "Black open water of the deep ocean, lit only by the ROV's own white LED floodlights: a "
+        "soft cone of light in front of the camera that fades into total darkness at the edges. "
+        "Marine snow drifts slowly through the beams: the nearest flakes are large, soft and out "
+        "of focus, the distant ones are tiny bright specks, all rising gently past the camera as "
+        "the vehicle slowly descends. Slight sensor grain, natural colour under white light, "
+        "gentle steady motion with no shake."
     ),
     "blue": (
-        "Photorealistic underwater footage in deep open water, natural light only: monotone deep "
-        "blue, low contrast, dim light from far above fading to near black below. The camera "
-        "moves slowly forward and fine particles stream toward the camera and drift past. "
-        "Continuous gentle motion, slight grain."
+        "Open ocean in natural light: deep cobalt blue, dimming toward black below, with faint "
+        "shafts of light from far above. Fine plankton specks drift slowly past the camera as "
+        "the vehicle glides forward. Slight sensor grain, natural colour, gentle steady motion "
+        "with no shake."
     ),
-    "deep": (
-        "Photorealistic underwater footage from a deep-sea ROV in black water, lit only by a "
-        "soft pool of white light in front of the camera that falls off to black at the edges. "
-        "The camera drifts slowly forward and pale flakes of marine snow stream toward the "
-        "camera, flaring bright as they cross the beams. Natural colour, slight film grain."
+    "shallow": (
+        "Sunlit shallow water{colour} with rippling caustic light and soft sun rays from the "
+        "surface. Tiny particles drift slowly past the camera as the vehicle glides forward. "
+        "Slight sensor grain, natural colour, gentle steady motion with no shake."
     ),
     "ice": (
-        "Photorealistic underwater footage just beneath sea ice: a dim ceiling of ice above "
-        "with faint blue-green light glowing through it, dark water below. The camera moves "
-        "slowly forward and tiny particles stream toward the camera and drift past. Natural "
-        "colour, continuous gentle motion."
+        "Dark water under a ceiling of sea ice glowing faintly blue-green from above. Tiny "
+        "particles drift slowly past the camera as the vehicle glides forward. Slight sensor "
+        "grain, natural colour, gentle steady motion with no shake."
     ),
 }
+_NOTHING = (
+    "Nothing in the water except light and drifting particles: no fish, no animals, no seabed, no "
+    "equipment, no parts of the vehicle in frame. No people, no text, no overlays, no logos. "
+    "Audio: only a quiet low hum and faint water sounds, no music, no voices."
+)
+NEGATIVE = (
+    "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
+    "letters, numbers, overlay, logo, watermark, subtitles, people, diver, fish, animals, "
+    "creatures, plants, coral, rocks, seabed, equipment, cables, robot arm, vehicle parts, camera "
+    "shake, flicker, morphing, still image, frozen"
+)
+
+SYSTEM = """\
+You know what the shallow water at a place looks like on underwater footage. Given a place and
+a depth, say in a few words the colour and clarity of the water there, for example "clear
+turquoise", "green and hazy with plankton" or "green-blue and slightly murky". Only colour and
+clarity: never an animal, plant, reef, kelp, rock, seabed, object or person. If you do not know
+the place, say "blue-green" and say so in "uncertain".
+"""
+
+BANNED = re.compile(
+    r"\b(hydrophones?|cables?|people|person|divers?|animals?|fish(es)?|whales?|dolphins?|"
+    r"sharks?|jellyfish|plants?|kelp|seagrass|coral|reefs?|rocks?|seabed|sand|weed|algae|"
+    r"text|logos?)\b",
+    re.IGNORECASE,
+)
 
 
-class BackgroundPrompt(BaseModel):
+class WaterColour(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    style: str = Field(description="deep, blue or shallow, as the depth gives it")
-    water: str = Field(description="what the water at this place is like, from what you know")
+    colour: str = Field(description="the water's colour and clarity there, in 2 to 8 words")
+    why: str = Field(description="what you know about this place's water")
     uncertain: str = Field(description="what you are unsure of, or an empty string")
-    prompt: str = Field(min_length=80, max_length=700)
 
 
 def style_for(meta: dict[str, Any]) -> str:
-    """Which kind of real footage the depth calls for."""
+    """Which kind of water the depth calls for."""
     depth = float(meta.get("depth_m", 0.0))
     if "ice" in str(meta.get("note", "")).lower() and depth < ICE_CEILING_M:
         return "ice"
     return "deep" if depth >= DEEP_M else "blue" if depth >= BLUE_M else "shallow"
 
 
-def prompt_issues(prompt: str) -> list[str]:
-    """Checks that need no model. Empty means the prompt may be used."""
-    words = len(prompt.split())
-    issues = [f"nothing may be in the water; remove: {m.group(0)}" for m in BANNED.finditer(prompt)]
-    if not WORDS[0] <= words <= WORDS[1]:
-        issues.append(f"{words} words; write {WORDS[0]} to {WORDS[1]}")
-    if not (MOTION.search(prompt) and TOWARD.search(prompt)):
-        issues.append(
-            "say that the camera moves forward and the particles stream toward the camera"
-        )
-    if not prompt.startswith(OPENING):
-        issues.append(f'start with "{OPENING}"')
+def rov_prompt(style: str, vertical: bool = True, colour: str = "") -> str:
+    """The prompt for a kind of water; for shallow water, optionally in that place's colour."""
+    head = (
+        f"{_FRAME[vertical]} photorealistic {_KIND[style]} footage from a remotely operated "
+        "vehicle (ROV) camera, like real documentary dive video."
+    )
+    water = _WATER[style].format(colour=f", {colour.strip().rstrip('.')}," if colour else "")
+    return f"{head} {water} {_NOTHING}"
+
+
+def colour_issues(colour: str) -> list[str]:
+    """Checks that need no model. Empty means the colour may go into the prompt."""
+    words = len(colour.split())
+    issues = [f"only colour and clarity; remove: {m.group(0)}" for m in BANNED.finditer(colour)]
+    if not COLOUR_WORDS[0] <= words <= COLOUR_WORDS[1]:
+        issues.append(f"{words} words; write {COLOUR_WORDS[0]} to {COLOUR_WORDS[1]}")
+    if any(c in colour for c in '.:;"\n'):
+        issues.append("a short phrase, no sentences or punctuation")
     return issues
 
 
-def template_prompt(meta: dict[str, Any]) -> str:
-    """A fixed prompt for the depth, for when no model is available or none passes the checks."""
-    return TEMPLATES[style_for(meta)]
+def prompt_issues(prompt: str) -> list[str]:
+    """What a finished prompt must say: real ROV footage, and nothing but water in it."""
+    issues = [] if "ROV" in prompt else ["the prompt must ask for ROV footage"]
+    return issues + ([] if _NOTHING in prompt else ["the prompt must keep the water empty"])
 
 
-def write_background_prompt(meta: dict[str, Any], writing: Writing) -> BackgroundPrompt:
+def template_prompt(meta: dict[str, Any], vertical: bool = True) -> str:
+    """The prompt with no model: the shallow water without a place's colour."""
+    return rov_prompt(style_for(meta), vertical)
+
+
+def write_water_colour(meta: dict[str, Any], writing: Writing) -> WaterColour:
     """One model call, retried on failed checks. Raises AgentStoppedError if it cannot pass."""
-    agent: Agent[None, BackgroundPrompt] = Agent(
+    agent: Agent[None, WaterColour] = Agent(
         _guarded(writing),
-        output_type=BackgroundPrompt,
+        output_type=WaterColour,
         instructions=SYSTEM,
         retries=writing.limits.script_revisions,
     )
-    wanted = style_for(meta)
 
     @agent.output_validator
-    def validate(written: BackgroundPrompt) -> BackgroundPrompt:
-        issues = prompt_issues(written.prompt)
-        if wanted not in ("ice", written.style):
-            issues.append(f"at this depth the style is {wanted}, not {written.style}")
+    def validate(written: WaterColour) -> WaterColour:
+        issues = colour_issues(written.colour)
         if issues:
-            raise ModelRetry("Fix these and write the prompt again:\n" + "\n".join(issues))
+            raise ModelRetry("Fix these and answer again:\n" + "\n".join(issues))
         return written
 
-    facts = {k: meta[k] for k in ("place", "lat", "lon", "depth_m", "note") if k in meta}
-    result: BackgroundPrompt = _run(agent, f"FACTS: {facts}", writing, "low")
+    facts = {k: meta[k] for k in ("place", "lat", "lon", "depth_m") if k in meta}
+    result: WaterColour = _run(agent, f"FACTS: {facts}", writing, "low")
     return result

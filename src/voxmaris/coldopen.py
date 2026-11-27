@@ -61,6 +61,7 @@ STYLE = {
     "cta_after_s": 1.5,
     "link_only": True,
     "site_card": True,
+    "still_camera": True,  # ROV footage: the loop neither zooms nor turns it
 }
 
 

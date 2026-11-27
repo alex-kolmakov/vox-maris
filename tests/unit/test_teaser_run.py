@@ -20,7 +20,7 @@ from tests.audio import noise, write
 from tests.unit.test_agent import PROFILE, Script
 from tests.unit.test_video import FAKE_WORKER
 from voxmaris import cli, teaser_run
-from voxmaris.agent.background_prompt import TEMPLATES, write_background_prompt
+from voxmaris.agent.background_prompt import rov_prompt, write_water_colour
 from voxmaris.agent.writer import Writing
 from voxmaris.budget import Budget
 from voxmaris.contracts import SpanKind
@@ -44,28 +44,26 @@ for r in requests:
 (out / "report.json").write_text(json.dumps({"clips": {r["name"]: {"generate_s": 1.0}
                                                         for r in requests}}))
 """
-GOOD = TEMPLATES["deep"]
-BAD = GOOD.replace("in black water", "in black water over a hydrophone")
+GOOD = rov_prompt("deep")
 
 
-def _answer(prompt: str, style: str = "deep") -> ModelResponse:
-    chosen = {"style": style, "water": "dark midwater of the bay", "uncertain": "",
-              "prompt": prompt}  # fmt: skip
+def _answer(colour: str) -> ModelResponse:
+    chosen = {"colour": colour, "why": "a temperate coast with plankton", "uncertain": ""}
     return ModelResponse(
         parts=[ToolCallPart("final_result", chosen)],
         usage=RequestUsage(input_tokens=100, output_tokens=50),
     )
 
 
-def test_background_prompt_with_an_instrument_is_sent_back(
+def test_a_water_colour_naming_a_reef_is_sent_back(
     store: RunStore, tracer: Tracer, budget: Budget, limits: Limits
 ) -> None:
-    script = Script(_answer(BAD), _answer(GOOD, "blue"), _answer(GOOD))
+    script = Script(_answer("turquoise over the coral reef"), _answer("green and hazy"))
     writing = Writing(script.model, PROFILE, store, tracer, budget, limits)
     with tracer.span(SpanKind.RUN, "test"):
-        written = write_background_prompt({"depth_m": 900.0, "place": "Smooth Ridge"}, writing)
-    assert written.prompt == GOOD
-    assert len(script.seen) == 3  # the instrument and the wrong style were both sent back
+        written = write_water_colour({"depth_m": 16.0, "place": "Gray's Reef"}, writing)
+    assert written.colour == "green and hazy"
+    assert len(script.seen) == 2
 
 
 def _finished(tmp_path: Path) -> Path:
@@ -218,7 +216,7 @@ def test_a_clip_per_recording_and_a_page_to_compare_them(
     )
     report = tmp_path / "runs" / "clips" / "report"
     assert [r["run"] for r in rows] == ["finished", "second"]
-    assert "ROV" in rows[0]["prompt"] and "sun rays" in rows[1]["prompt"]
+    assert "deep-sea footage" in rows[0]["prompt"] and "Sunlit" in rows[1]["prompt"]
     assert all((report / r["clip"]).is_file() for r in rows)
     page = (report / PAGE).read_text()
     assert "Test Bay" in page and page.count("<video") == 2

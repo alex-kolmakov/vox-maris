@@ -52,7 +52,10 @@ def make_backgrounds(
     rows: list[dict[str, Any]] = []
     for run in finished:
         meta = _meta(run)
-        backdrop, clip = render_backdrop(background_backdrop(meta, writing), meta, settings)
+        vertical = settings.shape == "vertical"
+        backdrop, clip = render_backdrop(
+            background_backdrop(meta, writing, vertical), meta, settings
+        )
         shown = folder / f"{run.name}.mp4"
         shutil.copyfile(clip.path, shown)
         moving = motion(Path(clip.path))
@@ -83,8 +86,9 @@ def _card(row: dict[str, Any]) -> str:
         else ""
     )
     knew = (
-        f"<p><b>What the model knows of the water:</b> {e(notes['water'])}</p>"
-        if notes.get("water")
+        f"<p><b>The water's colour, from the model:</b> {e(notes['colour'])}. "
+        f"{e(notes.get('why', ''))}</p>"
+        if notes.get("colour")
         else ""
     )
     unsure = f"<p><b>Unsure of:</b> {e(notes['uncertain'])}</p>" if notes.get("uncertain") else ""
@@ -123,7 +127,7 @@ p{{margin:0 0 8px;color:var(--ink2)}} b{{color:var(--ink)}}
 @media (max-width:640px){{article{{grid-template-columns:1fr}}video{{max-width:280px;margin:0 auto}}}}
 </style></head><body><main>
 <h1>Background clips, one per recording</h1>
-<p>Photorealistic footage of the water at each recording's place and depth, in the style real footage from that depth has: an ROV's lights in black water at depth, natural blue light in between, a diver's camera in the shallows. The local model wrote each prompt from what it knows of the place; Wan 2.2 TI2V-5B made each clip on the Mac; nothing else is in the water.</p>
+<p>ROV footage of the water at each recording's depth, from the approved deep-sea prompt: the vehicle's own lights in black water at depth, natural blue light in between, sun rays in the shallows, where the local model adds the colour it knows the water there to have. Wan 2.2 TI2V-5B made each clip on the Mac; nothing else is in the water.</p>
 {pending if left else ""}
 {cards}
 </main></body></html>

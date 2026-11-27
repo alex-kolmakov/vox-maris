@@ -29,8 +29,10 @@ from numpy.typing import NDArray
 from voxmaris.agent.background_prompt import (
     NEGATIVE,
     prompt_issues,
+    rov_prompt,
+    style_for,
     template_prompt,
-    write_background_prompt,
+    write_water_colour,
 )
 from voxmaris.agent.background_prompt import PROMPT_VERSION as BACKGROUND_PROMPT
 from voxmaris.agent.profiles import ModelProfile
@@ -56,7 +58,7 @@ COPIED = ("sounds.json", "soundscape.json")
 VOICE_SPEED = 0.82  # Kokoro; slower than its default so each line can be followed
 MIN_RECALL = 0.8  # Whisper should hear at least this share of each line's words
 DURATION_S = (35.0, 65.0)
-MIN_MOTION = 0.006  # change of the most-changing pixels; still clips measured 0.0013-0.0034
+MIN_MOTION = 0.005  # change of the most-changing pixels; still clips measured 0.0013-0.0034
 
 
 @dataclass(frozen=True)
@@ -112,26 +114,23 @@ class Backdrop:
         return prompt_issues(self.prompt)
 
 
-def _template_backdrop(meta: dict[str, Any], source: str = "template") -> Backdrop:
-    return Backdrop(template_prompt(meta), NEGATIVE, source, {})
-
-
-def background_backdrop(meta: dict[str, Any], writing: Writing | None) -> Backdrop:
-    """The model's prompt: real footage of the water at this place and depth; else the fixed
-    prompt for the depth."""
-    if writing is not None:
+def background_backdrop(
+    meta: dict[str, Any], writing: Writing | None, vertical: bool = True
+) -> Backdrop:
+    """The ROV prompt for the depth. In shallow water the model adds the colour it knows the
+    water at that place to have; anywhere else, and without a model, the prompt is fixed."""
+    style = style_for(meta)
+    if writing is not None and style == "shallow":
         try:
             with writing.tracer.span(SpanKind.STEP, "background_prompt"):
-                written = write_background_prompt(meta, writing)
-            chosen = Backdrop(
-                written.prompt, NEGATIVE, "agent",
-                written.model_dump(include={"style", "water", "uncertain"}),
+                written = write_water_colour(meta, writing)
+            return Backdrop(
+                rov_prompt(style, vertical, written.colour), NEGATIVE, "agent",
+                {"style": style, **written.model_dump()},
             )  # fmt: skip
-            if not chosen.issues():
-                return chosen
         except (AgentStoppedError, BudgetRefusedError):
             pass
-    return _template_backdrop(meta)
+    return Backdrop(template_prompt(meta, vertical), NEGATIVE, "template", {"style": style})
 
 
 def render_backdrop(
@@ -150,7 +149,7 @@ def render_backdrop(
     clip = make(backdrop)
     if backdrop.source == "agent" and motion(Path(clip.path)) < MIN_MOTION:
         backdrop = Backdrop(
-            template_prompt(meta), NEGATIVE, "template, moved",
+            template_prompt(meta, portrait), NEGATIVE, "template, moved",
             {**backdrop.notes, "rejected_prompt": backdrop.prompt, "rejected_clip": clip.path},
         )  # fmt: skip
         clip = make(backdrop)
@@ -242,7 +241,9 @@ def make_teaser(
         script = ScriptResult(reused, "reused", (), 0)
     else:
         script = _script(plan, facts, writing)
-    backdrop = background_backdrop(plan.get("meta", {}), writing)
+    backdrop = background_backdrop(
+        plan.get("meta", {}), writing, vertical=settings.shape == "vertical"
+    )
     (art / "background_prompt.json").write_text(json.dumps(backdrop.__dict__, indent=1))
     if settings.background is not None:
         clip = BackgroundClip(

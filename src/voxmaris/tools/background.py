@@ -31,8 +31,14 @@ Frame = NDArray[np.uint8]
 
 
 class BackgroundLoop:
-    def __init__(self, clip: Path, size: tuple[int, int], water: bool = False) -> None:
+    def __init__(
+        self, clip: Path, size: tuple[int, int], water: bool = False, still: bool = False
+    ) -> None:
+        """`still` keeps the picture where it is (no zoom, no turn): for footage with something
+        fixed in it, such as an ROV light cone, which must not tilt or swell."""
         self.size = size
+        self.zoom = 0.0 if still else ZOOM_PER_LOOP
+        self.turn = 0.0 if still else TURN_DEG
         self.frames, self.fps = _read(clip, size)
         if water:
             self.frames = [grade_as_water(frame) for frame in self.frames]
@@ -49,14 +55,14 @@ class BackgroundLoop:
         v = (t % pass_s) / pass_s  # how far through this pass
         at = share + (1.0 - share) * v  # where in the clip, from 0 to 1
         within = share / (1.0 - share)  # the dissolve's share of a pass
-        base = 1.0 + ZOOM_PER_LOOP * within  # the zoom a pass starts at; never below 1 anywhere
-        turn = TURN_DEG * float(np.sin(2 * np.pi * t / TURN_PERIOD_S))
-        now = self._view(at, base + ZOOM_PER_LOOP * v, turn)
+        base = 1.0 + self.zoom * within  # the zoom a pass starts at; never below 1 anywhere
+        turn = self.turn * float(np.sin(2 * np.pi * t / TURN_PERIOD_S))
+        now = self._view(at, base + self.zoom * v, turn)
         if at < 1.0 - share:
             return now
         into = (at - (1.0 - share)) / share  # 0 to 1 across the dissolve
         # the opening stretch, as the next pass will show it, zoomed out by what is still to come
-        upcoming = self._view(at - (1.0 - share), base + ZOOM_PER_LOOP * (v - 1.0), turn)
+        upcoming = self._view(at - (1.0 - share), base + self.zoom * (v - 1.0), turn)
         weight = 0.5 - 0.5 * np.cos(np.pi * into)
         mixed = now.astype(np.float32) * (1.0 - weight) + upcoming.astype(np.float32) * weight
         out: Frame = mixed.astype(np.uint8)

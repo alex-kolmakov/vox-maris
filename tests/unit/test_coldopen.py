@@ -8,7 +8,12 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from voxmaris.agent.background_prompt import prompt_issues, template_prompt
+from voxmaris.agent.background_prompt import (
+    colour_issues,
+    prompt_issues,
+    rov_prompt,
+    template_prompt,
+)
 from voxmaris.coldopen import cold_open, distinct_unknowns
 from voxmaris.tools.background import BackgroundLoop
 from voxmaris.tools.render_video import _caption_parts
@@ -118,32 +123,32 @@ def test_cold_open_needs_a_place() -> None:
 
 
 @pytest.mark.parametrize(
-    "prompt",
-    [
-        "A hydrophone on a tripod stands on the seabed as the camera moves slowly forward through "
-        "the dark water with specks drifting past on all sides, soft focus, natural colour.",
-        "Dark water, nothing else.",
-        "Underwater in deep blue water, dim light from far above, tiny white specks hang still in "
-        "the water, soft focus, natural colour, nothing else in the water at all, calm and quiet.",
-    ],
-)
-def test_background_prompts_with_a_subject_or_no_motion_are_refused(prompt: str) -> None:
-    assert prompt_issues(prompt)
+    "colour",
+    ["turquoise", "clear turquoise over coral heads", "green. Hazy.",
+     "blue-green water full of fish and kelp swaying slowly"],
+)  # fmt: skip
+def test_a_water_colour_with_a_subject_or_the_wrong_length_is_refused(colour: str) -> None:
+    assert colour_issues(colour)
+
+
+def test_a_plain_water_colour_passes() -> None:
+    assert colour_issues("green and hazy with plankton") == []
+    prompt = rov_prompt("shallow", True, "green and hazy with plankton")
+    assert "Sunlit shallow water, green and hazy with plankton, with rippling" in prompt
 
 
 @pytest.mark.parametrize(
     ("meta", "word"),
-    [({"depth_m": 900.0}, "ROV"), ({"depth_m": 14.0}, "sun rays"),
-     ({"depth_m": 64.0}, "monotone deep blue"),
-     ({"depth_m": 500.0, "note": "under sea ice"}, "ROV"),  # the ice is far out of sight
-     ({"depth_m": 20.0, "note": "under sea ice"}, "beneath sea ice")],
+    [({"depth_m": 900.0}, "deep-sea footage"), ({"depth_m": 14.0}, "Sunlit shallow water"),
+     ({"depth_m": 64.0}, "deep cobalt blue"),
+     ({"depth_m": 500.0, "note": "under sea ice"}, "deep-sea footage"),  # ice far out of sight
+     ({"depth_m": 20.0, "note": "under sea ice"}, "ceiling of sea ice")],
 )  # fmt: skip
-def test_template_prompts_fit_the_depth_and_pass_the_checks(
-    meta: dict[str, Any], word: str
-) -> None:
+def test_rov_prompts_fit_the_depth_and_pass_the_checks(meta: dict[str, Any], word: str) -> None:
     prompt = template_prompt(meta)
-    assert word in prompt
+    assert word in prompt and "ROV" in prompt
     assert prompt_issues(prompt) == []
+    assert template_prompt(meta, vertical=False).startswith("Horizontal 16:9")
 
 
 @pytest.mark.parametrize(

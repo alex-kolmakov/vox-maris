@@ -365,7 +365,12 @@ class Studio:
         self.size = self.layout.size
         background = self.plan.get("background")
         self.background = (
-            BackgroundLoop(Path(background), self.size, bool(self.plan.get("water_grade")))
+            BackgroundLoop(
+                Path(background),
+                self.size,
+                bool(self.plan.get("water_grade")),
+                still=bool(self.plan.get("still_camera")),
+            )
             if background
             else None
         )
