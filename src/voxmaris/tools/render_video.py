@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import textwrap
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from math import gcd
@@ -38,6 +39,52 @@ from voxmaris.tools.narrate import NarrateOutput
 Audio = NDArray[np.float64]
 
 WIDTH, HEIGHT = 1920, 1080
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where things go for one frame shape. Positions are shares of the frame; a figure's are
+    from the bottom (matplotlib), a caption's from the top (Pillow)."""
+
+    size: tuple[int, int]
+    caption_bottom: float  # the caption box ends this far down the frame
+    caption_font: int
+    caption_max_px: int
+    still_caption_y: float  # captions drawn into still frames, from the bottom
+    title_y: float
+    count_y: float
+    count_font: int
+    first_row_y: float
+    row_step: float
+    row_font: int
+    picture: tuple[float, float, float, float]  # a sound's spectrogram beside or under the list
+    whole: tuple[float, float, float, float]  # the whole recording
+    strip: tuple[int, int]  # the opening sound, drawn as it plays
+    strip_top: float
+    label_xy: tuple[float, float]
+    label_font: int
+    link_font: int
+    centre_x: float = 0.5  # the middle of the clear area: on a phone, left of the buttons
+    still_caption_chars: int = 80  # still frames wrap their captions at this many characters
+    still_caption_font: int = 30
+
+
+LANDSCAPE = Layout(
+    size=(1920, 1080), caption_bottom=0.94, caption_font=42, caption_max_px=1600,
+    still_caption_y=0.075, title_y=0.93, count_y=0.8, count_font=40, first_row_y=0.68,
+    row_step=0.1, row_font=30, picture=(0.46, 0.17, 0.5, 0.62), whole=(0.06, 0.17, 0.9, 0.68),
+    strip=(1400, 300), strip_top=0.306, label_xy=(0.05, 0.07), label_font=30, link_font=60,
+)  # fmt: skip
+# A phone short: the app's own title and buttons cover the bottom fifth and the right edge, so
+# everything that matters sits in the middle, and the text is bigger.
+VERTICAL = Layout(
+    size=(1080, 1920), caption_bottom=0.74, caption_font=52, caption_max_px=860,
+    still_caption_y=0.255, title_y=0.9, count_y=0.855, count_font=46, first_row_y=0.8,
+    row_step=0.04, row_font=34, picture=(0.1, 0.33, 0.72, 0.33), whole=(0.1, 0.33, 0.72, 0.42),
+    strip=(820, 520), strip_top=0.3, label_xy=(0.07, 0.1), label_font=34, link_font=44,
+    centre_x=0.46, still_caption_chars=30, still_caption_font=36,
+)  # fmt: skip
+LAYOUTS = {"landscape": LANDSCAPE, "vertical": VERTICAL}
 PRELUDE_FPS = 15
 PRELUDE_MIN_S = 8.0
 PRELUDE_VOICE_AT = 0.8
@@ -45,11 +92,8 @@ HOOK_VOICE_AFTER_S = 0.4  # the narrator comes in this long after the opening so
 BACKGROUND_FPS = 30
 HOOK_MAX_S = 3.0  # a cold open: only the first seconds of the busiest stretch
 HOOK_VOICE_IN_S = 2.0  # the narrator comes in over the sound, this far into it
-HOOK_LABEL = (0.05, 0.07)  # where the place and date sit, as shares of the frame
-STRIP = (1400, 300)  # the spectrogram drawn as the opening sound plays
 INTO_MAP_S = 0.6  # from the water to the globe, when the map comes after the hook
 LABEL_OUT_S = 0.5  # the place's name fades before the drop, so it does not zoom past the edges
-CAPTION_MAX_PX = 1600
 DROP_S = 2.0  # from the map into the water: the map closes in while the water opens from the site
 DROP_EDGE_PX = 60.0  # how soft the edge of the opening water is
 SCRIM = (0.04, 0.07, 0.12, 0.55)  # between a moving background and the text and pictures on it
@@ -206,27 +250,28 @@ def _caption_parts(text: str, limit: int = 60) -> list[str]:
     return parts or [""]
 
 
-def _caption_on(path: Path, caption: str) -> None:
+def _caption_on(path: Path, caption: str, layout: Layout = LANDSCAPE) -> None:
     """Burn a caption into an animated frame the way still frames show theirs."""
     image = Image.open(path).convert("RGB")
-    _draw_caption(image, caption)
+    _draw_caption(image, caption, layout)
     image.save(path)
 
 
-def _draw_caption(image: Image.Image, caption: str) -> None:
+def _draw_caption(image: Image.Image, caption: str, layout: Layout = LANDSCAPE) -> None:
     draw = ImageDraw.Draw(image)
-    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 42)
+    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), layout.caption_font)
     lines = [""]
     for word in caption.split():  # never wider than the frame: wrap onto a second line
         joined = f"{lines[-1]} {word}".strip()
-        if lines[-1] and draw.textlength(joined, font=font) > CAPTION_MAX_PX:
+        if lines[-1] and draw.textlength(joined, font=font) > layout.caption_max_px:
             lines.append(word)
         else:
             lines[-1] = joined
     text = "\n".join(lines)
     box = draw.multiline_textbbox((0, 0), text, font=font, align="center", spacing=10)
     width, height = box[2] - box[0], box[3] - box[1]
-    x, y = (WIDTH - width) / 2, HEIGHT * 0.94 - height
+    x = image.width * layout.centre_x - width / 2
+    y = image.height * layout.caption_bottom - height
     draw.rectangle((x - 18, y - 14, x + width + 18, y + height + 18), fill=(0, 0, 0))
     draw.multiline_text(
         (x - box[0], y - box[1]), text, font=font, fill=(232, 238, 245), align="center", spacing=10
@@ -315,9 +360,11 @@ class Studio:
         self.voice_seconds = 0.0
         self.words = 0
         self.plan = json.loads((artifacts / inp.plan).read_text())
+        self.layout = LAYOUTS[str(self.plan.get("format", "landscape"))]
+        self.size = self.layout.size
         background = self.plan.get("background")
         self.background = (
-            BackgroundLoop(Path(background), (WIDTH, HEIGHT), bool(self.plan.get("water_grade")))
+            BackgroundLoop(Path(background), self.size, bool(self.plan.get("water_grade")))
             if background
             else None
         )
@@ -364,14 +411,18 @@ class Studio:
 
     # ---- picture pieces ----
     def _frame(self, title: str, subtitle: str, caption: str) -> Figure:
-        figure = plt.figure(figsize=(WIDTH / 100, HEIGHT / 100), dpi=100)
+        layout = self.layout
+        figure = plt.figure(figsize=(self.size[0] / 100, self.size[1] / 100), dpi=100)
         if title:
-            figure.text(0.04, 0.93, title, fontsize=38, weight="bold")
+            figure.text(0.04, layout.title_y, title, fontsize=38, weight="bold")
         if subtitle:
-            figure.text(0.04, 0.885, subtitle, fontsize=20, color="#8fd3ff")
+            figure.text(0.04, layout.title_y - 0.045, subtitle, fontsize=20, color="#8fd3ff")
         if caption:
             figure.text(
-                0.5, 0.075, caption, fontsize=30, ha="center", va="center", wrap=True,
+                layout.centre_x, layout.still_caption_y,
+                textwrap.fill(caption, layout.still_caption_chars),
+                fontsize=layout.still_caption_font, ha="center", va="center",
+                multialignment="center",
                 bbox={"facecolor": "black", "alpha": 0.6, "edgecolor": "none", "pad": 12},
             )  # fmt: skip
         return figure
@@ -634,7 +685,7 @@ class Studio:
         mix = self._mix(voice, [], PRELUDE_VOICE_AT, total)
         paths = prelude.frames(
             self.plan.get("meta", {}), self.plan.get("zones", []), total, PRELUDE_FPS,
-            (WIDTH, HEIGHT), self.frames_dir, sid,
+            self.size, self.frames_dir, sid,
         )  # fmt: skip
         captions = _caption_parts(self.script.get(sid, "")) if voice.seconds else []
         if captions:
@@ -642,7 +693,9 @@ class Studio:
             for index, path in enumerate(paths):
                 at = index / PRELUDE_FPS
                 if PRELUDE_VOICE_AT <= at < ends[-1]:
-                    _caption_on(path, captions[int(np.searchsorted(ends, at, side="right"))])
+                    _caption_on(
+                        path, captions[int(np.searchsorted(ends, at, side="right"))], self.layout
+                    )
         wave = self.frames_dir / f"{sid}.wav"
         sf.write(wave, np.clip(mix, -1, 1).astype(np.float32), AUDIO_RATE)
         _ffmpeg(
@@ -731,25 +784,29 @@ class Studio:
         strip = self._strip(clip)
         meta = self.plan.get("meta", {})
         label = " · ".join(str(meta[k]) for k in ("place", "date") if meta.get(k))
-        font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 30)
+        layout = self.layout
+        font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), layout.label_font)
+        if font.getlength(label) > self.size[0] * (1 - 2 * layout.label_xy[0]):
+            label = label.replace(" · ", "\n")  # place above date on a narrow frame
 
         def draw(image: Image.Image, t: float) -> None:
             shown = round(strip.width * min(max((t - 0.4) / sound_s, 0.0), 1.0))
             if shown:
-                left = (WIDTH - strip.width) // 2
+                left = round(image.width * layout.centre_x - strip.width / 2)
+                top = round(image.height * layout.strip_top)
                 image.paste(
                     strip.crop((0, 0, shown, strip.height)),
-                    (left, 330),
+                    (left, top),
                     strip.crop((0, 0, shown, strip.height)),
                 )
             if label:
-                ImageDraw.Draw(image).text(
-                    (WIDTH * HOOK_LABEL[0], HEIGHT * HOOK_LABEL[1]), label, font=font,
-                    fill=(200, 222, 232),
+                ImageDraw.Draw(image).multiline_text(
+                    (image.width * layout.label_xy[0], image.height * layout.label_xy[1]), label,
+                    font=font, fill=(200, 222, 232), spacing=8,
                 )  # fmt: skip
             text = _caption_at(captions, ends, voice_at, t)
             if text:
-                _draw_caption(image, text)
+                _draw_caption(image, text, layout)
 
         under = self.frames_dir / f"{sid}_under.mp4"
         background.write(self.background, self.clock, total, BACKGROUND_FPS, under, draw)
@@ -769,7 +826,7 @@ class Studio:
         colours = plt.get_cmap("magma")(level[::-1])  # low pitch at the bottom
         colours[..., 3] = np.clip(level[::-1] * 1.6, 0, 1) * 0.95
         image = Image.fromarray((colours * 255).astype(np.uint8), "RGBA")
-        return image.resize(STRIP, Image.Resampling.BILINEAR)
+        return image.resize(self.layout.strip, Image.Resampling.BILINEAR)
 
     def _mux(self, sid: str, video: Path, mix: Audio, total: float) -> None:
         wave = self.frames_dir / f"{sid}.wav"
@@ -794,7 +851,7 @@ class Studio:
         mix = self._mix(voice, [], PRELUDE_VOICE_AT, total)
         captions = _caption_parts(self.script.get(sid, "")) if voice.seconds else []
         ends = PRELUDE_VOICE_AT + _caption_marks(captions, max(voice.seconds, 0.01))
-        size = (WIDTH, HEIGHT)
+        size = self.size
         theme = self.theme
         last_map = np.asarray(prelude.place_frame(meta, 1.0, size, theme, label=False))
         loop = self.background
@@ -818,7 +875,7 @@ class Studio:
                     image = Image.fromarray(on_the_map(t).astype(np.uint8))
                     text = _caption_at(captions, ends, PRELUDE_VOICE_AT, t)
                     if text:
-                        _draw_caption(image, text)
+                        _draw_caption(image, text, self.layout)
                     yield np.asarray(image)
                 else:
                     into = (t - on_map) / DROP_S
@@ -836,7 +893,7 @@ class Studio:
         seconds = len(audio) / AUDIO_RATE
 
         def draw(figure: Figure) -> Axes:
-            ax = figure.add_axes((0.06, 0.17, 0.9, 0.68))
+            ax = figure.add_axes(self.layout.whole)
             self._map(ax, marks=(clip["t0"],))
             self._ribbon(figure, (clip["t0"],))
             return ax
@@ -850,15 +907,21 @@ class Studio:
     def _list(self, figure: Figure, lit: int | None) -> None:
         """What was found, one line each; the row being played is lit."""
         rows = self.plan["rows"]
-        figure.text(0.04, 0.8, self._found_text(), fontsize=40, weight="bold", color=TEXT)
+        layout = self.layout
+        figure.text(
+            0.05, layout.count_y, self._found_text(), fontsize=layout.count_font, weight="bold",
+            color=TEXT,
+        )  # fmt: skip
         for index, row in enumerate(rows):
             if self.plan.get("reveal_rows") and (lit is None or index > lit):
                 break  # a row appears when it is talked about, not before
-            y = 0.68 - index * 0.1
+            y = layout.first_row_y - index * layout.row_step
             on = lit is None or index == lit
             colour = ACCENT if index == lit else (TEXT if on else "#5c6b7d")
             weight = "bold" if index == lit else "normal"
-            figure.text(0.05, y, row["screen"], fontsize=30, weight=weight, color=colour)
+            figure.text(
+                0.05, y, row["screen"], fontsize=layout.row_font, weight=weight, color=colour
+            )
             if self.plan.get("show_counts", True):  # a plan may leave the counts to the page
                 detail_colour = "#8fa3b8" if on else "#45505e"
                 figure.text(0.05, y - 0.04, row["detail"], fontsize=20, color=detail_colour)
@@ -869,7 +932,7 @@ class Studio:
     def _found(self, item: dict[str, Any]) -> float:
         def draw(figure: Figure) -> Axes:
             self._list(figure, None)
-            ax = figure.add_axes((0.46, 0.17, 0.5, 0.62))
+            ax = figure.add_axes(self.layout.picture)
             self._map(ax)
             return ax
 
@@ -883,7 +946,7 @@ class Studio:
         def picture(index: int) -> Any:
             def draw(figure: Figure) -> Axes:
                 self._list(figure, item["row"])
-                ax = figure.add_axes((0.46, 0.17, 0.5, 0.62))
+                ax = figure.add_axes(self.layout.picture)
                 self._picture(ax, examples[index])
                 self._ribbon(figure, (examples[index]["t0"],))
                 return ax
@@ -948,7 +1011,17 @@ class Studio:
 
         def draw(figure: Figure) -> None:
             if self.plan.get("link_only"):
-                figure.text(0.5, 0.5, url, fontsize=60, ha="center", va="center", color=TEXT)
+                # as large as fits: about 0.6 of the font size per character, at 100 dpi
+                widest = 0.8 * self.size[0] / (0.6 * len(url) * 100 / 72)
+                figure.text(
+                    self.layout.centre_x,
+                    0.5,
+                    url,
+                    fontsize=min(self.layout.link_font, widest),
+                    ha="center",
+                    va="center",
+                    color=TEXT,
+                )
                 return
             figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
             figure.text(0.5, 0.5, "Listen to every one. Mark what you think it is.",

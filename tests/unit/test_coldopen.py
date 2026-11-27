@@ -183,3 +183,26 @@ def test_a_plural_with_a_and_a_place_said_twice_are_sent_back() -> None:
     assert any("r2_row" in i for i in issues)
     assert any("California" in i for i in issues)
     assert not _cold_open_issues({"r2_row": "Some may be the pulse of a fin whale."})
+
+
+def test_a_vertical_caption_stays_clear_of_the_phone_buttons() -> None:
+    from PIL import Image  # noqa: PLC0415
+
+    from voxmaris.tools.render_video import VERTICAL, _draw_caption  # noqa: PLC0415
+
+    image = Image.new("RGB", VERTICAL.size, (40, 40, 40))
+    _draw_caption(image, "Most of the sounds found, no detector recognised at all here.", VERTICAL)
+    pixels = np.asarray(image)
+    buttons = pixels[:, int(0.88 * VERTICAL.size[0]) :]
+    covered = pixels[int(0.8 * VERTICAL.size[1]) :]
+    assert (buttons == 40).all()  # nothing drawn under the like and share buttons
+    assert (covered == 40).all()  # nor under the app's title
+    assert (pixels != 40).any()
+
+
+def test_a_vertical_short_asks_for_a_portrait_clip() -> None:
+    from voxmaris.tools.background_clip import request_for  # noqa: PLC0415
+
+    wide, tall = request_for("p", "n"), request_for("p", "n", vertical=True)
+    assert (wide["width"], wide["height"]) == (1280, 704)
+    assert (tall["width"], tall["height"]) == (704, 1280)

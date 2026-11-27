@@ -166,7 +166,8 @@ def place_frame(
     centre_lat = start_lat + (lat - start_lat) * turn
     centre_lon = start_lon + (lon - start_lon) * turn
     near = (width / 2) / np.sin(np.radians(FINAL_VIEW_DEG / 2))
-    radius = 0.42 * height * (near / (0.42 * height)) ** zoom
+    narrow = min(width, height)  # a portrait frame fits the globe across its width
+    radius = 0.42 * narrow * (near / (0.42 * narrow)) ** zoom
     half = (width // 2, height // 2)
     space = look.get("space", SPACE)
     image = themed_world(theme) if look else world()

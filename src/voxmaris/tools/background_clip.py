@@ -37,10 +37,14 @@ class BackgroundClip(BaseModel):
     generate_s: float | None = None
 
 
-def request_for(prompt: str, negative: str, steps: int = STEPS, seed: int = SEED) -> dict[str, Any]:
+def request_for(
+    prompt: str, negative: str, steps: int = STEPS, seed: int = SEED, vertical: bool = False
+) -> dict[str, Any]:
+    """A vertical video gets a portrait clip, not a landscape one cropped and blown up."""
+    width, height = (SIZE[1], SIZE[0]) if vertical else SIZE
     return {
-        "model": MODEL, "prompt": prompt, "negative": negative, "width": SIZE[0],
-        "height": SIZE[1], "frames": FRAMES, "steps": steps, "seed": seed, "guidance": GUIDANCE,
+        "model": MODEL, "prompt": prompt, "negative": negative, "width": width,
+        "height": height, "frames": FRAMES, "steps": steps, "seed": seed, "guidance": GUIDANCE,
         "fps": FPS,
     }  # fmt: skip
 

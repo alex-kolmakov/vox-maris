@@ -72,6 +72,7 @@ class TeaserSettings:
     backgrounds: Path
     background: Path | None = None  # an existing clip instead of a generated one
     script_from: Path | None = None  # a saved script.json, used word for word
+    shape: str = "landscape"  # or "vertical", a phone short
     steps: int = 25
 
 
@@ -176,7 +177,7 @@ def make_teaser(
 
     analysis = json.loads((finished / "artifacts" / "plan.json").read_text())
     clear = json.loads((art / "sounds.json").read_text())["clear"]
-    plan = cold_open(analysis, clear, _reader(source_path))
+    plan = cold_open(analysis, clear, _reader(source_path), settings.shape)
     plan["page_url"] = settings.page_url or plan.get("page_url", "")
     facts = build_teaser_facts(plan)
     if settings.script_from is not None:
@@ -199,16 +200,19 @@ def make_teaser(
             request_sha256=file_sha(settings.background) or "", made_now=False,
         )  # fmt: skip
     else:
+        portrait = settings.shape == "vertical"
         with tracer.span(SpanKind.STEP, "background_clip"):
             clip = make_background(
-                request_for(prompt, NEGATIVE, steps=settings.steps), settings.backgrounds,
+                request_for(prompt, NEGATIVE, settings.steps, vertical=portrait),
+                settings.backgrounds,
                 settings.wan_python, settings.wan_worker,
             )  # fmt: skip
             if prompt_source == "agent" and _motion(Path(clip.path)) < MIN_MOTION:
                 # the model's prompt made a near-still clip: the fixed prompt for the depth moves
                 prompt, prompt_source = template_prompt(plan.get("meta", {})), "template, moved"
                 clip = make_background(
-                    request_for(prompt, NEGATIVE, steps=settings.steps), settings.backgrounds,
+                    request_for(prompt, NEGATIVE, settings.steps, vertical=portrait),
+                settings.backgrounds,
                     settings.wan_python, settings.wan_worker,
                 )  # fmt: skip
         (art / "background_prompt.json").write_text(

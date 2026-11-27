@@ -215,7 +215,9 @@ def _where(meta: dict[str, Any], total_s: float) -> dict[str, Any]:
     }
 
 
-def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -> dict[str, Any]:
+def cold_open(
+    plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader, shape: str = "landscape"
+) -> dict[str, Any]:
     """The analysis plan as a cold-open teaser. Needs the busiest-seconds clip (the intro) and
     the place on the map; anything else the plan has is kept as it is."""
     by_kind: dict[str, list[dict[str, Any]]] = {}
@@ -258,6 +260,7 @@ def cold_open(plan: dict[str, Any], clear: list[dict[str, Any]], read: Reader) -
         **plan,
         **STYLE,
         "style": "cold_open",
+        "format": shape,  # "landscape" (1920x1080) or "vertical" (1080x1920, a phone short)
         "segments": segments,
         "chapters": [  # three or more, each at least ten seconds, as YouTube needs
             {"title": "Under water", "segment": "h_hook"},
