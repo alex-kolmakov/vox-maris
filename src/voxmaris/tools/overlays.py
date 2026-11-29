@@ -10,9 +10,11 @@ from typing import Any
 from matplotlib import font_manager
 from PIL import Image, ImageDraw, ImageFont
 
-TEXT = (232, 238, 245)
-ACCENT = (0, 229, 255)
-PANEL = (4, 10, 20)
+from voxmaris import brand
+
+TEXT = brand.rgb(brand.DARK["ink"])
+ACCENT = brand.rgb(brand.DARK["accent"])
+PANEL = brand.rgb(brand.DARK["bg"])
 
 
 @lru_cache(maxsize=8)

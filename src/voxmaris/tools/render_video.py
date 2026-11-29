@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel, ConfigDict
 from scipy import signal
 
+from voxmaris import brand
 from voxmaris.contracts import SourceRef
 from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
@@ -98,7 +99,11 @@ INTO_MAP_S = 0.6  # from the water to the globe, when the map comes after the ho
 SITE_CARD_IN = (0.25, 0.38)  # the site card fades in as the globe starts closing in (shares)
 LABEL_OUT_S = 0.5  # the place's name fades before the drop, so it does not zoom past the edges
 DROP_S = 2.0  # from the map into the water: the map closes in while the water fades up
-SCRIM = (0.04, 0.07, 0.12, 0.55)  # between a moving background and the text and pictures on it
+LOGO_SHARE = 0.26  # the logo on the end card, as a share of the frame's shorter side
+SCRIM = (
+    *(c / 255 for c in brand.rgb(brand.DARK["bg"])),
+    0.55,
+)  # between a moving background and the text and pictures on it
 DIVE_FPS = 30
 DIVE_AFTER_S = 6.0  # under the surface, with the recording and the depth readout
 DIVE_LEAD_S = 0.5  # the voice is done this long before the camera goes under
@@ -128,10 +133,12 @@ DURATION_TOLERANCE_S = 1.0
 VIDEO_NAME = "video.mp4"
 METADATA_NAME = "youtube.json"
 THUMBNAIL_NAME = "thumbnail.png"
-BACKGROUND = "#0b1320"
-TEXT = "#e8eef5"
-ACCENT = "#00e5ff"
-COLOURS = ["#4fd1ff", "#ffcf6b", "#7be495", "#ff8a7a", "#c792ea", "#f78c6c", "#89ddff"]
+BACKGROUND = brand.DARK[
+    "bg"
+]  # every colour in the video comes from the brand: the magma spectrogram's
+TEXT = brand.DARK["ink"]
+ACCENT = brand.DARK["accent"]
+COLOURS = [brand.MAGMA[k][1] for k in (3, 4, 5, 6, 7, 2, 8)]
 _FFMPEG_LOG = ["-y", "-loglevel", "error"]
 _ENCODE_ARGS = (
     *("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-threads", "1"),
@@ -276,7 +283,12 @@ def _draw_caption(image: Image.Image, caption: str, layout: Layout = LANDSCAPE) 
     y = image.height * layout.caption_bottom - height
     draw.rectangle((x - 18, y - 14, x + width + 18, y + height + 18), fill=(0, 0, 0))
     draw.multiline_text(
-        (x - box[0], y - box[1]), text, font=font, fill=(232, 238, 245), align="center", spacing=10
+        (x - box[0], y - box[1]),
+        text,
+        font=font,
+        fill=brand.rgb(brand.DARK["ink"]),
+        align="center",
+        spacing=10,
     )
 
 
@@ -399,10 +411,10 @@ class Studio:
                 "figure.facecolor": BACKGROUND,
                 "axes.facecolor": BACKGROUND,
                 "text.color": TEXT,
-                "axes.labelcolor": "#b8c4d2",
-                "xtick.color": "#8fa1b5",
-                "ytick.color": "#8fa1b5",
-                "axes.edgecolor": "#33445a",
+                "axes.labelcolor": brand.DARK["ink2"],
+                "xtick.color": brand.DARK["ink2"],
+                "ytick.color": brand.DARK["ink2"],
+                "axes.edgecolor": brand.DARK["line2"],
                 "font.size": 15,
             }
         )
@@ -424,7 +436,14 @@ class Studio:
         if title:
             figure.text(x, layout.title_y, title, fontsize=38, weight="bold", ha=align)
         if subtitle:
-            figure.text(x, layout.title_y - 0.045, subtitle, fontsize=20, color="#8fd3ff", ha=align)
+            figure.text(
+                x,
+                layout.title_y - 0.045,
+                subtitle,
+                fontsize=20,
+                color=brand.DARK["cream"],
+                ha=align,
+            )
         if caption:
             figure.text(
                 layout.centre_x, layout.still_caption_y,
@@ -812,7 +831,7 @@ class Studio:
             if label:
                 ImageDraw.Draw(image).multiline_text(
                     (image.width * layout.label_xy[0], image.height * layout.label_xy[1]), label,
-                    font=font, fill=(200, 222, 232), spacing=8,
+                    font=font, fill=brand.rgb(brand.DARK["ink2"]), spacing=8,
                 )  # fmt: skip
             text = _caption_at(captions, ends, voice_at, t)
             if text:
@@ -939,14 +958,14 @@ class Studio:
                 break  # a row appears when it is talked about, not before
             y = layout.first_row_y - index * layout.row_step
             on = lit is None or index == lit
-            colour = ACCENT if index == lit else (TEXT if on else "#5c6b7d")
+            colour = ACCENT if index == lit else (TEXT if on else brand.DARK["line2"])
             weight = "bold" if index == lit else "normal"
             figure.text(
                 x, y, row["screen"], fontsize=layout.row_font, weight=weight, color=colour,
                 ha=align,
             )  # fmt: skip
             if self.plan.get("show_counts", True):  # a plan may leave the counts to the page
-                detail_colour = "#8fa3b8" if on else "#45505e"
+                detail_colour = brand.DARK["ink2"] if on else brand.DARK["line2"]
                 figure.text(x, y - 0.04, row["detail"], fontsize=20, color=detail_colour, ha=align)
 
     def _found_text(self) -> str:
@@ -1034,11 +1053,19 @@ class Studio:
 
         def draw(figure: Figure) -> None:
             if self.plan.get("link_only"):
-                # as large as fits: about 0.6 of the font size per character, at 100 dpi
+                # the logo, then the link under it, as large as fits: about 0.6 of the font size
+                # per character, at 100 dpi
+                width, height = self.size
+                side = LOGO_SHARE * min(width, height)
+                logo = figure.add_axes((
+                    self.layout.centre_x - side / 2 / width, 0.53, side / width, side / height,
+                ))  # fmt: skip
+                logo.imshow(np.asarray(brand.logo_png(round(side))))
+                logo.axis("off")
                 widest = 0.8 * self.size[0] / (0.6 * len(url) * 100 / 72)
                 figure.text(
                     self.layout.centre_x,
-                    0.5,
+                    0.45,
                     url,
                     fontsize=min(self.layout.link_font, widest),
                     ha="center",
@@ -1049,7 +1076,7 @@ class Studio:
             figure.text(0.5, 0.66, self._found_text(), fontsize=80, ha="center", weight="bold")
             figure.text(0.5, 0.5, "Listen to every one. Mark what you think it is.",
                         fontsize=40, ha="center")  # fmt: skip
-            figure.text(0.5, 0.34, url, fontsize=38, ha="center", color="#8fd3ff")
+            figure.text(0.5, 0.34, url, fontsize=38, ha="center", color=brand.DARK["cream"])
 
         after = float(self.plan.get("cta_after_s", 4.0))
         return self.build(item["id"], "", "", draw, after=after, captioned=False)

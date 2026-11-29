@@ -53,7 +53,7 @@ STYLE = {
     "reveal_rows": True,
     "plain_axes": True,
     "ribbon": False,
-    "theme": "dark",
+    "theme": "magma",  # the brand colours, from the magma spectrogram
     "water_grade": False,  # the background is photorealistic footage: no colour grade
     "clip_pad_s": 0.3,
     "between_clips_s": 0.8,

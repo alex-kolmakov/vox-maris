@@ -21,6 +21,7 @@ from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
+from voxmaris import brand
 from voxmaris.errors import PermanentError
 from voxmaris.paths import maps_dir
 
@@ -40,6 +41,12 @@ TEXT = (232, 238, 245)
 # The project's two looks, from the listening page's colours: water, land (dark to light relief),
 # the space around the globe, the site marker, and the label's box and text.
 THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
+    "magma": {  # the brand's: deep purple sea, muted mauve land, the logo's pink marker
+        "water_lo": (18, 9, 32), "water_hi": (56, 26, 80),
+        "land_lo": (50, 34, 64), "land_hi": (178, 152, 190),
+        "space": brand.rgb(brand.DARK["bg"]), "accent": brand.rgb(brand.DARK["accent"]),
+        "box": brand.rgb(brand.DARK["surface"]), "text": brand.rgb(brand.DARK["ink"]),
+    },
     "dark": {
         "water_lo": (8, 26, 40), "water_hi": (22, 56, 76),
         "land_lo": (34, 52, 66), "land_hi": (120, 142, 154),
