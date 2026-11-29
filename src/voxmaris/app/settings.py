@@ -36,6 +36,7 @@ class Settings:
     max_bytes: int = 10 * GB  # the largest recording an upload or a link may bring in
     private_links: bool = False  # let links reach this machine and its network (tests only)
     hosts: tuple[str, ...] = field(default=())  # other names the app may be reached by
+    teaser_agent: str = "none"  # the model profile that writes teaser scripts; none: templates
 
     @property
     def sqlalchemy_url(self) -> str:
@@ -73,4 +74,5 @@ def load() -> Settings:
         max_bytes=int(float(os.environ.get("VOXMARIS_MAX_GB", "10")) * GB),
         private_links=_flag("VOXMARIS_PRIVATE_LINKS"),
         hosts=tuple(h for h in os.environ.get("VOXMARIS_HOSTS", "").split(",") if h),
+        teaser_agent=os.environ.get("VOXMARIS_TEASER_AGENT", "none"),
     )

@@ -35,6 +35,7 @@ from voxmaris.app.db import Base, Recording, Status, connect, update
 from voxmaris.app.dispatch import InlineDispatch, Job
 from voxmaris.app.jobs import (
     JOBS,
+    NO_BACKGROUND,
     Context,
     TooLarge,
     UnsafeLink,
@@ -44,6 +45,7 @@ from voxmaris.app.jobs import (
     new_id,
     safe_name,
     save_stream,
+    teaser,
 )
 from voxmaris.app.migrate import FIRST, _config, upgrade
 from voxmaris.app.settings import Settings
@@ -228,8 +230,14 @@ class _Library:
         app = create_app(self.settings, self.sessions, self.dispatch, self.marks, self.storage)
         self.client = TestClient(app, follow_redirects=False)
         self.wav = write(tmp_path / "upload.wav", noise(120, RATE), RATE)
+        self.backgrounds: Path | None = None  # the teaser job runs only when a test gives clips
+        self.teasers: list[Path] = []
 
     def run(self, name: Job, *args: str) -> None:
+        if name == "teaser":
+            if self.backgrounds is not None:
+                teaser(self.ctx, args[0], command=self._teaser, backgrounds=self.backgrounds)
+            return
         if name != "analyse":
             JOBS[name](self.ctx, *args)
             return
@@ -239,6 +247,13 @@ class _Library:
                     str(runs / rec.id), str(self.code)]  # fmt: skip
 
         analyse(self.ctx, args[0], command=command, poll_s=0.05)
+
+    def _teaser(self, rec: Recording, clip: Path, settings: Settings) -> list[str]:
+        """Stands in for `voxmaris teaser`: notes the clip and writes a recognisable video."""
+        self.teasers.append(clip)
+        out = settings.runs / f"{rec.id}-teaser" / "artifacts" / "video.mp4"
+        return [sys.executable, "-c", f"import pathlib; p=pathlib.Path({str(out)!r}); "
+                "p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b'vertical teaser')"]  # fmt: skip
 
     def wait(self, rec_id: str, *statuses: str) -> dict[str, Any]:
         deadline = time.monotonic() + 60
@@ -376,3 +391,35 @@ def test_a_library_made_before_migrations_is_taken_as_the_first_shape(tmp_path: 
     with Session(engine) as db:
         kept = db.get(Recording, "kept")
         assert kept is not None and kept.object_key == ""  # nothing lost; the new field is empty
+
+
+@needs_ffmpeg
+def test_the_teaser_uses_the_clip_made_for_the_place_and_becomes_the_video(
+    library: _Library, tmp_path: Path
+) -> None:
+    from voxmaris.tools.background_clip import remember_place  # noqa: PLC0415
+
+    clips = tmp_path / "clips"
+    clips.mkdir()
+    (clips / "far.mp4").write_bytes(b"x")
+    (clips / "here.mp4").write_bytes(b"x")
+    remember_place(clips, "far", {"place": "Elsewhere", "lat": -30.0, "lon": 150.0, "depth_m": 30})
+    remember_place(clips, "here", {"place": "Palancar", "lat": 20.31, "lon": -87.01, "depth_m": 30})
+    library.backgrounds = clips
+    rec_id, _ = _uploaded(library)
+    library.dispatch.join()  # the teaser job runs after the page is ready
+    ready = library.wait(rec_id, "ready")
+    assert library.teasers == [clips / "here.mp4"]  # its own place's clip, never a new one
+    artifacts = library.settings.runs / rec_id / "artifacts"
+    assert (artifacts / "video.mp4").read_bytes() == b"vertical teaser"
+    assert (artifacts / "video-landscape.mp4").is_file()  # the analysis's own video is kept
+    assert ready["video"] is True and ready["video_error"] == ""
+
+
+def test_without_a_clip_the_teaser_says_how_to_get_one(library: _Library, tmp_path: Path) -> None:
+    library.backgrounds = tmp_path / "no-clips"
+    library.backgrounds.mkdir()
+    rec_id, _ = _uploaded(library)
+    library.dispatch.join()
+    ready = library.wait(rec_id, "ready")
+    assert library.teasers == [] and ready["video_error"] == NO_BACKGROUND

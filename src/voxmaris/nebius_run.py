@@ -36,7 +36,7 @@ from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.store import RunStore
 from voxmaris.teaser_run import Model, background_backdrop, motion
-from voxmaris.tools.background_clip import MODEL, request_for
+from voxmaris.tools.background_clip import MODEL, remember_place, request_for, request_name
 from voxmaris.trace import Tracer
 from voxmaris.workflow import _new_budget
 
@@ -62,10 +62,6 @@ class NebiusSettings:
 def seed_for(recording_id: str) -> int:
     """A seed of the recording's own: the same every time, different from the others."""
     return int(hashlib.sha256(recording_id.encode()).hexdigest()[:8], 16) % 1_000_000
-
-
-def request_name(request: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def plan(
@@ -94,6 +90,7 @@ def plan(
         request = request_for(prompt, negative, steps, seed=seed_for(rec["id"]), vertical=vertical)
         rows.append({
             "recording": rec["id"], "place": rec.get("place", ""), "depth_m": rec.get("depth_m"),
+            "lat": rec.get("lat"), "lon": rec.get("lon"),
             "source": source, "notes": notes, "name": request_name(request), "request": request,
         })  # fmt: skip
     if len({r["request"]["prompt"] for r in rows}) < len(rows) and writing is not None:
@@ -241,6 +238,8 @@ def fetch(run_id: str, rows: list[dict[str, Any]], folder: Path, cache: Path,
                 )
             )
         shutil.copyfile(target, folder / f"{row['recording']}.mp4")
+        if row.get("lat") is not None:  # the app's teaser job finds a recording's clip by place
+            remember_place(cache, row["name"], row)
     return report
 
 

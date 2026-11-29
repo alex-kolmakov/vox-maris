@@ -49,12 +49,36 @@ def request_for(
     }  # fmt: skip
 
 
+PLACES = "places.json"  # in the clip folder: clip name -> the place and depth it was made for
+
+
+def remember_place(folder: Path, name: str, place: dict[str, Any]) -> None:
+    """Note that clip `name` shows the water at `place` (lat, lon, depth_m, place)."""
+    index = folder / PLACES
+    known: dict[str, Any] = json.loads(index.read_text()) if index.is_file() else {}
+    known[name] = {k: place[k] for k in ("place", "lat", "lon", "depth_m") if k in place}
+    partial = index.with_suffix(".part")
+    partial.write_text(json.dumps(known, indent=1))
+    partial.replace(index)
+
+
+def places(folder: Path) -> dict[str, dict[str, Any]]:
+    index = folder / PLACES
+    found: dict[str, dict[str, Any]] = json.loads(index.read_text()) if index.is_file() else {}
+    return found
+
+
+def request_name(request: dict[str, Any]) -> str:
+    """The name a request's clip has, everywhere: the first 16 characters of its hash."""
+    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def make_background(
     request: dict[str, Any], folder: Path, python: str, worker: str, timeout_s: float = 7200.0
 ) -> BackgroundClip:
     """The clip for `request`: from `folder` if it was made before, otherwise made now."""
     digest = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
-    name = digest[:16]
+    name = request_name(request)
     out = folder / f"{name}.mp4"
     if out.is_file():
         return BackgroundClip(path=str(out), request=request, request_sha256=digest, made_now=False)

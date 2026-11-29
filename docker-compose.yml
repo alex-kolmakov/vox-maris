@@ -9,7 +9,8 @@
 #   web       the library at http://${VOXMARIS_PUBLISH}:8780/
 #   fetch     downloads recordings from links (two at a time)
 #   render    listening pages and clips (two at a time, never behind an analysis)
-#   analyse   `voxmaris run`: finds the sounds and makes the teaser (one at a time)
+#   analyse   `voxmaris run`: finds the sounds; then `voxmaris teaser`: the vertical teaser on a
+#             background clip already made for the place or depth (one job at a time)
 # Postgres and Redis also answer on 127.0.0.1 (5433, 6379), for `make app`/`make worker` and tests.
 
 x-settings: &settings
@@ -21,6 +22,8 @@ x-settings: &settings
   VOXMARIS_S3_PUBLIC: http://${VOXMARIS_PUBLISH:-127.0.0.1}:8333
   VOXMARIS_S3_KEY: ${VOXMARIS_S3_KEY:?run make up once, or set the bucket keys in .env}
   VOXMARIS_S3_SECRET: ${VOXMARIS_S3_SECRET:?run make up once, or set the bucket keys in .env}
+  # teaser scripts by the model in LM Studio on this Mac; `none` uses the plain template
+  VOXMARIS_TEASER_AGENT: ${VOXMARIS_TEASER_AGENT:-host}
 
 x-app: &app
   image: voxmaris-app

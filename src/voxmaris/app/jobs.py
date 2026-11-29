@@ -13,6 +13,7 @@ import ipaddress
 import json
 import math
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -35,6 +36,8 @@ from voxmaris.app.dispatch import Dispatch, Job
 from voxmaris.app.settings import Settings
 from voxmaris.app.storage import Storage
 from voxmaris.limits import Limits
+from voxmaris.paths import backgrounds_dir
+from voxmaris.teaser_run import find_background
 from voxmaris.tools.listen_page import SOUNDS, prepare_live, render_ahead
 
 AUDIO = (".wav", ".flac")
@@ -373,6 +376,8 @@ def analyse(ctx: Context, rec_id: str, command: Command = run_command, poll_s: f
         _fail(ctx, rec_id, failure(process.returncode, run_dir, log))
         return
     page(ctx, rec_id)
+    if rec.make_video:
+        ctx.dispatch("teaser", rec_id)
 
 
 def page(ctx: Context, rec_id: str) -> None:
@@ -398,6 +403,68 @@ def page(ctx: Context, rec_id: str) -> None:
             if name in media.FOUND or not getattr(rec, name):
                 setattr(rec, name, value)
         rec.status, rec.stage, rec.progress, rec.error = Status.READY, "", 1.0, ""
+
+
+TEASER_STAGE = "Making the vertical teaser"
+TEASER_RUN = "{}-teaser"  # the teaser's own run folder, beside the recording's
+LANDSCAPE = "video-landscape.mp4"  # the analysis's own video, kept when the teaser replaces it
+NO_BACKGROUND = (
+    "No background clip for this place or depth yet: make one with `voxmaris nebius` "
+    "(or `voxmaris backgrounds` on the Mac), then ask for the teaser again."
+)
+
+
+def teaser_command(rec: Recording, clip: Path, settings: Settings) -> list[str]:
+    """The `voxmaris teaser` command for a recording, as a person would type it."""
+    return [sys.executable, "-m", "voxmaris", "teaser", str(settings.runs / rec.id),
+            f"--id={TEASER_RUN.format(rec.id)}", f"--runs-dir={settings.runs}",
+            "--format=vertical", f"--background={clip}", f"--agent={settings.teaser_agent}",
+            f"--title={rec.place or rec.id}",
+            f"--page-url={settings.host}:{settings.port}/r/{rec.id}"]  # fmt: skip
+
+
+TeaserCommand = Callable[[Recording, Path, Settings], list[str]]
+
+
+def teaser(
+    ctx: Context, rec_id: str, command: TeaserCommand = teaser_command,
+    backgrounds: Path | None = None,
+) -> None:  # fmt: skip
+    """The vertical teaser on a background clip already made for the recording (never a new
+    one), made the recording's video, its page published again."""
+    with ctx.sessions() as session:
+        rec = session.get(Recording, rec_id)
+        if rec is None or rec.status != Status.READY:
+            return  # removed, or not analysed yet
+        session.expunge(rec)
+    run_dir, folder = ctx.settings.runs / rec_id, ctx.settings.files / rec_id
+    if not (run_dir / "artifacts" / "plan.json").is_file():
+        return  # analysed without a video: nothing to make a teaser from
+    meta = {k: v for k, v in (("place", rec.place), ("lat", rec.lat), ("lon", rec.lon),
+                              ("depth_m", rec.depth_m)) if v not in (None, "")}  # fmt: skip
+    clip = find_background(meta, backgrounds or backgrounds_dir(), vertical=True)
+    if clip is None:
+        update(ctx.sessions, rec_id, video_error=NO_BACKGROUND)
+        return
+    update(ctx.sessions, rec_id, stage=TEASER_STAGE, progress=0.99)
+    folder.mkdir(parents=True, exist_ok=True)
+    log = folder / "teaser.log"
+    with log.open("wb") as out:
+        subprocess.run(  # noqa: S603  (a list of arguments, no shell)
+            command(rec, clip, ctx.settings), stdout=out, stderr=subprocess.STDOUT, check=False
+        )
+    made = ctx.settings.runs / TEASER_RUN.format(rec_id) / "artifacts" / "video.mp4"
+    if not made.is_file():
+        tail = [ln for ln in log.read_text(errors="replace").splitlines() if ln.strip()][-1:]
+        why = "The teaser could not be made" + (f": {tail[0][:300]}" if tail else ".")
+        update(ctx.sessions, rec_id, stage="", progress=1.0, video_error=why)
+        return
+    video = run_dir / "artifacts" / "video.mp4"
+    if video.is_file() and not (run_dir / "artifacts" / LANDSCAPE).is_file():
+        video.replace(run_dir / "artifacts" / LANDSCAPE)
+    shutil.copyfile(made, video)
+    page(ctx, rec_id)  # the page shows the new video
+    update(ctx.sessions, rec_id, video=True, video_error="")
 
 
 def publish_page(storage: Storage, folder: Path, rec_id: str) -> None:
@@ -461,6 +528,7 @@ def setup(ctx: Context, scope: str = "") -> None:
 
 JOBS: dict[Job, Callable[..., None]] = {
     "fetch": fetch, "analyse": analyse, "page": page, "clips": clips, "setup": setup,
+    "teaser": teaser,
 }  # fmt: skip
 
 

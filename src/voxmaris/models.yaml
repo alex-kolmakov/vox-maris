@@ -22,6 +22,16 @@ profiles:
     request_timeout_s: 600.0
     usd_per_1k_input: 0.0005
     usd_per_1k_output: 0.0015
+  host:  # the same model as `local`, reached from inside a container on the Mac (Docker Desktop)
+    base_url: http://host.docker.internal:1234/v1
+    model: qwen/qwen3.8-27b
+    context_length: 16384
+    temperature: 0.0
+    seed: 7
+    max_tokens: 8192
+    request_timeout_s: 600.0
+    usd_per_1k_input: 0.0005
+    usd_per_1k_output: 0.0015
   local-stress:
     base_url: http://localhost:1234/v1
     model: qwen/qwen3-4b

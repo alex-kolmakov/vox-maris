@@ -55,6 +55,11 @@ def clips(rec_id: str, start: str) -> None:
     run("clips", rec_id, start)
 
 
+@app.task(name="voxmaris.teaser")
+def teaser(rec_id: str) -> None:
+    run("teaser", rec_id)
+
+
 @app.task(name="voxmaris.setup")
 def setup(scope: str = "") -> None:
     run("setup", scope)

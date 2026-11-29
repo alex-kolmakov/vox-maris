@@ -19,10 +19,11 @@ from typing import Literal, Protocol
 
 from celery import Celery
 
-Job = Literal["fetch", "analyse", "page", "clips", "setup"]
+Job = Literal["fetch", "analyse", "page", "clips", "setup", "teaser"]
 # Which queue each job waits in: a clip someone is waiting for never waits behind an analysis.
 QUEUES: dict[Job, str] = {
     "fetch": "fetch", "analyse": "analyse", "page": "render", "clips": "render", "setup": "render",
+    "teaser": "analyse",  # needs the voice and Whisper, which only the analysis image has
 }  # fmt: skip
 HOUR = 3600
 TRIES_AFTER_LOSS = 2  # a job whose worker process dies is run this many more times, then fails

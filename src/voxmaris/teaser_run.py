@@ -16,6 +16,7 @@ reuses what was made and gives the same video.
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -48,7 +49,13 @@ from voxmaris.runner import ToolContext, ToolRunner
 from voxmaris.store import RunStore
 from voxmaris.storyboard import script_issues
 from voxmaris.teaser import build_teaser_facts, template_script
-from voxmaris.tools.background_clip import BackgroundClip, make_background, request_for
+from voxmaris.tools.background_clip import (
+    BackgroundClip,
+    make_background,
+    places,
+    request_for,
+    request_name,
+)
 from voxmaris.tools.narrate import Narrate, NarrateInput, NarrateOutput
 from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
 from voxmaris.trace import Tracer
@@ -131,6 +138,38 @@ def background_backdrop(
         except (AgentStoppedError, BudgetRefusedError):
             pass
     return Backdrop(template_prompt(meta, vertical), NEGATIVE, "template", {"style": style})
+
+
+SAME_PLACE_KM = 5.0  # a clip made this close to a recording, at its depth, is that recording's
+
+
+def _km(a: dict[str, Any], b: dict[str, Any]) -> float:
+    lat1, lon1, lat2, lon2 = (
+        math.radians(float(v)) for v in (a["lat"], a["lon"], b["lat"], b["lon"])
+    )
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 6371.0 * 2 * math.asin(math.sqrt(h))
+
+
+def find_background(meta: dict[str, Any], folder: Path, vertical: bool = True) -> Path | None:
+    """A clip already made for this recording, never a new one: the clip made for this place (by
+    `voxmaris nebius`), else the clip of the depth's own prompt, else None."""
+    style = style_for(meta)
+    if "lat" in meta and "lon" in meta:
+        near = [
+            (_km(meta, where), name)
+            for name, where in places(folder).items()
+            if "lat" in where and "lon" in where and style_for(where) == style
+            and (folder / f"{name}.mp4").is_file()
+        ]  # fmt: skip
+        if near and min(near)[0] <= SAME_PLACE_KM:
+            return folder / f"{min(near)[1]}.mp4"
+    request = request_for(template_prompt(meta, vertical), NEGATIVE, vertical=vertical)
+    standard = folder / f"{request_name(request)}.mp4"
+    return standard if standard.is_file() else None
 
 
 def render_backdrop(
