@@ -8,11 +8,13 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.backgrounds_report import PAGE, make_backgrounds
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
+from voxmaris.nebius_run import NebiusSettings, run
 from voxmaris.paths import backgrounds_dir, models_dir, runs_dir
 from voxmaris.provenance import (
     DirtyRepositoryError,
@@ -99,6 +101,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("VOXMARIS_MING_DIR") or str(models_dir()),
         help="folder holding Ming-3.0-tts and Ming-3.0-tts-0.5b; default $VOXMARIS_DATA/models",
     )
+    _media_commands(commands)
+    return parser
+
+
+def _nebius(args: argparse.Namespace) -> int:
+    """Plan and check the job; with --go, run it and print its metrics."""
+    commit = _committed(args)
+    if commit is None:
+        return 2
+    repo = WORKERS.parent
+    settings = NebiusSettings(
+        profile="vox-maris", bucket_id="storagebucket-e006844777601014192928",
+        bucket_name="voxmaris", endpoint="https://storage.eu-north1.nebius.cloud",
+        key_file=repo / "nebius-cloud.txt", subnet="vpcsubnet-e00jxkar8pgr5r8nte",
+        usd_per_hour=args.usd_per_hour,
+    )  # fmt: skip
+    result = run(
+        json.loads(args.recordings.read_text()), args.runs_dir, args.id, repo,
+        backgrounds_dir(), settings, vertical=args.format == "vertical", steps=args.steps,
+        model=_model(args), limits=Limits.load(args.limits), go=args.go,
+    )  # fmt: skip
+    sys.stdout.write(json.dumps({k: v for k, v in result.items() if k != "per_clip"}, indent=2))
+    sys.stdout.write("\n")
+    return 0
+
+
+def _media_commands(commands: Any) -> None:
+    """The commands that make media from finished runs: teaser, backgrounds, nebius."""
     teaser = commands.add_parser(
         "teaser", help="make the cold-open teaser from a finished run, the same way every time"
     )
@@ -152,7 +182,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("VOXMARIS_WAN_PYTHON") or str(WORKERS / "wan/.venv/bin/python"),
     )
     clips.add_argument("--allow-dirty", action="store_true")
-    return parser
+    neb = commands.add_parser(
+        "nebius", help="background clips for many recordings in one Nebius GPU job, with metrics"
+    )
+    neb.add_argument("recordings", type=Path, help="JSON list: id, place, lat, lon, depth_m, ...")
+    neb.add_argument("--id", required=True, help="the run's id; also its folder in the bucket")
+    neb.add_argument("--runs-dir", type=Path, default=runs_dir())
+    neb.add_argument("--limits", type=Path, default=None)
+    neb.add_argument("--agent", default="local", help="writes the shallow water's colour")
+    neb.add_argument("--format", choices=("landscape", "vertical"), default="vertical")
+    neb.add_argument("--steps", type=int, default=STEPS)
+    neb.add_argument("--usd-per-hour", type=float, default=4.50, help="GPU price for estimates")
+    neb.add_argument(
+        "--go", action="store_true",
+        help="start the job (billed); without it the job is only planned and checked (--dry-run)",
+    )  # fmt: skip
+    neb.add_argument("--allow-dirty", action="store_true")
 
 
 def _committed(args: argparse.Namespace) -> str | None:
@@ -233,6 +278,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _teaser(args)
     if args.command == "backgrounds":
         return _backgrounds(args)
+    if args.command == "nebius":
+        return _nebius(args)
     record = Record(id=args.id, source_path=str(args.source))
     agent = None
     if args.agent:
