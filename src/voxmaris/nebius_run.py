@@ -28,8 +28,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from voxmaris.agent.background_prompt import NEGATIVE_BIOME, rov_prompt, style_for, write_biome
 from voxmaris.agent.writer import Writing
 from voxmaris.contracts import Record
+from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.store import RunStore
 from voxmaris.teaser_run import Model, background_backdrop, motion
@@ -68,18 +70,33 @@ def request_name(request: dict[str, Any]) -> str:
 def plan(
     recordings: list[dict[str, Any]], vertical: bool, steps: int, writing: Writing | None
 ) -> list[dict[str, Any]]:
-    """One request per recording: its prompt, its seed, and the name the clip will have."""
+    """One request per recording: its prompt, its seed, and the name the clip will have. With a
+    model, each clip shows its own biome, written unlike every one before it in the batch;
+    without one, each gets the depth's prompt and its own seed."""
     rows = []
+    used: list[str] = []
     for rec in recordings:
-        backdrop = background_backdrop(rec, writing, vertical)
-        request = request_for(
-            backdrop.prompt, backdrop.negative, steps, seed=seed_for(rec["id"]), vertical=vertical
-        )
+        backdrop = background_backdrop(rec, None, vertical)  # the fallback; the biome replaces it
+        prompt, negative, source, notes = (
+            backdrop.prompt, backdrop.negative, backdrop.source, backdrop.notes,
+        )  # fmt: skip
+        if writing is not None:
+            try:
+                written = write_biome(rec, used, writing)
+                used.append(written.biome)
+                style = style_for(rec)
+                prompt = rov_prompt(style, vertical, biome=written.biome)
+                negative, source = NEGATIVE_BIOME, "agent biome"
+                notes = {"style": style, **written.model_dump()}
+            except (AgentStoppedError, BudgetRefusedError):
+                pass  # the depth's prompt, with its own seed
+        request = request_for(prompt, negative, steps, seed=seed_for(rec["id"]), vertical=vertical)
         rows.append({
             "recording": rec["id"], "place": rec.get("place", ""), "depth_m": rec.get("depth_m"),
-            "source": backdrop.source, "notes": backdrop.notes, "name": request_name(request),
-            "request": request,
+            "source": source, "notes": notes, "name": request_name(request), "request": request,
         })  # fmt: skip
+    if len({r["request"]["prompt"] for r in rows}) < len(rows) and writing is not None:
+        raise RuntimeError("two clips have the same prompt; run the plan again")
     return rows
 
 

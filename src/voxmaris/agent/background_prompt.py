@@ -18,6 +18,7 @@ may be in the water: no animal, plant, seabed, instrument or part of the vehicle
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -65,6 +66,17 @@ _NOTHING = (
     "equipment, no parts of the vehicle in frame. No people, no text, no overlays, no logos. "
     "Audio: only a quiet low hum and faint water sounds, no music, no voices."
 )
+_OPEN_NOTHING = (
+    "No people, no divers, no equipment or instruments, no cables, no parts of the vehicle in "
+    "frame. No text, no overlays, no logos. Audio: only a quiet low hum and faint water sounds, "
+    "no music, no voices."
+)
+NEGATIVE_BIOME = (  # for a prompt with its place's life and seabed in view: those are allowed
+    "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
+    "letters, numbers, overlay, logo, watermark, subtitles, people, diver, hydrophone, "
+    "instrument, equipment, cables, robot arm, vehicle parts, camera shake, flicker, morphing, "
+    "deformed animals, extra limbs, still image, frozen"
+)
 NEGATIVE = (
     "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
     "letters, numbers, overlay, logo, watermark, subtitles, people, diver, fish, animals, "
@@ -104,13 +116,17 @@ def style_for(meta: dict[str, Any]) -> str:
     return "deep" if depth >= DEEP_M else "blue" if depth >= BLUE_M else "shallow"
 
 
-def rov_prompt(style: str, vertical: bool = True, colour: str = "") -> str:
-    """The prompt for a kind of water; for shallow water, optionally in that place's colour."""
+def rov_prompt(style: str, vertical: bool = True, colour: str = "", biome: str = "") -> str:
+    """The prompt for a kind of water; for shallow water, optionally in that place's colour.
+    With a `biome`, what real footage at that place shows is in view too, and only people,
+    instruments, vehicles and writing stay out."""
     head = (
         f"{_FRAME[vertical]} photorealistic {_KIND[style]} footage from a remotely operated "
         "vehicle (ROV) camera, like real documentary dive video."
     )
     water = _WATER[style].format(colour=f", {colour.strip().rstrip('.')}," if colour else "")
+    if biome:
+        return f"{head} {water} In view: {biome.strip().rstrip('.')}. {_OPEN_NOTHING}"
     return f"{head} {water} {_NOTHING}"
 
 
@@ -154,4 +170,80 @@ def write_water_colour(meta: dict[str, Any], writing: Writing) -> WaterColour:
 
     facts = {k: meta[k] for k in ("place", "lat", "lon", "depth_m") if k in meta}
     result: WaterColour = _run(agent, f"FACTS: {facts}", writing, "low")
+    return result
+
+
+BIOME_SYSTEM = """\
+You know what real underwater footage looks like at a given place and depth. Describe, in 8 to
+30 words, what an ROV camera there would show: the water (tint, clarity, what drifts in it)
+and the life or seabed typical of that exact place and depth, for example cold-water corals
+on a dark slope, a kelp canopy swaying in green water, reef fish over coral heads, rippled
+sand, jellyfish drifting in blue. Only what really lives or lies there at that depth; if you
+are unsure, keep to what is common at that depth anywhere and say so in "uncertain".
+It must look clearly different from every description already used, which you are given.
+Never a hydrophone, instrument, mooring, cable, buoy, diver, person, boat, ship, submarine,
+vehicle, text or logo. One phrase, no full stops.
+"""
+
+BIOME_BANNED = re.compile(
+    r"\b(hydrophones?|instruments?|microphones?|devices?|sensors?|moorings?|cables?|buoys?|"
+    r"divers?|people|person|boats?|ships?|submarines?|vehicles?|rov|text|logos?|words?)\b",
+    re.IGNORECASE,
+)
+BIOME_WORDS = (8, 30)
+MOST_SHARED = 0.45  # two descriptions sharing more of their words than this look alike
+_WORD = re.compile(r"[a-z]+")
+_STOP = frozenset(
+    "a an the and or of in on with over under through its it at as by to from".split()  # noqa: SIM905
+)
+
+
+class Biome(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    biome: str = Field(description="what an ROV camera there shows, in 8 to 30 words")
+    why: str = Field(description="what you know about this place and depth")
+    uncertain: str = Field(description="what you are unsure of, or an empty string")
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.lower())) - _STOP
+
+
+def biome_issues(biome: str, used: list[str]) -> list[str]:
+    """Checks that need no model: nothing banned, the right length, unlike every other one."""
+    words = len(biome.split())
+    issues = [f"never in the shot; remove: {m.group(0)}" for m in BIOME_BANNED.finditer(biome)]
+    if not BIOME_WORDS[0] <= words <= BIOME_WORDS[1]:
+        issues.append(f"{words} words; write {BIOME_WORDS[0]} to {BIOME_WORDS[1]}")
+    if "." in biome.strip().rstrip("."):
+        issues.append("one phrase, no full stops")
+    mine = _words(biome)
+    for other in used:
+        theirs = _words(other)
+        shared = len(mine & theirs) / max(len(mine | theirs), 1)
+        if shared > MOST_SHARED:
+            issues.append(f"too like one already used, make it clearly different: {other}")
+    return issues
+
+
+def write_biome(meta: dict[str, Any], used: list[str], writing: Writing) -> Biome:
+    """One model call, retried on failed checks. Raises AgentStoppedError if it cannot pass."""
+    agent: Agent[None, Biome] = Agent(
+        _guarded(writing),
+        output_type=Biome,
+        instructions=BIOME_SYSTEM,
+        retries=writing.limits.script_revisions,
+    )
+
+    @agent.output_validator
+    def validate(written: Biome) -> Biome:
+        issues = biome_issues(written.biome, used)
+        if issues:
+            raise ModelRetry("Fix these and answer again:\n" + "\n".join(issues))
+        return written
+
+    facts = {k: meta[k] for k in ("place", "lat", "lon", "depth_m", "habitat", "note") if k in meta}
+    prompt = f"FACTS: {facts}\nALREADY USED: {json.dumps(used)}"
+    result: Biome = _run(agent, prompt, writing, "low")
     return result
