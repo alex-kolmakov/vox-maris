@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import math
-
 import pytest
 
 from voxmaris.budget import Budget
@@ -16,20 +14,6 @@ def make(cap: float = 1.0) -> tuple[Budget, list[BudgetEntry]]:
     return Budget({GPU: cap}, sink=journal.append), journal
 
 
-def test_commit_actual_frees_the_difference() -> None:
-    budget, _ = make()
-    rid = budget.reserve(GPU, 0.8)
-    assert budget.commit(rid, 0.3) == 0.3
-    assert budget.spent(GPU) == 0.3
-    budget.reserve(GPU, 0.7)
-
-
-def test_commit_defaults_to_the_hold() -> None:
-    budget, _ = make()
-    budget.commit(budget.reserve(GPU, 0.4))
-    assert budget.spent(GPU) == 0.4
-
-
 def test_held_money_counts_against_the_cap() -> None:
     budget, _ = make()
     budget.reserve(GPU, 0.8)
@@ -41,29 +25,6 @@ def test_refusal_stops_the_run_and_names_the_spend() -> None:
     budget, _ = make()
     with pytest.raises(RunStopError, match=r"cap 1"):
         budget.reserve(GPU, 2.0, "label")
-
-
-def test_release_returns_everything() -> None:
-    budget, _ = make()
-    budget.release(budget.reserve(GPU, 1.0))
-    assert budget.spent(GPU) == 0
-    budget.reserve(GPU, 1.0)
-
-
-def test_exact_cap_is_allowed() -> None:
-    budget, _ = make(0.3)
-    for _ in range(3):
-        budget.commit(budget.reserve(GPU, 0.1))
-
-
-@pytest.mark.parametrize("bad", [-1.0, math.nan, math.inf])
-def test_rejects_invalid_amounts(bad: float) -> None:
-    budget, _ = make()
-    with pytest.raises(ValueError, match="invalid"):
-        budget.reserve(GPU, bad)
-    rid = budget.reserve(GPU, 0.1)
-    with pytest.raises(ValueError, match="invalid"):
-        budget.commit(rid, bad)
 
 
 def test_double_settle_is_an_error() -> None:

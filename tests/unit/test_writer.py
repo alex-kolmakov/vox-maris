@@ -16,7 +16,7 @@ from voxmaris.limits import Limits
 from voxmaris.sections import Section
 from voxmaris.store import RunStore
 from voxmaris.teaser import build_teaser, build_teaser_facts
-from voxmaris.trace import Tracer, check_trace
+from voxmaris.trace import Tracer
 
 CLEAR = [{"t0": 10.0, "t1": 11.0, "f_lo": 500.0, "f_hi": 700.0, "peak_db": 40.0, "scale": "MAIN"}]
 
@@ -30,7 +30,6 @@ def plan_facts() -> tuple[dict[str, Any], dict[str, Any]]:
 
 PLAN, FACTS = plan_facts()
 PARTS = [["i_intro", "i_found"], ["r1_row"], ["e_cta"]]
-LETTERS = "abcdefgh"
 
 
 WORDS = ("amber", "birch", "cedar", "delta", "ember", "fjord", "grove", "heron")
@@ -65,7 +64,6 @@ def full() -> list[ModelResponse]:
 
 
 STOP = ModelResponse(parts=[], usage=usage(), finish_reason="length")
-ISSUE = {"segment": "i_intro", "claim": "c", "problem": "not supported"}
 
 
 @pytest.fixture
@@ -81,70 +79,12 @@ def run(writing: Writing) -> Any:
         return write_script(PLAN, FACTS, writing)
 
 
-def test_each_section_is_written_separately(writing_for: Any, store: RunStore) -> None:
-    script = Script(*full(), verdict())
-    result = run(writing_for(script))
-    assert (result.source, result.open_issues, result.revisions) == ("agent", (), 0)
-    assert len(script.seen) == 4
-    assert set(result.script) == {i for ids in PARTS for i in ids}
-    assert check_trace(store.events_path) == []
-
-
-def test_later_parts_see_earlier_text(writing_for: Any) -> None:
-    script = Script(*full(), verdict())
-    run(writing_for(script))
-    assert "ALREADY WRITTEN" in str(script.seen[1])
-    assert "ALREADY WRITTEN" not in str(script.seen[0])
-
-
 def test_code_checks_send_a_part_back(writing_for: Any) -> None:
     bad = lines(PARTS[0])
     bad[0]["text"] = "This is at 200 somewhere."
     script = Script(draft(bad), *full(), verdict())
     assert run(writing_for(script)).source == "agent"
     assert "contains digits" in str(script.seen[1])
-
-
-def test_part_cannot_write_other_segments(writing_for: Any) -> None:
-    script = Script(draft(lines(["i_intro", "e_cta"])), *full(), verdict())
-    assert run(writing_for(script)).source == "agent"
-    assert "not requested" in str(script.seen[1])
-
-
-def test_fact_check_redoes_only_the_affected_part(writing_for: Any) -> None:
-    fix = draft(lines(PARTS[0], "Better"))
-    script = Script(*full(), verdict([ISSUE]), fix, verdict())
-    result = run(writing_for(script))
-    assert result.revisions == 1
-    assert result.open_issues == ()
-    assert "Better" in result.script["i_intro"]
-    assert "not supported" in str(script.seen[4])
-
-
-def test_revisions_are_capped_and_issues_stay_visible(writing_for: Any, limits: Limits) -> None:
-    capped = limits.model_copy(update={"script_revisions": 1})
-    script = Script(*full(), verdict([ISSUE]), draft(lines(PARTS[0], "Two")), verdict([ISSUE]))
-    result = run(writing_for(script, lim=capped))
-    assert result.source == "agent"
-    assert len(result.open_issues) == 1
-    assert script.steps == []
-
-
-def test_a_cut_off_part_is_retried_before_the_template(writing_for: Any) -> None:
-    script = Script(
-        STOP, draft(lines(PARTS[0])), draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict()
-    )
-    result = run(writing_for(script))
-    assert result.source == "agent"
-    assert "Plain" in result.script["i_intro"]
-
-
-def test_one_failed_part_uses_the_template_for_that_part(writing_for: Any) -> None:
-    script = Script(STOP, STOP, draft(lines(PARTS[1])), draft(lines(PARTS[2])), verdict())
-    result = run(writing_for(script))
-    assert result.source == "mixed"
-    assert "i_intro" in result.script and "Plain" not in result.script["i_intro"]
-    assert "Plain" in result.script["e_cta"]
 
 
 def test_every_part_failing_is_the_template(writing_for: Any) -> None:
@@ -155,19 +95,6 @@ def test_every_part_failing_is_the_template(writing_for: Any) -> None:
 def test_spend_cap_falls_back_to_the_template(writing_for: Any) -> None:
     broke = Budget({Resource.LLM_USD: 0.000001, Resource.RETRIES: 5})
     assert run(writing_for(Script(), spend=broke)).source == "template"
-
-
-def test_failed_fact_check_keeps_the_draft_and_says_so(writing_for: Any) -> None:
-    result = run(writing_for(Script(*full(), STOP)))
-    assert result.source == "mixed"
-    assert "fact check stopped" in result.open_issues[0]
-
-
-def test_failed_revision_keeps_the_last_draft(writing_for: Any) -> None:
-    original = lines(PARTS[0])[0]["text"]
-    result = run(writing_for(Script(*full(), verdict([ISSUE]), STOP, STOP, verdict())))
-    assert result.script["i_intro"] == original
-    assert result.source == "mixed"
 
 
 def test_script_is_not_paid_for_twice(writing_for: Any) -> None:

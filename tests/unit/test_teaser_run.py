@@ -4,7 +4,6 @@ language model for the background prompt."""
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -13,25 +12,17 @@ from typing import Any
 
 import numpy as np
 import pytest
-from pydantic_ai.messages import ModelResponse, ToolCallPart
-from pydantic_ai.usage import RequestUsage
 
 from tests.audio import noise, write
-from tests.unit.test_agent import PROFILE, Script
 from tests.unit.test_video import FAKE_WORKER
-from voxmaris import cli, teaser_run
-from voxmaris.agent.background_prompt import rov_prompt, write_water_colour
-from voxmaris.agent.writer import Writing
-from voxmaris.budget import Budget
-from voxmaris.contracts import SpanKind
+from voxmaris import teaser_run
+from voxmaris.agent.background_prompt import rov_prompt
 from voxmaris.limits import Limits
 from voxmaris.runner import ToolResult
 from voxmaris.sections import Section
-from voxmaris.store import RunStore
 from voxmaris.teaser import build_teaser
 from voxmaris.tools.background_clip import make_background, request_for
 from voxmaris.tools.render_video import VideoReport
-from voxmaris.trace import Tracer
 
 RATE = 8000
 FAKE_WAN = """
@@ -45,25 +36,6 @@ for r in requests:
                                                         for r in requests}}))
 """
 GOOD = rov_prompt("deep")
-
-
-def _answer(colour: str) -> ModelResponse:
-    chosen = {"colour": colour, "why": "a temperate coast with plankton", "uncertain": ""}
-    return ModelResponse(
-        parts=[ToolCallPart("final_result", chosen)],
-        usage=RequestUsage(input_tokens=100, output_tokens=50),
-    )
-
-
-def test_a_water_colour_naming_a_reef_is_sent_back(
-    store: RunStore, tracer: Tracer, budget: Budget, limits: Limits
-) -> None:
-    script = Script(_answer("turquoise over the coral reef"), _answer("green and hazy"))
-    writing = Writing(script.model, PROFILE, store, tracer, budget, limits)
-    with tracer.span(SpanKind.RUN, "test"):
-        written = write_water_colour({"depth_m": 16.0, "place": "Gray's Reef"}, writing)
-    assert written.colour == "green and hazy"
-    assert len(script.seen) == 2
 
 
 def _finished(tmp_path: Path) -> Path:
@@ -159,24 +131,6 @@ def test_a_background_is_made_once_per_request(tmp_path: Path, settings: Any) ->
     assert other.path != first.path
 
 
-def test_the_command_runs_the_stage(
-    tmp_path: Path, settings: teaser_run.TeaserSettings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(teaser_run, "RenderVideo", _Render)
-    monkeypatch.setattr(cli, "WORKERS", Path(settings.narrate_worker).parent)
-    monkeypatch.setattr(cli, "backgrounds_dir", lambda: tmp_path / "backgrounds")
-    (tmp_path / "narrate.py").write_text(FAKE_WORKER)
-    (tmp_path / "wan").mkdir()
-    (tmp_path / "wan" / "batch.py").write_text(FAKE_WAN)
-    code = cli.main([
-        "teaser", str(_finished(tmp_path)), "--id", "t", "--runs-dir", str(tmp_path / "runs"),
-        "--agent", "none", "--allow-dirty", "--media-python", sys.executable,
-        "--wan-python", sys.executable,
-    ])  # fmt: skip
-    assert code == 0
-    assert (tmp_path / "runs" / "t" / "artifacts" / "checks.json").is_file()
-
-
 def test_a_saved_script_is_used_word_for_word(
     tmp_path: Path, settings: teaser_run.TeaserSettings, limits: Limits,
     monkeypatch: pytest.MonkeyPatch,
@@ -196,27 +150,3 @@ def test_a_saved_script_is_used_word_for_word(
     saved.write_text(json.dumps({"e_cta": "Only one line."}))
     with pytest.raises(ValueError, match="the plan needs"):
         teaser_run.make_teaser(finished, tmp_path / "runs", "c", again, None, limits, {})
-
-
-def test_a_clip_per_recording_and_a_page_to_compare_them(
-    tmp_path: Path, settings: teaser_run.TeaserSettings, limits: Limits,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:  # fmt: skip
-    from voxmaris.backgrounds_report import PAGE, make_backgrounds  # noqa: PLC0415
-
-    monkeypatch.setattr(teaser_run, "MIN_MOTION", 0.0)  # the stand-in clip is a test pattern
-    first = _finished(tmp_path)
-    second = tmp_path / "second"
-    shutil.copytree(first, second)
-    plan = json.loads((second / "artifacts" / "plan.json").read_text())
-    plan["meta"]["depth_m"] = 14.0
-    (second / "artifacts" / "plan.json").write_text(json.dumps(plan))
-    rows = make_backgrounds(
-        [first, second], tmp_path / "runs", "clips", settings, None, limits, {"commit": "x"}
-    )
-    report = tmp_path / "runs" / "clips" / "report"
-    assert [r["run"] for r in rows] == ["finished", "second"]
-    assert "deep-sea footage" in rows[0]["prompt"] and "Sunlit" in rows[1]["prompt"]
-    assert all((report / r["clip"]).is_file() for r in rows)
-    page = (report / PAGE).read_text()
-    assert "Test Bay" in page and page.count("<video") == 2

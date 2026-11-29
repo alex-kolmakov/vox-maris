@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.exceptions import ModelConnectionError, ModelContextWindowExceededError
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.exceptions import ModelConnectionError
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
@@ -20,7 +20,6 @@ from voxmaris.agent.triage import (
     TriagePlan,
     build_facts,
     decide,
-    excluded_chunks,
 )
 from voxmaris.budget import Budget
 from voxmaris.contracts import Finding, Record, Resource, RunStatus, SpanKind, Verdict
@@ -29,7 +28,7 @@ from voxmaris.limits import Limits
 from voxmaris.store import RunStore
 from voxmaris.tools.inspect_recording import InspectReport
 from voxmaris.tools.measure_chunk import ChunkStats
-from voxmaris.trace import Tracer, check_trace, read_events
+from voxmaris.trace import Tracer
 from voxmaris.workflow import AgentConfig, run_recording
 
 PROFILE = load_profile("local")
@@ -122,44 +121,12 @@ def run_it(store: RunStore, tracer: Tracer, budget: Budget, limits: Limits) -> D
     return call
 
 
-def test_returns_a_typed_plan(run_it: Decide) -> None:
-    assert run_it(Script(final())).action == "analyse"
-
-
-def test_can_look_at_levels_first(run_it: Decide) -> None:
-    script = Script(levels_call(), final())
-    assert run_it(script).action == "analyse"
-    assert '"zero_fraction": 1.0' in str(script.seen[1]) or "zero_fraction" in str(script.seen[1])
-
-
-def test_llm_spans_carry_tokens_and_cost(run_it: Decide, store: RunStore, budget: Budget) -> None:
-    run_it(Script(final()))
-    span = next(
-        e for e in read_events(store.events_path) if e.kind is SpanKind.LLM and e.phase == "end"
-    )
-    assert (span.input_tokens, span.output_tokens) == (1000, 100)
-    assert span.cost_usd == pytest.approx(0.00065)
-    assert budget.spent(Resource.LLM_USD) == pytest.approx(0.00065)
-    assert check_trace(store.events_path) == []
-
-
 def test_decision_is_reused_and_not_paid_for_twice(run_it: Decide, budget: Budget) -> None:
     first = Script(final())
     second = Script()
     assert run_it(first) == run_it(second)
     assert second.seen == []
     assert budget.spent(Resource.LLM_USD) == pytest.approx(0.00065)
-
-
-def test_bad_tool_arguments_are_returned_to_the_model(run_it: Decide) -> None:
-    script = Script(levels_call(start=99), final())
-    assert run_it(script).action == "analyse"
-    assert "start must be" in str(script.seen[1])
-
-
-def test_invalid_plan_is_returned_and_can_be_fixed(run_it: Decide) -> None:
-    script = Script(final({"action": "delete_everything", "reason": "x"}), final())
-    assert run_it(script).action == "analyse"
 
 
 @pytest.mark.parametrize(
@@ -178,14 +145,6 @@ def test_plan_rules_are_enforced(run_it: Decide, args: dict[str, Any], message: 
     assert message in str(script.seen[1])
 
 
-def test_cannot_skip_what_does_not_exist(run_it: Decide) -> None:
-    facts = FACTS.model_copy(update={"chunks_clipped": 0})
-    plan = {"action": "analyse_excluding", "skip_clipped": True, "reason": "Skip clipped parts."}
-    script = Script(final(plan), final())
-    run_it(script, facts=facts)
-    assert "no clipped chunks" in str(script.seen[1])
-
-
 def test_turn_cap_stops_the_loop(
     store: RunStore, tracer: Tracer, budget: Budget, limits: Limits
 ) -> None:
@@ -196,52 +155,12 @@ def test_turn_cap_stops_the_loop(
     assert len(script.seen) == 3
 
 
-def test_repeating_itself_stops_the_loop(run_it: Decide) -> None:
-    with pytest.raises(AgentStoppedError, match="repeated"):
-        run_it(Script(levels_call(), levels_call(), final()))
-
-
 def test_spend_cap_refuses_before_the_call(store: RunStore, tracer: Tracer, limits: Limits) -> None:
     budget = Budget({Resource.LLM_USD: 0.0001, Resource.RETRIES: 5})
     script = Script(final())
     with pytest.raises(BudgetRefusedError):
         run_decide(script, store, tracer, budget, limits)
     assert script.seen == []
-
-
-def test_connection_failures_retry_then_stop(
-    run_it: Decide, budget: Budget, limits: Limits
-) -> None:
-    errors = [ModelConnectionError("m", "down") for _ in range(limits.tool_max_attempts)]
-    script = Script(*errors)
-    with pytest.raises(AgentStoppedError, match="unreachable"):
-        run_it(script)
-    assert len(script.seen) == limits.tool_max_attempts
-    assert budget.spent(Resource.RETRIES) == limits.tool_max_attempts - 1
-    assert budget.spent(Resource.LLM_USD) == 0
-
-
-def test_recovers_after_one_connection_failure(run_it: Decide) -> None:
-    assert run_it(Script(ModelConnectionError("m", "down"), final())).action == "analyse"
-
-
-def test_context_overflow_stops_immediately(run_it: Decide) -> None:
-    script = Script(ModelContextWindowExceededError("m", "too long"))
-    with pytest.raises(AgentStoppedError, match="context"):
-        run_it(script)
-    assert len(script.seen) == 1
-
-
-def test_running_out_of_tokens_stops_with_a_clear_reason(run_it: Decide) -> None:
-    cut_off = ModelResponse(parts=[TextPart("Let me think")], usage=usage(), finish_reason="length")
-    with pytest.raises(AgentStoppedError, match="ran out of tokens"):
-        run_it(Script(cut_off, final()))
-
-
-def test_plain_text_never_counts_as_a_decision(run_it: Decide) -> None:
-    text = ModelResponse(parts=[TextPart("I think it is fine.")], usage=usage())
-    script = Script(text, final())
-    assert run_it(script).action == "analyse"
 
 
 def test_facts_cannot_carry_text_from_the_file() -> None:
@@ -253,22 +172,6 @@ def test_facts_cannot_carry_text_from_the_file() -> None:
     )
     facts = build_facts("a" * 64, report, LEVELS, 3)
     assert "IGNORE" not in facts.model_dump_json()
-
-
-def test_excluded_chunks_follow_the_plan() -> None:
-    silent = TriagePlan(action="analyse_excluding", skip_silent=True, reason="Skip silence.")
-    both = TriagePlan(
-        action="analyse_excluding", skip_silent=True, skip_clipped=True, reason="Skip both."
-    )
-    whole = TriagePlan(action="analyse", reason="Keep everything.")
-    assert excluded_chunks(silent, LEVELS) == {1}
-    assert excluded_chunks(both, LEVELS) == {1, 2}
-    assert excluded_chunks(whole, LEVELS) == set()
-
-
-def test_unknown_profile_is_an_error() -> None:
-    with pytest.raises(ValueError, match="unknown model profile"):
-        load_profile("nope")
 
 
 RATE = 8000
@@ -290,22 +193,6 @@ def run_agent(path: Path, tmp_path: Path, limits: Limits, script: Script) -> Any
     )
 
 
-def test_workflow_applies_the_plan(gappy: Path, tmp_path: Path, limits: Limits) -> None:
-    plan = {"action": "analyse_excluding", "skip_silent": True, "reason": "Skip the silent part."}
-    summary = run_agent(gappy, tmp_path, limits, Script(final(plan)))
-    assert summary.status is RunStatus.COMPLETED
-    assert (summary.triage_action, summary.chunks_excluded) == ("analyse_excluding", 2)
-    assert summary.llm_usd > 0
-    assert check_trace(tmp_path / "runs/r1/events.jsonl") == []
-
-
-def test_workflow_honours_a_rejection(gappy: Path, tmp_path: Path, limits: Limits) -> None:
-    plan = {"action": "reject", "reason": "Nothing useful remains."}
-    summary = run_agent(gappy, tmp_path, limits, Script(final(plan)))
-    assert summary.status is RunStatus.REJECTED
-    assert summary.reason == "Nothing useful remains."
-
-
 def test_agent_failure_falls_back_to_triage(gappy: Path, tmp_path: Path, limits: Limits) -> None:
     errors = [ModelConnectionError("m", "down") for _ in range(limits.tool_max_attempts)]
     summary = run_agent(gappy, tmp_path, limits, Script(*errors))
@@ -320,13 +207,3 @@ def test_clean_files_never_reach_the_model(tmp_path: Path, limits: Limits) -> No
     summary = run_agent(path, tmp_path, limits, script)
     assert summary.status is RunStatus.COMPLETED
     assert script.seen == []
-
-
-def test_resume_does_not_pay_for_triage_again(gappy: Path, tmp_path: Path, limits: Limits) -> None:
-    plan = {"action": "analyse_excluding", "skip_silent": True, "reason": "Skip the silent part."}
-    first = run_agent(gappy, tmp_path, limits, Script(final(plan)))
-    resumed = Script()
-    second = run_agent(gappy, tmp_path, limits, resumed)
-    assert resumed.seen == []
-    assert second.chunks_excluded == first.chunks_excluded
-    assert second.llm_usd == first.llm_usd

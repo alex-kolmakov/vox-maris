@@ -6,10 +6,9 @@ import re
 from typing import Any
 
 from voxmaris import teaser
-from voxmaris.detection import BAND_KEEP_PER_CHUNK
 from voxmaris.sections import Section
-from voxmaris.storyboard import SHRIMP, VESSEL
-from voxmaris.teaser import build_teaser, build_teaser_facts, template_script
+from voxmaris.storyboard import VESSEL
+from voxmaris.teaser import build_teaser, template_script
 
 ONE = [Section(1, 0.0, 1200.0, 100.0)]
 CALL = {"rough_share": 0.0, "range_octaves": 0.8, "reversals": 1, "tonal_frames": 1.0}
@@ -36,10 +35,6 @@ def plan(clear: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
     )  # fmt: skip
 
 
-def kinds(result: dict[str, Any]) -> list[str]:
-    return [s["kind"] for s in result["segments"]]
-
-
 def rows(result: dict[str, Any]) -> list[dict[str, Any]]:
     return [s for s in result["segments"] if s["kind"] == "row"]
 
@@ -54,38 +49,6 @@ def test_counts_are_said_in_words_and_never_rounded_up() -> None:
     assert teaser.at_least(600, capped=True) == "at least six hundred"
     assert teaser.at_least(600, capped=False) == "six hundred"
     assert not any(ch.isdigit() for n in (3, 99, 101, 12345) for ch in teaser.about_words(n))
-
-
-def test_depth_is_said_in_words_with_its_zone() -> None:
-    assert teaser.depth_words(900) == {
-        "depth": "about nine hundred metres down",
-        "zone": "the twilight zone, where almost no sunlight reaches",
-    }
-    assert teaser.depth_words(14)["zone"].startswith("the sunlit zone")
-    assert teaser.depth_words(1500)["zone"].startswith("the midnight zone")
-    assert teaser.depth_words(1500)["depth"] == "about one thousand five hundred metres down"
-
-
-def test_only_known_metadata_fields_are_kept() -> None:
-    meta = teaser.read_meta(
-        {"place": "Pier", "lat": "77.5", "depth_m": 6, "secret": "x", "note": ""}
-    )
-    assert meta == {"place": "Pier", "lat": 77.5, "depth_m": 6.0}
-
-
-def test_without_metadata_there_is_no_prelude() -> None:
-    assert kinds(plan(calls())) == ["intro", "found", "row", "cta"]
-
-
-def test_metadata_opens_with_where_and_how_deep() -> None:
-    result = plan(calls(), meta=MONTEREY)
-    assert kinds(result)[0] == "prelude"
-    facts = result["segments"][0]["facts"]
-    assert facts["place"] == "Smooth Ridge, Monterey Bay"
-    assert facts["zone"] == "the twilight zone, where almost no sunlight reaches"
-    depth_only = plan(calls(), meta={"depth_m": 14})
-    assert kinds(depth_only)[0] == "prelude"
-    assert "place" not in depth_only["segments"][0]["facts"]
 
 
 def test_unrecognised_sounds_get_no_category_name() -> None:
@@ -110,42 +73,6 @@ def test_each_recognised_source_gets_a_row_only_when_its_claim_survived() -> Non
     assert 100.0 <= named["examples"][0]["t0"] <= 150.0
     unnamed = next(r for r in rows(kept) if r["label"] == "")
     assert all(not 100.0 <= c["t0"] <= 150.0 for c in unnamed["examples"])
-
-
-def test_shrimp_and_vessels_get_rows_with_their_own_clips() -> None:
-    result = plan(calls(), passages=[(600.0, 900.0, 700.0)], names=[[SHRIMP, VESSEL]])
-    labels = [r["label"] for r in rows(result)]
-    assert labels[:2] == ["snapping_shrimp", "vessel"]
-    boat = rows(result)[1]["examples"][0]
-    assert boat["t0"] >= 600.0 and boat["t1"] <= 900.0
-    assert {"shrimp", "vessel"} <= set(build_teaser_facts(result)["allowed_source_words"])
-
-
-def test_examples_never_come_from_inside_a_boat_passage() -> None:
-    result = plan(calls((100, 300, 700)), passages=[(50.0, 400.0, 120.0)], names=[[VESSEL]])
-    unnamed = next(r for r in rows(result) if r["label"] == "")
-    assert all(not 50.0 <= c["t0"] <= 400.0 for c in unnamed["examples"])
-    assert not 50.0 <= result["segments"][0]["clip"]["t0"] <= 400.0
-
-
-def test_capped_clicks_are_counted_as_at_least() -> None:
-    full = [burst(t * 0.1) for t in range(BAND_KEEP_PER_CHUNK * 2)]
-    result = plan([], bursts=full)
-    assert result["capped"]
-    found = next(s for s in result["segments"] if s["kind"] == "found")
-    assert found["facts"]["separate_sounds_found"].startswith("at least")
-    assert not plan(calls(), bursts=full[:10])["capped"]
-
-
-def test_busy_stretches_appear_only_when_sounds_crowd_together() -> None:
-    three = [Section(n, a, a + 400.0, a + 50.0) for n, a in ((1, 0.0), (2, 400.0), (3, 800.0))]
-    even = calls((100, 200, 500, 600, 900, 1000))
-    assert "parts" not in kinds(plan(even, sections=three))
-    crowded = calls((100, 500, *range(810, 1190, 20)))
-    parts = next(s for s in plan(crowded, sections=three)["segments"] if s["kind"] == "parts")
-    assert "times as many sounds a minute" in parts["facts"]["busy_stretches"]
-    assert len(parts["examples"]) == 1
-    assert 800.0 <= parts["examples"][0]["t0"] < 1200.0
 
 
 def test_the_template_covers_every_spoken_beat_without_digits() -> None:

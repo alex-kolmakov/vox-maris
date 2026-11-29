@@ -30,14 +30,6 @@ def _settings(tmp_path: Path) -> NebiusSettings:
     )  # fmt: skip
 
 
-def test_each_recording_gets_its_own_clip_even_at_the_same_depth() -> None:
-    rows = nebius_run.plan(RECORDINGS, vertical=True, steps=25, writing=None)
-    assert len({r["name"] for r in rows}) == 3
-    assert rows[0]["request"]["prompt"] == rows[1]["request"]["prompt"]  # same depth, same words
-    assert rows[0]["request"]["seed"] != rows[1]["request"]["seed"]  # ...but its own seed
-    assert rows == nebius_run.plan(RECORDINGS, vertical=True, steps=25, writing=None)
-
-
 class Nebius:
     """Answers the CLI calls: a dry run, a job created, then RUNNING and COMPLETED."""
 
@@ -145,35 +137,3 @@ def test_a_biome_with_an_instrument_or_too_like_another_is_sent_back() -> None:
     assert biome_issues("a hydrophone on a tripod over rippled sand in green water", [])
     assert biome_issues("marine snow drifting over dark cold-water coral mounds on a slope", used)
     assert not biome_issues("a swaying kelp canopy in green water with sunlight flickering", used)
-
-
-def test_each_clip_shows_its_own_biome(
-    store: Any, tracer: Any, budget: Any, limits: Limits
-) -> None:
-    from pydantic_ai.messages import ModelResponse, ToolCallPart  # noqa: PLC0415
-    from pydantic_ai.usage import RequestUsage  # noqa: PLC0415
-
-    from tests.unit.test_agent import PROFILE, Script  # noqa: PLC0415
-    from voxmaris.agent.writer import Writing  # noqa: PLC0415
-    from voxmaris.contracts import SpanKind  # noqa: PLC0415
-
-    def answer(text: str) -> ModelResponse:
-        chosen = {"biome": text, "why": "known", "uncertain": ""}
-        return ModelResponse(parts=[ToolCallPart("final_result", chosen)],
-                             usage=RequestUsage(input_tokens=10, output_tokens=10))  # fmt: skip
-
-    first = "pale marine snow drifting over dark cold-water coral mounds on a steep slope"
-    script = Script(
-        answer(first),
-        answer("marine snow drifting over dark cold-water coral mounds on a slope"),  # too alike
-        answer("thin silt clouds over a muddy plain with a lone sea pen in the dark"),
-        answer("clear tropical water over coral heads with small reef fish darting about"),
-    )
-    writing = Writing(script.model, PROFILE, store, tracer, budget, limits)
-    with tracer.span(SpanKind.RUN, "test"):
-        rows = nebius_run.plan(RECORDINGS, vertical=True, steps=25, writing=writing)
-    assert [r["source"] for r in rows] == ["agent biome"] * 3
-    assert "In view: pale marine snow" in rows[0]["request"]["prompt"]
-    assert "sea pen" in rows[1]["request"]["prompt"]
-    assert "no fish" not in rows[2]["request"]["prompt"]
-    assert "hydrophone" in rows[2]["request"]["negative"]

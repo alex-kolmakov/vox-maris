@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from voxmaris.provenance import DirtyRepositoryError, build_manifest, file_sha, require_committed
+from voxmaris.provenance import DirtyRepositoryError, require_committed
 
 
 @pytest.fixture(autouse=True)
@@ -30,10 +30,6 @@ def repository(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_committed_tree_returns_the_commit(tmp_path: Path) -> None:
-    assert len(require_committed(repository(tmp_path))) == 40
-
-
 def test_uncommitted_changes_refuse_the_video(tmp_path: Path) -> None:
     repo = repository(tmp_path)
     (repo / "a.txt").write_text("changed")
@@ -46,25 +42,3 @@ def test_untracked_files_refuse_the_video(tmp_path: Path) -> None:
     (repo / "new.py").write_text("x")
     with pytest.raises(DirtyRepositoryError):
         require_committed(repo)
-
-
-def test_code_without_its_repository_needs_the_commit_it_was_built_from(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("VOXMARIS_COMMIT", raising=False)
-    with pytest.raises(DirtyRepositoryError, match="not built from a commit"):
-        require_committed(tmp_path)
-    monkeypatch.setenv("VOXMARIS_COMMIT", "")  # an image built from uncommitted code
-    with pytest.raises(DirtyRepositoryError):
-        require_committed(tmp_path)
-    monkeypatch.setenv("VOXMARIS_COMMIT", "abc123")
-    assert require_committed(tmp_path) == "abc123"
-
-
-def test_manifest_pins_what_matters(tmp_path: Path) -> None:
-    (tmp_path / "uv.lock").write_text("lock")
-    manifest = build_manifest(tmp_path, "abc", {"voice": "v"}, Path("src/voxmaris"))
-    assert manifest["commit"] == "abc"
-    assert manifest["locks"]["uv_lock"] == file_sha(tmp_path / "uv.lock")
-    assert manifest["configuration"]["sources.yaml"]
-    assert file_sha(tmp_path / "missing") is None

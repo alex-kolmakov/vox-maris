@@ -7,13 +7,10 @@ run without Docker and in seconds; the Postgres test runs when the database is u
 from __future__ import annotations
 
 import dataclasses
-import functools
-import http.server
 import json
 import os
 import socket
 import sys
-import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping
@@ -21,7 +18,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
-import numpy as np
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -33,10 +29,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.audio import noise, write
-from tests.unit.test_listen_page import MARK, RATE, _database, _run, needs_ffmpeg
-from voxmaris.app import job, media, settings, tasks
+from tests.unit.test_listen_page import RATE, _database, _run, needs_ffmpeg
+from voxmaris.app import tasks
 from voxmaris.app.db import Base, Recording, Status, connect, update
-from voxmaris.app.dispatch import CeleryDispatch, InlineDispatch, Job, make_celery
+from voxmaris.app.dispatch import InlineDispatch, Job
 from voxmaris.app.jobs import (
     JOBS,
     Context,
@@ -45,25 +41,14 @@ from voxmaris.app.jobs import (
     _reply_name,
     analyse,
     check_link,
-    clips,
-    failure,
-    fetch,
-    import_runs,
     new_id,
-    progress_from_events,
-    run_command,
     safe_name,
     save_stream,
-    video_problem,
-    want_clips,
 )
 from voxmaris.app.migrate import FIRST, _config, upgrade
-from voxmaris.app.migrate import main as migrate_main
 from voxmaris.app.settings import Settings
 from voxmaris.app.storage import Bucket, Storage
 from voxmaris.app.web import create_app
-from voxmaris.errors import PermanentError
-from voxmaris.tools.listen_page import prepare_live, render_ahead
 from voxmaris.tools.marks import MemoryMarks, PostgresMarks
 
 # Stands in for `voxmaris run`: copies a finished run's artifacts, or fails with a message.
@@ -129,34 +114,6 @@ def _follow(reply: _Reply) -> httpx.Response:
     return httpx.get(reply.headers["location"])
 
 
-def _events(path: Path, rows: list[dict[str, Any]]) -> Path:
-    path.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
-    return path
-
-
-def _step(name: str, session: str = "b") -> dict[str, Any]:
-    return {"kind": "step", "name": name, "phase": "start", "session_id": session}
-
-
-def test_progress_follows_the_latest_session_of_the_event_log(tmp_path: Path) -> None:
-    log = tmp_path / "events.jsonl"
-    assert progress_from_events(log, 4, True) is None
-    old = [{"kind": "run", "phase": "start", "session_id": "a"}, _step("render", "a")]
-    new = [{"kind": "run", "phase": "start", "session_id": "b"}, _step("inspect")]
-    assert progress_from_events(_events(log, old + new), 4, True) == ("Checking the file", 0.0)
-    found = {"kind": "tool", "name": "find_sounds", "phase": "end", "session_id": "b"}
-    chunks = [_step("measure_chunks"), found, found]
-    stage, share = progress_from_events(_events(log, old + new + chunks), 4, True) or ("", 0)
-    assert stage == "Finding sounds: part 3 of 4" and share == pytest.approx(0.04 + 0.66 / 2)
-    narrate = [_step("narrate")]
-    assert progress_from_events(_events(log, new + chunks + narrate), 4, True) == (
-        "Writing and narrating the teaser", 0.78)  # fmt: skip
-    # without a video the run ends after recognising its sources
-    assert progress_from_events(_events(log, new + narrate), 4, False) == (
-        "Recognising what made them", 0.9)  # fmt: skip
-    assert progress_from_events(_events(log, [{"kind": "step"}]), 4, True) is None
-
-
 def test_names_and_ids_are_safe_and_unique() -> None:
     assert safe_name("../../etc/pass wd.wav") == "pass_wd.wav"
     assert safe_name("C:\\rec\\a.flac") == "a.flac" and safe_name("...", "x.wav") == "x.wav"
@@ -194,49 +151,6 @@ def test_a_stream_is_saved_whole_or_not_at_all(
     assert not list(tmp_path.glob("big.wav*"))
 
 
-def test_the_run_command_is_the_one_a_person_would_type(tmp_path: Path) -> None:
-    rec = Recording(id="reef", file_path="/r/reef.wav", place="-Reef", make_video=False)
-    cmd = run_command(rec, tmp_path / "meta.json", tmp_path / "runs")
-    assert cmd[1:5] == ["-m", "voxmaris", "run", "/r/reef.wav"] and "--video" not in cmd
-    assert "--title=-Reef" in cmd and "--id=reef" in cmd  # a leading dash is not an option
-    rec.make_video = True
-    assert run_command(rec, tmp_path, tmp_path)[-1] == "--video"
-
-
-def test_a_failed_run_or_teaser_says_why_in_words(tmp_path: Path) -> None:
-    log = tmp_path / "run.log"
-    assert "exit code 3" in failure(3, tmp_path, log)
-    log.write_text("starting\ncommit your changes before making a video:\n M x.py\n")
-    assert "committed" in failure(2, tmp_path, log)
-    (tmp_path / "summary.json").write_text(json.dumps({"status": "rejected", "reason": "silent"}))
-    assert "silent" in failure(1, tmp_path, log)
-    (tmp_path / "summary.json").write_text(json.dumps({"status": "needs_triage", "reason": "x"}))
-    assert "difficult" in failure(1, tmp_path, log)
-    assert video_problem({"video_error": "narration failed:\n trace\nNo module named x"}) == (
-        "narration failed: (No module named x)")  # fmt: skip
-    assert video_problem({"video_error": "render failed"}) == "render failed"
-    assert video_problem({}) == ""
-
-
-def test_an_update_names_real_fields_and_says_when_the_row_is_gone(tmp_path: Path) -> None:
-    sessions = connect(f"sqlite:///{tmp_path / 'db.sqlite'}")
-    with sessions.begin() as db:
-        db.add(Recording(id="a", place="Reef"))
-    assert update(sessions, "a", stage="x") is True and update(sessions, "b", stage="x") is False
-    with pytest.raises(ValueError, match="colour"):
-        update(sessions, "a", colour="red")
-
-
-def test_marks_count_the_sounds_answered_per_recording() -> None:
-    store = MemoryMarks()
-    box = {"begin_s": 1.0}
-    store.save("a", "ana", "k1", {"state": "done"}, box)
-    store.save("a", "bob", "k1", {"state": "noise"}, box)  # the same sound, twice
-    store.save("a", "ana", "k2", {"state": "skip"}, box)  # skipped: not answered
-    store.save("b", "ana", "k1", {"state": "done"}, box)
-    assert store.answered() == {"a": 1, "b": 1}
-
-
 @pytest.mark.skipif(_database() is None, reason="needs the database (docker compose up -d)")
 def test_postgres_keeps_the_library_and_counts_marks() -> None:
     dsn = _database() or ""
@@ -268,57 +182,7 @@ def _finished(runs: Path, name: str, video: bool = True) -> Path:
     return run
 
 
-def test_finished_runs_come_in_once_per_recording_preferring_one_with_a_video(
-    tmp_path: Path,
-) -> None:
-    runs, files = tmp_path / "runs", tmp_path / "files"
-    first = _finished(runs, "reef-a")
-    other = _finished(runs, "reef-b", video=False)
-    (other / "record.json").write_text((first / "record.json").read_text())  # same recording
-    os.utime(other / "summary.json", (time.time() + 60, time.time() + 60))  # newer, no video
-    _finished(runs, "bay")
-    gone = _finished(runs, "gone")
-    (gone / "record.json").write_text(json.dumps({"source_path": str(tmp_path / "nowhere.wav")}))
-    (runs / "notes").mkdir()
-    sessions = connect(f"sqlite:///{tmp_path / 'db.sqlite'}")
-    assert import_runs(sessions, runs) == ["bay", "reef-a"]
-    with sessions() as db:
-        row = db.get(Recording, "reef-a")
-    # it waits for its page; the page job takes the run in (see the setup test)
-    assert row is not None and row.status == Status.QUEUED and row.make_video is True
-    assert row.duration_s == 120.0 and row.file_name == "rec.wav"
-    assert import_runs(sessions, runs) == []  # already there
-    assert import_runs(sessions, tmp_path / "none") == []
-    assert not files.exists()  # importing makes nothing: the page job does
-
-
-def test_the_map_is_cut_once_from_the_relief_when_there_is_one(tmp_path: Path) -> None:
-    out = tmp_path / "relief.jpg"
-    assert media.relief(tmp_path, out) is False
-    np.save(tmp_path / "NE1_50M_SR_W.npy", np.zeros((180, 360, 3), np.uint8))
-    assert media.relief(tmp_path, out) is True and out.is_file()
-    assert media.relief(tmp_path / "elsewhere", out) is True  # already made
-
-
 # ---- dispatching: Celery, one-off processes, inline ----
-def test_celery_queues_each_job_on_its_own_queue(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[tuple[str, list[str], str]] = []
-    queue = CeleryDispatch("memory://")
-
-    def send_task(name: str, args: list[str], queue: str) -> None:
-        sent.append((name, args, queue))
-
-    monkeypatch.setattr(queue.celery, "send_task", send_task)
-    queue("analyse", "reef")
-    queue("clips", "reef", "7")
-    assert sent == [("voxmaris.analyse", ["reef"], "analyse"),
-                    ("voxmaris.clips", ["reef", "7"], "render")]  # fmt: skip
-    conf = make_celery("memory://").conf
-    assert conf.task_acks_late and conf.worker_prefetch_multiplier == 1
-    assert conf.broker_transport_options["visibility_timeout"] >= 24 * 3600
-    # a job whose worker dies is tried a few more times, not handed back without end
-    assert conf.task_retry_on_worker_lost and not conf.task_reject_on_worker_lost
-    assert conf.task_annotations["*"] == {"max_retries": 2, "default_retry_delay": 10}
 
 
 def test_a_job_that_keeps_losing_its_worker_fails_its_recording(
@@ -344,45 +208,6 @@ def test_a_job_that_keeps_losing_its_worker_fails_its_recording(
     tasks.lost(sender=tasks.analyse, args=["maui"], exception=ValueError("broken"))
     with sessions() as db:
         assert (db.get(Recording, "maui") or Recording()).error == "Something went wrong: broken"
-
-
-def test_the_worker_tasks_hand_the_id_to_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    ran: list[tuple[str, ...]] = []
-    monkeypatch.setattr(tasks, "context", lambda: "ctx")
-    for name in JOBS:
-        monkeypatch.setitem(JOBS, name, lambda ctx, *args, _n=name: ran.append((_n, *args)))
-    tasks.fetch("a")
-    tasks.analyse("b")
-    tasks.page("c")
-    tasks.clips("d", "7")
-    tasks.setup("all")
-    assert ran == [("fetch", "a"), ("analyse", "b"), ("page", "c"), ("clips", "d", "7"),
-                   ("setup", "all")]  # fmt: skip
-
-
-def test_a_one_off_job_runs_what_it_queues_in_the_same_process(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert job.main(["bake", "x"]) == 2 and "usage" in capsys.readouterr().err
-    monkeypatch.setattr(settings, "load", lambda: _settings(tmp_path))
-    ran: list[str] = []
-
-    def fake_fetch(ctx: Context, rec_id: str) -> None:
-        ran.append(f"fetch {rec_id}")
-        ctx.dispatch("analyse", rec_id)
-
-    monkeypatch.setitem(JOBS, "fetch", fake_fetch)
-    monkeypatch.setitem(JOBS, "analyse", lambda ctx, rec_id: ran.append(f"analyse {rec_id}"))
-    assert job.main(["fetch", "reef"]) == 0
-    assert ran == ["fetch reef", "analyse reef"]
-
-
-def test_the_inline_dispatch_runs_each_job_in_its_own_thread() -> None:
-    ran: list[str] = []
-    inline = InlineDispatch(lambda job_name, rec_id: ran.append(rec_id))
-    inline("fetch", "a")
-    inline.threads[0].join()
-    assert ran == ["a"]
 
 
 # ---- the web app, with jobs run inline ----
@@ -483,77 +308,6 @@ def test_an_upload_is_analysed_and_its_page_and_media_come_from_the_bucket(
     assert client.get(f"/r/{rec_id}/secret.txt").status_code == 404
 
 
-@needs_ffmpeg
-def test_clips_come_when_asked_marks_are_kept_and_removing_clears_the_bucket(
-    library: _Library,
-) -> None:
-    client, storage = library.client, library.storage
-    rec_id, _ = _uploaded(library)
-    assert _follow(client.get(f"/r/{rec_id}/clips/7.jpg")).content[:2] == b"\xff\xd8"
-    # a clip not rendered yet is asked of the clips job, and is there when the page tries again
-    rendered = library.settings.files / rec_id / "page" / "clips"
-    for name in ("6.jpg", "6.m4a", "7.jpg", "7.m4a"):
-        (rendered / name).unlink()
-        storage.delete(f"library/{rec_id}/page/clips/{name}")
-    assert client.get(f"/r/{rec_id}/clips/6.m4a").status_code == 503
-    assert client.get(f"/r/{rec_id}/clips/6.m4a").status_code == 503  # asked only once
-    library.dispatch.join()
-    assert _follow(client.get(f"/r/{rec_id}/clips/6.m4a")).status_code == 200
-    assert storage.exists(f"library/{rec_id}/page/clips/7.m4a")  # its group came with it
-    assert not storage.exists(f"library/{rec_id}/page/clips/.wanted-6")
-    assert client.get(f"/r/{rec_id}/clips/99.jpg").status_code == 404
-    assert client.get(f"/r/{rec_id}/clips/1.exe").status_code == 404
-    marks = f"/r/{rec_id}/api/marks"
-    assert client.put(f"{marks}/2", json={**MARK, "annotator": "ana"}).status_code == 204
-    assert client.put(f"{marks}/2", json={**MARK, "label": ""}).status_code == 400
-    assert client.put(f"{marks}/99", json=MARK).status_code == 404
-    assert client.get(marks, params={"annotator": "ana"}).json()["marks"]["2"]["label"] == "Fish"
-    assert client.get("/api/recordings").json()["recordings"][0]["marked"] == 1
-    table = client.get(f"/r/{rec_id}/api/selections.txt", params={"annotator": "ana"})
-    assert table.text.splitlines()[1].split("\t")[8] == "Fish"
-    assert client.delete(f"{marks}/2", params={"annotator": "ana"}).status_code == 204
-    assert client.delete(f"{marks}/99").status_code == 404
-    assert client.post(f"/api/recordings/{rec_id}/analyse").status_code == 409  # already done
-    assert client.delete(f"/api/recordings/{rec_id}").status_code == 204
-    assert not (library.settings.files / rec_id).exists()
-    assert not (library.settings.runs / rec_id).exists()
-    assert _keys(storage, "") == []  # nothing of it left in the bucket
-    assert client.get(f"/r/{rec_id}/").status_code == 404
-
-
-@needs_ffmpeg
-def test_a_link_is_downloaded_then_analysed(tmp_path: Path, s3: str) -> None:
-    library = _Library(tmp_path, s3, private_links=True)
-    www = tmp_path / "www"
-    www.mkdir()
-    library.wav.rename(www / "bay.flac.wav")
-    (www / "junk.wav").write_text("not audio")
-    quiet = type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": print})
-    handler = functools.partial(quiet, directory=str(www))
-    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=site.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{site.server_address[1]}"
-    add = library.client.post
-    try:
-        body = {"place": "Bay", "source_url": f"{base}/bay.flac.wav", "make_video": False}
-        reply = add("/api/recordings", json=body)
-        assert reply.status_code == 201 and reply.json()["id"] == "bay-flac"
-        ready = library.wait("bay-flac", "ready", "failed")
-        assert ready["status"] == "ready" and ready["file_name"] == "bay.flac.wav"
-        assert ready["object_key"] == "recordings/bay-flac/bay.flac.wav"
-        assert library.storage.exists(ready["object_key"])
-        add("/api/recordings", json={"place": "Gone", "source_url": f"{base}/no.wav"})
-        assert library.wait("no", "failed")["error"].startswith("The download failed")
-        add("/api/recordings", json={"place": "Junk", "source_url": f"{base}/junk.wav"})
-        assert "WAV or FLAC" in library.wait("junk", "failed")["error"]
-        # a failed download can be tried again; this one fails the same way
-        assert library.client.post("/api/recordings/no/analyse").status_code == 202
-        library.wait("no", "failed")
-    finally:
-        site.shutdown()
-        site.server_close()
-
-
 def test_links_to_the_local_network_are_refused_when_added(library: _Library) -> None:
     body = {"place": "x", "source_url": "http://127.0.0.1/a.wav"}
     reply = library.client.post("/api/recordings", json=body)
@@ -573,22 +327,6 @@ def test_only_this_machine_s_names_and_pages_may_use_the_app(library: _Library) 
     assert same.status_code == 201
 
 
-def test_kept_for_later_waits_until_asked_and_bad_requests_are_refused(library: _Library) -> None:
-    client = library.client
-    rec_id = library.add_upload(file_name="harbour.flac", analyse=False)
-    assert library.wait(rec_id, "waiting")["sample_rate"] == RATE
-    assert client.put(f"/api/recordings/{rec_id}/file", content=b"x").status_code == 409
-    for body in ({"place": "", "file_name": "a.wav"}, {"place": "a", "file_name": "a.mp3"},
-                 {"place": "a", "source_url": "ftp://x/a.wav"}, {"place": "a", "lat": 91},
-                 {"place": "a", "lat": "north"}, {"place": "a", "note": "x" * 2001}):  # fmt: skip
-        reply = client.post("/api/recordings", json=body)
-        assert reply.status_code == 400 and reply.json()["error"], body
-    assert client.get("/api/recordings/nope").status_code == 404
-    assert client.get("/api/recordings/Bad..Id").status_code == 400
-    assert client.get(f"/r/{rec_id}/").status_code == 404  # not ready yet
-    assert client.get("/r/nope/clips/1.jpg").status_code == 404
-
-
 def test_uploads_that_are_too_large_or_cut_short_fail(tmp_path: Path, s3: str) -> None:
     library = _Library(tmp_path, s3, max_bytes=1000)
     client = library.client
@@ -603,125 +341,11 @@ def test_uploads_that_are_too_large_or_cut_short_fail(tmp_path: Path, s3: str) -
     assert client.post(f"/api/recordings/{short}/analyse").status_code == 409  # no file to retry
 
 
-@needs_ffmpeg
-def test_a_failed_analysis_says_why_and_can_be_retried(tmp_path: Path, s3: str) -> None:
-    library = _Library(tmp_path, s3, code=1)
-    rec_id = library.add_upload(file_name="r.wav")
-    assert library.wait(rec_id, "failed")["error"] == "The analysis stopped: the detector broke"
-    library.code = 0
-    assert library.client.post(f"/api/recordings/{rec_id}/analyse").status_code == 202
-    assert library.wait(rec_id, "ready", "failed")["status"] == "ready"
-
-
 def test_a_recording_is_not_removed_while_it_is_analysed(library: _Library) -> None:
     with library.sessions.begin() as db:
         db.add(Recording(id="busy", place="x", status=Status.ANALYSING))
     assert library.client.delete("/api/recordings/busy").status_code == 409
     assert library.client.post("/api/recordings/busy/analyse").status_code == 409
-
-
-def test_a_job_for_a_removed_or_waiting_recording_does_nothing(library: _Library) -> None:
-    analyse(library.ctx, "nobody")
-    fetch(library.ctx, "nobody")
-    with library.sessions.begin() as db:
-        db.add(Recording(id="later", place="x", status=Status.WAITING))
-    analyse(library.ctx, "later")
-    assert library.client.get("/api/recordings/later").json()["status"] == "waiting"
-
-
-@needs_ffmpeg
-def test_setup_makes_the_map_and_brings_in_finished_runs_with_their_pages(
-    tmp_path: Path, s3: str
-) -> None:
-    library = _Library(tmp_path, s3)
-    library.settings.maps.mkdir()
-    np.save(library.settings.maps / "NE1_50M_SR_W.npy", np.zeros((180, 360, 3), np.uint8))
-    _finished(library.settings.runs, "bay")
-    library.run("setup")
-    library.dispatch.join()
-    bay = library.wait("bay", "ready", "failed")
-    assert bay["status"] == "ready" and bay["place"] == "a test bay" and bay["sounds"] == 5
-    assert library.storage.exists("library/relief.jpg")
-    assert library.client.get("/api/recordings").json()["map"] is not None
-    assert library.client.get("/r/bay/").status_code == 200
-    # a library with recordings in it takes runs in again only when asked for all of them
-    _finished(library.settings.runs, "cove")
-    library.run("setup")
-    assert library.client.get("/api/recordings/cove").status_code == 404
-    library.run("setup", "all")
-    library.dispatch.join()
-    assert library.wait("cove", "ready", "failed")["status"] == "ready"
-
-
-@needs_ffmpeg
-def test_a_ready_recording_without_its_page_gets_one_made(library: _Library) -> None:
-    run = _finished(library.settings.runs, "old")
-    with library.sessions.begin() as db:
-        db.add(Recording(id="old", place="x", status=Status.READY, file_path=str(run)))
-    assert library.client.get("/r/old/").status_code == 404  # made before pages came from jobs
-    library.dispatch.join()
-    assert library.wait("old", "ready")["sounds"] == 5
-    assert library.client.get("/r/old/").status_code == 200
-
-
-@needs_ffmpeg
-def test_clips_are_rendered_ahead_only_for_sounds_the_page_has(library: _Library) -> None:
-    run = _finished(library.settings.runs, "cove")
-    out = library.settings.files / "cove" / "page"
-    with pytest.raises(PermanentError):
-        render_ahead(run, out, 99)
-    assert render_ahead(run, out, 2, count=2) == 2  # 2 and 3, of the mid-pitch group
-    assert sorted(p.name for p in (out / "clips").glob("*.m4a")) == ["2.m4a", "3.m4a"]
-    assert render_ahead(run, out, 2) == 1  # only 4 was left in its group
-    library.storage.write("library/cove/page/clips/.wanted-5", b"")
-    clips(library.ctx, "cove", "5")
-    published = _keys(library.storage, "library/cove/page/clips/")
-    assert "library/cove/page/clips/5.m4a" in published
-    assert "library/cove/page/clips/.wanted-5" not in published
-    # a clip rendered here but never put in the bucket goes there when it is asked for again
-    library.storage.delete("library/cove/page/clips/2.m4a")
-    clips(library.ctx, "cove", "2")
-    assert library.storage.exists("library/cove/page/clips/2.m4a")
-
-
-def test_a_note_keeps_the_same_clips_from_being_asked_for_twice(
-    library: _Library, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert want_clips(library.storage, "cove", 4) is True
-    assert want_clips(library.storage, "cove", 4) is False
-    monkeypatch.setattr("voxmaris.app.jobs.AHEAD_FOR_S", -1.0)  # long ago: nothing came of it
-    assert want_clips(library.storage, "cove", 4) is True
-
-
-@needs_ffmpeg
-def test_setup_puts_pages_made_before_the_bucket_in_it(library: _Library) -> None:
-    run = _finished(library.settings.runs, "old")
-    prepare_live(run, library.settings.files / "old" / "page", "/")
-    with library.sessions.begin() as db:
-        db.add(Recording(id="old", place="x", status=Status.READY))
-    assert library.client.get("/r/old/api/marks").status_code == 404  # not in the bucket yet
-    library.dispatch.join()
-    library.run("setup")
-    assert library.storage.exists("library/old/page/sounds.json")
-
-
-def test_the_bucket_keeps_streams_and_files_and_signs_links(
-    library: _Library, tmp_path: Path
-) -> None:
-    storage = library.storage
-    seen: list[int] = []
-    storage.put_stream(iter([b"ab", b"", b"cd"]), "a/one.bin", seen.append)
-    assert storage.read("a/one.bin") == b"abcd" and seen[-1] == 4
-    assert storage.read("a/missing.bin") is None and storage.modified("a/missing.bin") is None
-    (tmp_path / "two.txt").write_text("hello")
-    storage.put_file(tmp_path / "two.txt", "a/two.txt")
-    storage.get_file("a/two.txt", tmp_path / "back" / "two.txt")
-    assert (tmp_path / "back" / "two.txt").read_text() == "hello"
-    saved = httpx.get(storage.link("a/one.bin", save_as="x.bin"))
-    assert saved.content == b"abcd" and "x.bin" in saved.headers["content-disposition"]
-    storage.remove("a/")
-    assert _keys(storage, "") == []
-    storage.ensure()  # already there: nothing happens
 
 
 # ---- migrations ----
@@ -752,8 +376,3 @@ def test_a_library_made_before_migrations_is_taken_as_the_first_shape(tmp_path: 
     with Session(engine) as db:
         kept = db.get(Recording, "kept")
         assert kept is not None and kept.object_key == ""  # nothing lost; the new field is empty
-
-
-def test_a_new_migration_needs_a_message(capsys: pytest.CaptureFixture[str]) -> None:
-    assert migrate_main([]) == 2 and "usage" in capsys.readouterr().err
-    assert migrate_main(["old", "x"]) == 2

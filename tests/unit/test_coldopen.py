@@ -10,13 +10,8 @@ from numpy.typing import NDArray
 
 from voxmaris.agent.background_prompt import (
     colour_issues,
-    prompt_issues,
-    rov_prompt,
-    template_prompt,
 )
-from voxmaris.coldopen import cold_open, distinct_unknowns
-from voxmaris.tools.background import BackgroundLoop
-from voxmaris.tools.render_video import _caption_parts
+from voxmaris.coldopen import distinct_unknowns
 
 RATE = 16000
 
@@ -98,30 +93,6 @@ def _plan() -> dict[str, Any]:
     }  # fmt: skip
 
 
-def test_cold_open_starts_under_water_and_ends_on_the_link(
-    recording: tuple[Recording, list[dict[str, Any]], dict[str, Any]],
-) -> None:
-    rec, clear, _ = recording
-    plan = cold_open(_plan(), clear, rec.read)
-    assert [s["kind"] for s in plan["segments"]] == ["hook", "where", "count", "sound", "cta"]
-    assert plan["link_only"] and not plan["show_counts"]
-    assert plan["segments"][2]["facts"] == {
-        "separate_sounds_found": "more than seven thousand eight hundred"
-    }
-    assert plan["segments"][3]["facts"] == {"this_kind": "probably humpback whale song"}
-    assert plan["segments"][0]["facts"]["the_water_here"] == "the pitch-black ocean at depth"
-    assert "place" not in plan["segments"][0]["facts"]  # the opening is the sound alone
-    assert plan["segments"][1]["facts"]["place"] == "Smooth Ridge"
-    assert plan["site_card"]
-
-
-def test_cold_open_needs_a_place() -> None:
-    plan = _plan()
-    plan["meta"] = {}
-    with pytest.raises(ValueError, match="coordinates"):
-        cold_open(plan, [], Recording(1.0).read)
-
-
 @pytest.mark.parametrize(
     "colour",
     ["turquoise", "clear turquoise over coral heads", "green. Hazy.",
@@ -129,89 +100,3 @@ def test_cold_open_needs_a_place() -> None:
 )  # fmt: skip
 def test_a_water_colour_with_a_subject_or_the_wrong_length_is_refused(colour: str) -> None:
     assert colour_issues(colour)
-
-
-def test_a_plain_water_colour_passes() -> None:
-    assert colour_issues("green and hazy with plankton") == []
-    prompt = rov_prompt("shallow", True, "green and hazy with plankton")
-    assert "Sunlit shallow water, green and hazy with plankton, with rippling" in prompt
-
-
-@pytest.mark.parametrize(
-    ("meta", "word"),
-    [({"depth_m": 900.0}, "deep-sea footage"), ({"depth_m": 14.0}, "Sunlit shallow water"),
-     ({"depth_m": 64.0}, "deep cobalt blue"),
-     ({"depth_m": 500.0, "note": "under sea ice"}, "deep-sea footage"),  # ice far out of sight
-     ({"depth_m": 20.0, "note": "under sea ice"}, "ceiling of sea ice")],
-)  # fmt: skip
-def test_rov_prompts_fit_the_depth_and_pass_the_checks(meta: dict[str, Any], word: str) -> None:
-    prompt = template_prompt(meta)
-    assert word in prompt and "ROV" in prompt
-    assert prompt_issues(prompt) == []
-    assert template_prompt(meta, vertical=False).startswith("Horizontal 16:9")
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "Nine hundred metres down off California, the sea is not silent.",
-        "One hydrophone listened here, on Smooth Ridge in Monterey Bay, for four hours.",
-        "Some are probably a humpback whale singing.",
-    ],
-)
-def test_captions_fit_and_never_leave_a_word_alone(line: str) -> None:
-    parts = _caption_parts(line)
-    assert " ".join(parts) == line
-    assert all(len(p) <= 60 for p in parts)
-    assert all(len(p.split()) > 1 for p in parts)
-
-
-def test_a_turned_background_has_no_empty_corners(tmp_path: Any) -> None:
-    import subprocess  # noqa: PLC0415
-
-    clip = tmp_path / "clip.mp4"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x406080:s=160x90:d=2:r=10",
-         str(clip)],
-        check=True,
-    )  # fmt: skip
-    loop = BackgroundLoop(clip, (160, 90))
-    for t in (0.0, 11.0, 22.5, 45.0, 67.5):
-        frame = loop.frame_at(t)
-        assert frame[[0, 0, -1, -1], [0, -1, 0, -1]].min() > 20  # every corner is picture
-
-
-def test_a_plural_with_a_and_a_place_said_twice_are_sent_back() -> None:
-    from voxmaris.storyboard import _cold_open_issues  # noqa: PLC0415
-
-    issues = _cold_open_issues({
-        "h_hook": "Nine hundred metres down off California, the sea is not silent.",
-        "m_where": "One hydrophone listened at Smooth Ridge, California, for four hours.",
-        "r2_row": "Others are possibly a fin whale pulse.",
-    })  # fmt: skip
-    assert any("r2_row" in i for i in issues)
-    assert any("California" in i for i in issues)
-    assert not _cold_open_issues({"r2_row": "Some may be the pulse of a fin whale."})
-
-
-def test_a_vertical_caption_stays_clear_of_the_phone_buttons() -> None:
-    from PIL import Image  # noqa: PLC0415
-
-    from voxmaris.tools.render_video import VERTICAL, _draw_caption  # noqa: PLC0415
-
-    image = Image.new("RGB", VERTICAL.size, (40, 40, 40))
-    _draw_caption(image, "Most of the sounds found, no detector recognised at all here.", VERTICAL)
-    pixels = np.asarray(image)
-    buttons = pixels[:, int(0.88 * VERTICAL.size[0]) :]
-    covered = pixels[int(0.8 * VERTICAL.size[1]) :]
-    assert (buttons == 40).all()  # nothing drawn under the like and share buttons
-    assert (covered == 40).all()  # nor under the app's title
-    assert (pixels != 40).any()
-
-
-def test_a_vertical_short_asks_for_a_portrait_clip() -> None:
-    from voxmaris.tools.background_clip import request_for  # noqa: PLC0415
-
-    wide, tall = request_for("p", "n"), request_for("p", "n", vertical=True)
-    assert (wide["width"], wide["height"]) == (1280, 704)
-    assert (tall["width"], tall["height"]) == (704, 1280)

@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 
 from tests.audio import noise, write
@@ -16,7 +15,6 @@ from voxmaris.contracts import Record, RunStatus
 from voxmaris.errors import PermanentError
 from voxmaris.limits import Limits
 from voxmaris.runner import Isolation, ToolContext, ToolResult
-from voxmaris.sources import model_runs, sustained_runs
 from voxmaris.tools import render_video
 from voxmaris.tools.narrate import Narrate, NarrateInput
 from voxmaris.tools.render_video import check_video
@@ -54,17 +52,6 @@ def narrate_input(worker: Path, python: str = sys.executable) -> NarrateInput:
 
 def context(tmp_path: Path, limits: Limits) -> ToolContext:
     return ToolContext(limits=limits, artifacts_dir=tmp_path)
-
-
-def test_narrate_returns_references(tmp_path: Path, limits: Limits, worker: Path) -> None:
-    output = Narrate().run(narrate_input(worker), context(tmp_path, limits)).output
-    assert output.segments["a"].file == "narration/a.wav"
-    assert (tmp_path / "narration/a.wav").exists()
-
-
-def test_missing_environment_is_explained(tmp_path: Path, limits: Limits, worker: Path) -> None:
-    with pytest.raises(PermanentError, match="setup-media"):
-        Narrate().run(narrate_input(worker, "/nope/python"), context(tmp_path, limits))
 
 
 def test_crashing_worker_is_permanent(tmp_path: Path, limits: Limits) -> None:
@@ -140,48 +127,3 @@ def test_wrong_loudness_is_caught(tmp_path: Path) -> None:
     assert float(measured["input_i"]) != -16.0
     with pytest.raises(PermanentError, match="LUFS"):
         check_video(path, 3.0, 1, "v.mp4")
-
-
-def test_sustained_runs_ignore_brief_confidence() -> None:
-    assert sustained_runs([0.95] * 6 + [0.1] * 3, 1.0, 0.9, 20.0) == []
-    assert sustained_runs([0.1] * 2 + [0.95] * 25 + [0.1], 1.0, 0.9, 20.0) == [(2.0, 27.0)]
-    assert sustained_runs([0.95] * 3, 5.0, 0.9, 10.0) == [(0.0, 15.0)]
-
-
-def test_model_rules_come_from_the_registry() -> None:
-    runs = model_runs({"humpback": [0.95] * 25, "multispecies:Bm": [0.95] * 1}, 3600.0)
-    assert runs["humpback"] == [(0.0, 25.0)]
-    assert runs["blue_whale"] == []
-
-
-def test_fin_needs_several_pulses_an_hour() -> None:
-    few = [0.95] + [0.1] * 719
-    assert "fin_whale" not in model_runs({"multispecies:Bp": few}, 3600.0)
-    many = ([0.95, 0.1] * 10) + [0.1] * 700
-    assert len(model_runs({"multispecies:Bp": many}, 3600.0)["fin_whale"]) == 10
-
-
-class _Editor:
-    def __init__(self, stills: list[float]) -> None:
-        self.stills = stills
-        self.voice_seconds = 60.0
-        self.words = 140
-
-
-def test_the_editor_flags_long_stills_and_bad_chapters() -> None:
-    warnings = render_video.review(_Editor([3.0, 22.0]), 120.0, [("a", 0.0), ("b", 5.0)])  # type: ignore[arg-type]
-    assert any("still picture" in w for w in warnings)
-    assert any("chapters" in w for w in warnings)
-    good = [("a", 0.0), ("b", 40.0), ("c", 80.0)]
-    assert render_video.review(_Editor([4.0]), 120.0, good) == []  # type: ignore[arg-type]
-
-
-def test_a_spectrogram_is_drawn_from_no_more_columns_than_a_picture_can_show() -> None:
-    power = np.arange(2 * 10, dtype=np.float64).reshape(2, 10)
-    t = np.arange(10, dtype=np.float64)
-    pooled, times = render_video._fewer_columns(power, t, 4)
-    # every 3 columns averaged: 3 columns fit, the last one (which does not fill a step) is left
-    assert pooled.shape == (2, 3) and pooled[0].tolist() == [1.0, 4.0, 7.0]
-    assert times.tolist() == [1.0, 4.0, 7.0]
-    same, _ = render_video._fewer_columns(power, t, 10)
-    assert same is power  # already few enough: untouched

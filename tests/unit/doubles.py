@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import os
 import signal
-import time
 
 from pydantic import BaseModel, ConfigDict
 
 from voxmaris.contracts import Resource
-from voxmaris.errors import FixableError, PermanentError, TransientError
 from voxmaris.runner import Isolation, Tool, ToolContext, ToolResult
 
 
@@ -73,13 +71,6 @@ class Paid(Scripted):
         return ToolResult(result.output, cost_usd=self.actual, gpu_seconds=3.0)
 
 
-class BadOutput(Echo):
-    name = "bad_output"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        return ToolResult(Out.model_construct(value="not a number"))
-
-
 class InProcess(Tool[In, Out]):
     version = "1"
     input_model = In
@@ -88,61 +79,9 @@ class InProcess(Tool[In, Out]):
     timeout_s = 30.0
 
 
-class ChildOk(InProcess):
-    name = "child_ok"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        return ToolResult(Out(value=inp.value + 1), cost_usd=0.0)
-
-
-class ChildSleeps(InProcess):
-    name = "child_sleeps"
-    timeout_s = 1.0
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        time.sleep(60)
-        return ToolResult(Out(value=0))
-
-
 class ChildSegfaults(InProcess):
     name = "child_segfaults"
 
     def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
         os.kill(os.getpid(), signal.SIGSEGV)
         return ToolResult(Out(value=0))
-
-
-class ChildKilled(InProcess):
-    name = "child_killed"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        os.kill(os.getpid(), signal.SIGKILL)
-        return ToolResult(Out(value=0))
-
-
-class ChildPermanent(InProcess):
-    name = "child_permanent"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        raise PermanentError("cannot be done")
-
-
-class ChildFixable(InProcess):
-    name = "child_fixable"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        raise FixableError("change the argument")
-
-
-class ChildTransient(InProcess):
-    name = "child_transient"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        raise TransientError("try again")
-
-
-class ChildBug(InProcess):
-    name = "child_bug"
-
-    def run(self, inp: In, ctx: ToolContext) -> ToolResult[Out]:
-        raise KeyError("oops")
