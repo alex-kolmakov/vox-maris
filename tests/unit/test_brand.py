@@ -38,3 +38,14 @@ def test_magma_runs_from_black_to_cream() -> None:
     assert brand.magma(0.0) == (0, 0, 4)
     assert brand.magma(1.0) == brand.rgb("#fcfdbf")
     assert brand.hex_colour(brand.magma(0.5)) == "#b5367a"
+
+
+def test_the_logo_command_writes_the_files(tmp_path: Path, monkeypatch: object) -> None:
+    import runpy  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    folder = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["brand", str(folder)])  # type: ignore[attr-defined]
+    runpy.run_module("voxmaris.brand", run_name="__main__")
+    assert (folder / "logo.svg").is_file() and (folder / "logo-512.png").is_file()
+    assert brand.magma(2.0) == brand.magma(1.0)  # louder than loudest is still the top colour
