@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -143,6 +144,14 @@ def _find(data: Any, keys: tuple[str, ...]) -> Any:
     return None
 
 
+def _job_id(data: Any) -> str:
+    """The job's own id ("aijob-..."): the reply also carries an operation id ("opvmapp-...")."""
+    found = re.search(r'"(aijob-[a-z0-9]+)"', json.dumps(data))
+    if not found:
+        raise RuntimeError("Nebius did not return a job id; check `nebius ai job list`")
+    return found.group(1)
+
+
 def check(run_id: str, folder: Path, repo: Path, settings: NebiusSettings) -> str:
     """Nebius validates the job and starts nothing."""
     out = _nebius([*_job_args(run_id, folder, repo, settings), "--dry-run"])
@@ -156,8 +165,7 @@ def submit(run_id: str, folder: Path, repo: Path, settings: NebiusSettings) -> s
     if job_file.is_file():
         return str(json.loads(job_file.read_text())["id"])
     out = _nebius([*_job_args(run_id, folder, repo, settings), "--async", "--format", "json"])
-    data = json.loads(out)
-    job_id = str(_find(data, ("id",)))
+    job_id = _job_id(json.loads(out))
     job_file.write_text(json.dumps({"id": job_id, "submitted_at": time.time()}, indent=1))
     return job_id
 

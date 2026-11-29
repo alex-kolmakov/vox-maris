@@ -50,7 +50,7 @@ class Nebius:
         if "--dry-run" in args:
             return "ok"
         if args[3] == "create":
-            return json.dumps({"metadata": {"id": "aijob-1"}})
+            return json.dumps({"id": "opvmapp-1", "resource_id": "aijob-1"})
         return json.dumps({"metadata": {"id": "aijob-1"}, "status": {"state": self.states.pop(0)}})
 
 
