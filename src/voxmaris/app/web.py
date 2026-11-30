@@ -56,7 +56,7 @@ from voxmaris.app.jobs import (
 )
 from voxmaris.app.settings import Settings
 from voxmaris.app.storage import Storage
-from voxmaris.tools.listen_page import SOUNDS, read_sounds
+from voxmaris.tools.listen_page import SOUNDS, read_sounds, shared_page
 from voxmaris.tools.marks import MarkStore, annotator_name, clean_mark, selection_table
 
 PAGE_FILES = {"index.html", "data.js", "game.js"}  # small: read from the bucket and served here
@@ -373,6 +373,22 @@ def to_page(rec_id: RecId) -> RedirectResponse:
 @page.get("/")
 def page_index(rec_id: RecId, app: App, _: Page) -> Response:
     return _from_bucket(app, rec_id, "index.html")
+
+
+@page.get("/s/{sound}")
+def shared(rec_id: RecId, sound: int, request: Request, app: App, sounds: Page) -> Response:
+    """One sound's own link: the page opened on it, to ask someone what it is. Its picture is
+    asked for now, so it is there for the link preview and the person opening it."""
+    _sound(sounds, sound)
+    if not app.storage.exists(f"{page_prefix(rec_id)}clips/{sound}.jpg") and want_clips(
+        app.storage, rec_id, sound
+    ):
+        app.dispatch("clips", rec_id, str(sound))
+    data = app.storage.read(page_prefix(rec_id) + "index.html")
+    if data is None:
+        raise HTTPException(404, "not found")
+    base = f"{str(request.base_url).rstrip('/')}/r/{rec_id}/"
+    return HTMLResponse(shared_page(data.decode(), sound, base))
 
 
 @page.get("/clips/{sound}.{kind}", response_model=None)

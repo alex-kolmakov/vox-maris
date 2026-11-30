@@ -301,6 +301,13 @@ def test_an_upload_is_analysed_and_its_page_and_media_come_from_the_bucket(
     # each sound can be found in the original: the page knows the file it came from
     data = client.get(f"/r/{rec_id}/data.js").text
     assert '"originals": [{"name": "Reef_1.wav"' in data
+    # each sound has its own link, to ask someone what it is
+    shared = client.get(f"/r/{rec_id}/s/3")
+    assert (
+        shared.status_code == 200 and f'<base href="http://testserver/r/{rec_id}/">' in shared.text
+    )
+    assert f'content="http://testserver/r/{rec_id}/clips/3.jpg"' in shared.text
+    assert client.get(f"/r/{rec_id}/s/999").status_code == 404
     meta = json.loads((library.settings.files / rec_id / "meta.json").read_text())
     assert meta["place"] == "Palancar reef" and meta["lat"] == 20.3
     # the recording, its page and the run's records are in the bucket

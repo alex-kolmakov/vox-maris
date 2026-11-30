@@ -66,6 +66,7 @@ PAGE = "index.html"
 SOUNDS = "sounds.json"  # beside the page: what each sound's mark is stored against
 DEFAULT_DSN = "postgresql://voxmaris:voxmaris@127.0.0.1:5433/voxmaris"  # pragma: allowlist secret
 _CLIP = re.compile(r"^/clips/(\d+)\.(jpg|m4a)$")
+SHARED = re.compile(r"^/s/(\d+)/?$")  # one sound's own link, beside the page
 _PITCH = {
     "low": ("Low calls and rumbles", "Short bursts, low pitch"),
     "mid": ("Mid-pitch calls", "Short bursts, mid pitch"),
@@ -313,6 +314,23 @@ def _write_page(
     (out_dir / PAGE).write_text(page)
 
 
+def shared_page(page: str, sound: int, base: str) -> str:
+    """The listening page opened on one sound, for its own link: the page's files are read from
+    `base` (its folder), and a link preview shows the sound's spectrogram and asks about it."""
+    found = re.search(r"<title>(.*?): listen</title>", page)
+    place = found.group(1) if found else "a hydrophone recording"
+    base = html.escape(base, quote=True)
+    tags = (
+        f'<base href="{base}">'
+        f'<meta property="og:title" content="What do you think this sound is?">'
+        f'<meta property="og:description" content="Recorded under water: {place}. '
+        'Listen, and say what you hear.">'
+        f'<meta property="og:image" content="{base}clips/{sound}.jpg">'
+        '<meta name="twitter:card" content="summary_large_image">'
+    )
+    return page.replace("<head>", "<head>" + tags, 1)
+
+
 def _video_block(run_dir: Path) -> str:
     """The teaser beside the recording's name, with a button to save it."""
     name = html.escape(f"{run_dir.name}-teaser.mp4")
@@ -429,6 +447,15 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self._api("GET"):
+            return
+        shared = SHARED.match(self.path.split("?")[0])
+        if shared:
+            page = (Path(self.directory) / PAGE).read_text()
+            self._reply(
+                200,
+                shared_page(page, int(shared.group(1)), "/").encode(),
+                "text/html; charset=utf-8",
+            )
             return
         found = _CLIP.match(self.path.split("?")[0])
         if found:

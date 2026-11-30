@@ -107,6 +107,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .note{flex:1;min-height:44px;padding:8px 12px;border:1px solid var(--warm);border-radius:8px;background:var(--bg)}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .acts .btn{font-weight:500;color:var(--ink2)}
+.acts .share{margin-left:auto}
+.shared{margin:8px 0 24px;padding:16px;border:1px solid var(--accent);border-radius:16px;background:var(--accent-soft)}
+.shared h2{font:600 24px/1.2 var(--serif);margin-bottom:4px}.shared>p{color:var(--ink2);font-size:14px;margin-bottom:12px}
+.shared .answer{margin:12px 0 0;font-size:15px;color:var(--ink)}.shared .answer b{color:var(--ok)}
 details.more{margin-top:14px;font-size:14px}
 details.more summary{cursor:pointer;color:var(--ink2);font-size:13px}
 details.more[open] summary{margin-bottom:8px}
@@ -154,6 +158,12 @@ dialog img{width:100%;border-radius:8px;display:block}
   </div>
  </details>
 </header>
+
+<section class="shared" id="shared" hidden aria-labelledby="sharedTitle">
+ <h2 id="sharedTitle">What do you think this sound is?</h2>
+ <p>Someone shared this sound with you. Play it, then tap what you think made it. The whole recording is below.</p>
+ <div id="sharedCard"></div><p class="answer" id="sharedAnswer" hidden></p>
+</section>
 
 <section class="hero">
  <div>
@@ -266,7 +276,7 @@ async function flush() {
 function send(id, mark, record = true) {
   if (record) history.push({ id, prev: marks[id] });
   if (mark) marks[id] = mark; else delete marks[id];
-  render();
+  render(); showSharedAnswer();
   if (!db) { saveLocal(); return; }
   unsaved.set(id, mark);
   flush();
@@ -286,7 +296,7 @@ async function load() {
   });
   sections.forEach((s) => { Object.values(s.cards).forEach((c) => c.el.remove()); s.cards = {}; });
   activeId = null;
-  render();
+  render(); showShared();
   const first = order.findIndex((ids) => deck(ids, marks).length);
   showGroup(deck(order[activeGroup], marks).length ? activeGroup : first < 0 ? 0 : first);
 }
@@ -343,7 +353,7 @@ function originLine(s) {
 function locateRow(s) { const w = locate(DATA.originals, s[2]); return w ? [w.file, w.offset.toFixed(3), w.at ? w.at.toISOString() : ""] : ["", "", ""]; }
 
 function stopPlaying() { if (playing) { playing.pause(); playing = null; } }
-function makeCard(id) {
+function makeCard(id, alone = false) {
   const s = info[id], st = { label: "", sure: lastSure, flag: "" };
   const audio = clip(el("audio", { preload: "none" }), `clips/${id}.m4a`, () => fail());
   const playBtn = el("button", { className: "play", type: "button", innerHTML: ICON_PLAY, title: "Play or pause (Space)" });
@@ -395,6 +405,8 @@ function makeCard(id) {
     el("label", { className: "opt" }, el("span", { textContent: "The dashed box around the sound" }), flagRow));
   const skip = el("button", { className: "btn small", type: "button", textContent: "Not sure, skip" });
   const noise = el("button", { className: "btn small", type: "button", textContent: "Just noise", title: "Nothing in the box but noise: it is not counted." });
+  const share = el("button", { className: "btn small ghost share", type: "button", textContent: "Share", title: "A link to this sound, to ask someone what it is" });
+  share.onclick = () => shareSound(id);
   function sync() {
     chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", b.dataset.v === st.label));
     sureRow.sync(); flagRow.sync();
@@ -425,11 +437,48 @@ function makeCard(id) {
   const card = el("article", { className: "card" },
     el("div", { className: "see" }, shot, el("div", { className: "player" }, playBtn, track, time), meta, origin,
       s.fhi < DATA.low_hz ? el("div", { className: "slow", textContent: `Played ${DATA.speed_up} times faster so you can hear it.` }) : "", audio, bad),
-    el("div", { className: "say" }, el("h3", { className: "q", textContent: "What is it?" }), chips, other, el("div", { className: "acts" }, skip, noise), more));
-  card.addEventListener("pointerdown", () => { if (activeId !== id) setActive(id, false); });
-  card.addEventListener("focusin", () => { if (activeId !== id) setActive(id, false); });
+    el("div", { className: "say" }, el("h3", { className: "q", textContent: "What is it?" }), chips, other, el("div", { className: "acts" }, skip, noise, share), more));
+  if (!alone) {
+    card.addEventListener("pointerdown", () => { if (activeId !== id) setActive(id, false); });
+    card.addEventListener("focusin", () => { if (activeId !== id) setActive(id, false); });
+  }
   api.el = card; sync();
   return api;
+}
+
+// One sound's own link: /r/<recording>/s/<number> (or #s<number>), to ask someone what it is.
+const sharedId = (() => { const m = location.pathname.match(/\/s\/(\d+)\/?$/) || location.hash.match(/^#s(\d+)$/); return m && info[+m[1]] ? +m[1] : null; })();
+let sharedCard = null;
+function showShared() {
+  if (sharedId == null) return;
+  if (sharedCard) sharedCard.el.remove();
+  sharedCard = makeCard(sharedId, true);
+  $("sharedCard").replaceChildren(sharedCard.el);
+  $("shared").hidden = false;
+  showSharedAnswer();
+}
+function showSharedAnswer() {
+  if (sharedId == null) return;
+  const m = marks[sharedId], s = state(m), box = $("sharedAnswer");
+  box.hidden = s === "open";
+  if (s !== "open") box.replaceChildren("Thank you. You said: ", el("b", { textContent: SAYS[s](m) }), ". Tap another answer to change it.");
+}
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const area = el("textarea", { value: text }); area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.append(area); area.select();
+  const ok = document.execCommand("copy"); area.remove();
+  return ok ? Promise.resolve() : Promise.reject(new Error("copy refused"));
+}
+async function shareSound(id) {
+  const url = new URL(`s/${id}`, document.baseURI).href;
+  const text = `What do you think this sound is? Recorded under water: ${document.querySelector("h1").textContent}.`;
+  if (navigator.share && matchMedia("(hover: none)").matches) {
+    try { await navigator.share({ title: "A sound from under water", text, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  try { await copyText(url); pop("Link copied: send it to anyone to ask what it is"); }
+  catch (e) { prompt("Copy this link to share the sound", url); }
 }
 
 function done(label) {
