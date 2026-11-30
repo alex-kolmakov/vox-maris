@@ -61,6 +61,9 @@ THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
     },
 }  # fmt: skip
 
+BAND_ROWS = 600  # the map is recoloured this many rows at a time...
+BAND_PAD = 8  # ...with this many more above and below, so the softened coast has no seams
+
 Image.MAX_IMAGE_PIXELS = None  # the pinned map is 10800 x 5400
 
 
@@ -100,20 +103,29 @@ def world() -> NDArray[np.uint8]:
 @lru_cache(maxsize=2)
 def themed_world(theme: str) -> NDArray[np.uint8]:
     """The pinned map in one of the project's looks: its water and land recoloured from the
-    theme's palette, keeping the map's own relief shading as light and dark."""
+    theme's palette, keeping the map's own relief shading as light and dark. Worked out a band
+    of rows at a time: the whole map at once in floating point takes gigabytes."""
     if theme not in THEMES:
         return world()
     colours = {k: np.array(v, np.float32) for k, v in THEMES[theme].items()}
-    image = world().astype(np.float32)
-    red, blue = image[..., 0], image[..., 2]
-    # how much each pixel is water, soft at the coast so a close view has no jagged edge
-    water = ndimage.gaussian_filter(np.clip((blue - red - 4.0) / 24.0, 0.0, 1.0), 1.2)[..., None]
-    shade = image.mean(axis=2)
-    lo, hi = np.percentile(shade, [2, 98])
-    shade = np.clip((shade - lo) / max(hi - lo, 1.0), 0.0, 1.0)[..., None]
-    ocean = colours["water_lo"] + (colours["water_hi"] - colours["water_lo"]) * shade**1.5
-    land = colours["land_lo"] + (colours["land_hi"] - colours["land_lo"]) * shade
-    out: NDArray[np.uint8] = np.clip(ocean * water + land * (1.0 - water), 0, 255).astype(np.uint8)
+    image = world()
+    height = image.shape[0]
+    sample = image[::7, ::7].mean(axis=2)  # the relief's spread, from every 7th pixel
+    lo, hi = (float(v) for v in np.percentile(sample, [2, 98]))
+    out = np.empty_like(image)
+    pad = BAND_PAD
+    for top in range(0, height, BAND_ROWS):
+        start, stop = max(0, top - pad), min(height, top + BAND_ROWS + pad)
+        band = image[start:stop].astype(np.float32)
+        red, blue = band[..., 0], band[..., 2]
+        # how much each pixel is water, soft at the coast so a close view has no jagged edge
+        water = ndimage.gaussian_filter(np.clip((blue - red - 4.0) / 24.0, 0.0, 1.0), 1.2)
+        shade = np.clip((band.mean(axis=2) - lo) / max(hi - lo, 1.0), 0.0, 1.0)[..., None]
+        ocean = colours["water_lo"] + (colours["water_hi"] - colours["water_lo"]) * shade**1.5
+        land = colours["land_lo"] + (colours["land_hi"] - colours["land_lo"]) * shade
+        mixed = ocean * water[..., None] + land * (1.0 - water[..., None])
+        keep = slice(top - start, top - start + min(BAND_ROWS, height - top))
+        out[top : top + BAND_ROWS] = np.clip(mixed[keep], 0, 255).astype(np.uint8)
     return out
 
 

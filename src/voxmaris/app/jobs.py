@@ -406,6 +406,11 @@ def page(ctx: Context, rec_id: str) -> None:
 
 
 TEASER_STAGE = "Making the vertical teaser"
+KILLED = (-9, 137)  # what a process killed by the system (for memory, most often) exits with
+OUT_OF_MEMORY = (
+    "The teaser was stopped by the system, most likely for running out of memory: give Docker "
+    "more memory (Docker Desktop, Settings, Resources), then ask for the teaser again."
+)
 TEASER_RUN = "{}-teaser"  # the teaser's own run folder, beside the recording's
 LANDSCAPE = "video-landscape.mp4"  # the analysis's own video, kept when the teaser replaces it
 NO_BACKGROUND = (
@@ -450,13 +455,15 @@ def teaser(
     folder.mkdir(parents=True, exist_ok=True)
     log = folder / "teaser.log"
     with log.open("wb") as out:
-        subprocess.run(  # noqa: S603  (a list of arguments, no shell)
+        done = subprocess.run(  # noqa: S603  (a list of arguments, no shell)
             command(rec, clip, ctx.settings), stdout=out, stderr=subprocess.STDOUT, check=False
         )
     made = ctx.settings.runs / TEASER_RUN.format(rec_id) / "artifacts" / "video.mp4"
     if not made.is_file():
         tail = [ln for ln in log.read_text(errors="replace").splitlines() if ln.strip()][-1:]
         why = "The teaser could not be made" + (f": {tail[0][:300]}" if tail else ".")
+        if done.returncode in KILLED:
+            why = OUT_OF_MEMORY
         update(ctx.sessions, rec_id, stage="", progress=1.0, video_error=why)
         return
     video = run_dir / "artifacts" / "video.mp4"
