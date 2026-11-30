@@ -19,6 +19,8 @@ from typing import Any, Protocol
 import psycopg
 from psycopg.rows import dict_row
 
+from voxmaris import originals
+
 STATES = ("done", "skip", "noise")  # identified, come back to it, not a sound
 CERTAINTIES = ("", "sure", "probable", "guess")
 FLAGS = ("", "cuts", "several")  # the box cuts the sound short, or holds more than one
@@ -169,12 +171,18 @@ class PostgresMarks:
         return {r["run"]: int(r["n"]) for r in rows}
 
 
-def selection_table(rows: list[dict[str, Any]]) -> str:
-    """The marks as a Raven-style selection table: tab separated, one selection per line."""
+def selection_table(
+    rows: list[dict[str, Any]], found_in: list[dict[str, Any]] | None = None
+) -> str:
+    """The marks as a Raven-style selection table: tab separated, one selection per line. With
+    the recording's original files, each selection also says which file it begins in, where in
+    that file, and the clock time (UTC), so it can be checked against the originals."""
     head = [
         "Selection", "View", "Channel", "Begin Time (s)", "End Time (s)", "Low Freq (Hz)",
         "High Freq (Hz)", "Center Freq (Hz)", "Annotation", "Certainty", "Box", "Comments",
     ]  # fmt: skip
+    if found_in:
+        head += ["Begin File", "File Offset (s)", "Begin Date", "Begin Clock Time", "Begin Path"]
     lines = ["\t".join(head)]
     for number, row in enumerate(rows, start=1):
         what = (
@@ -187,5 +195,13 @@ def selection_table(rows: list[dict[str, Any]]) -> str:
                  f"{row['low_hz']:.1f}", f"{row['high_hz']:.1f}", centre, what, row["certainty"],
                  {"cuts": "cuts the sound", "several": "several sounds"}.get(row["flag"], ""),
                  re.sub(r"\s+", " ", row["note"])]  # fmt: skip
+        where = originals.locate(found_in, row["begin_s"]) if found_in else None
+        if found_in:
+            at = where["at"] if where else ""
+            cells += [where["file"], f"{where['offset_s']:.3f}"] if where else ["", ""]
+            cells += (
+                [at[:10], at[11:19] + (at[19:23] if at[19:20] == "." else "")] if at else ["", ""]
+            )
+            cells += [where["url"] if where else ""]
         lines.append("\t".join(str(c) for c in cells))
     return "\n".join(lines) + "\n"

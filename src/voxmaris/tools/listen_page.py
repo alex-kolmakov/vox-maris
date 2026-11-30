@@ -45,6 +45,7 @@ import soundfile as sf
 from matplotlib.patches import Rectangle
 from PIL import Image
 
+from voxmaris import originals
 from voxmaris.errors import PermanentError
 from voxmaris.tools import render_video
 from voxmaris.tools.marks import (
@@ -257,9 +258,20 @@ def _prepare(
     return plan, _Reader(source, plan, soundscape), groups, items
 
 
+def originals_of_run(run_dir: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The original files of a run analysed outside the library: those its meta lists, else
+    the one file it was given."""
+    listed = originals.clean(plan.get("meta", {}).get("sources"))
+    if listed:
+        return listed
+    source = json.loads((run_dir / "record.json").read_text())["source_path"]
+    return [originals.original(Path(source).name)]
+
+
 def _write_page(
     run_dir: Path, out_dir: Path, plan: dict[str, Any], reader: _Reader,
     groups: list[dict[str, Any]], shown: list[list[Any]], home: str = "",
+    found_in: list[dict[str, Any]] | None = None,
 ) -> None:  # fmt: skip
     """The page, its data and its overview picture; `shown` are the sounds the page can offer.
     `home` is the address of the library the page belongs to, if any; the top bar leads back."""
@@ -274,6 +286,7 @@ def _write_page(
         "run": run_dir.name, "groups": groups, "sounds": shown, "total": total,
         "capped": bool(plan.get("capped")), "low_hz": render_video.LOW_SOUND_HZ,
         "speed_up": render_video.SPEED_UP, "partial": len(shown) < total,
+        "originals": found_in if found_in is not None else originals_of_run(run_dir, plan),
     }  # fmt: skip
     text = json.dumps(data).replace("<", "\\u003c")
     (out_dir / "data.js").write_text(f"const DATA = {text};\n")
@@ -450,7 +463,7 @@ def _marked(items: list[list[Any]], groups: list[dict[str, Any]]) -> dict[int, d
 
 
 def prepare_live(
-    run_dir: Path, out_dir: Path, home: str = ""
+    run_dir: Path, out_dir: Path, home: str = "", found_in: list[dict[str, Any]] | None = None
 ) -> tuple[Clips, dict[int, dict[str, Any]]]:
     """Write the page offering every sound and render the first few of each group. Returns the
     clips (which render the rest when asked) and what each sound's mark is stored against,
@@ -459,7 +472,7 @@ def prepare_live(
     clips = Clips(reader, items, out_dir)
     for sound_id in _first_of_each(groups, items, FIRST_DECK):
         clips.ensure(sound_id)
-    _write_page(run_dir, out_dir, plan, reader, groups, items, home)
+    _write_page(run_dir, out_dir, plan, reader, groups, items, home, found_in)
     sounds = _marked(items, groups)
     (out_dir / SOUNDS).write_text(json.dumps(sounds))
     return clips, sounds

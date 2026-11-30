@@ -53,6 +53,8 @@ class Recording(Base):
     file_name: Mapped[str] = mapped_column(String(200), default="")
     file_path: Mapped[str] = mapped_column(Text, default="")  # a job's working copy
     object_key: Mapped[str] = mapped_column(Text, default="")  # the recording in the bucket
+    # the original files the audio was made from, in order (see voxmaris.originals)
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     duration_s: Mapped[float | None]
     sample_rate: Mapped[int | None]

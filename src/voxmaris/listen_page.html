@@ -90,6 +90,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .track{flex:1;height:6px;border-radius:3px;background:var(--line);cursor:pointer;position:relative;overflow:hidden}.track i{position:absolute;inset:0 auto 0 0;width:0;background:var(--accent)}
 .time{font:12px var(--mono);color:var(--ink2);min-width:7ch;text-align:right}
 .meta{margin-top:8px;font:12px var(--mono);color:var(--ink2)}
+.origin{margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--bg2);font:12px/1.5 var(--mono);color:var(--ink2);overflow-wrap:anywhere}
+.origin b{color:var(--ink);font-weight:600}.origin a{color:var(--ink)}.origin a:hover{color:var(--accent)}
 .slow{margin-top:4px;font-size:12px;color:var(--warm)}
 .audiobad{font-size:14px;color:var(--bad);margin-top:8px}
 .say{display:flex;flex-direction:column}
@@ -214,7 +216,6 @@ const localKey = () => "voxmaris:" + DATA.run + ":" + who();
 const info = {}, order = DATA.groups.map(() => []);
 DATA.sounds.forEach((s) => { info[s[0]] = { id: s[0], g: s[1], t0: s[2], t1: s[3], flo: s[4], fhi: s[5], f5: s[6], f50: s[7], f95: s[8] }; order[s[1]].push(s[0]); });
 const hz = (v) => Math.round(v).toLocaleString() + " Hz";
-const clock = (t) => { t = Math.floor(t); return Math.floor(t / 3600) + ":" + String(Math.floor(t % 3600 / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
 const mmss = (t) => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); kids.forEach((k) => e.append(k)); return e; };
 // A clip may still be rendering (the server says so and starts it): try again for a while, play it
@@ -328,6 +329,19 @@ function pitchLine(s) {
   return `pitch about ${hz(s.f50)}`;
 }
 
+// Where the sound is in the original files, to check it there: the file, the time in it, the clock time.
+const stamp = (t) => { const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return `${h}:${String(m).padStart(2, "0")}:${s.toFixed(1).padStart(4, "0")}`; };
+const utc = (d) => d.toISOString().replace("T", " ").replace(/(\.\d)\d\dZ$/, "$1") + " UTC";
+function originLine(s) {
+  const w = locate(DATA.originals, s.t0);
+  if (!w) return "";
+  const file = w.url ? el("a", { href: w.url, target: "_blank", rel: "noopener", textContent: w.file, title: "The original file" }) : el("b", { textContent: w.file });
+  const box = el("div", { className: "origin" }, "In the original: ", file, " at ", el("b", { textContent: stamp(w.offset) }));
+  if (w.at) box.append(el("br"), "Recorded at ", el("b", { textContent: utc(w.at) }));
+  return box;
+}
+function locateRow(s) { const w = locate(DATA.originals, s[2]); return w ? [w.file, w.offset.toFixed(3), w.at ? w.at.toISOString() : ""] : ["", "", ""]; }
+
 function stopPlaying() { if (playing) { playing.pause(); playing = null; } }
 function makeCard(id) {
   const s = info[id], st = { label: "", sure: lastSure, flag: "" };
@@ -406,9 +420,10 @@ function makeCard(id) {
     cycleFlag() { const k = FLAGS.findIndex((f) => f[0] === st.flag); st.flag = FLAGS[(k + 1) % FLAGS.length][0]; sync(); pop(FLAG_LONG[st.flag]); },
   };
   skip.onclick = () => api.skip(); noise.onclick = () => api.noise();
-  const meta = el("div", { className: "meta", textContent: `${clock(s.t0)} into the recording · ${(s.t1 - s.t0).toFixed(1)} s · ${pitchLine(s)}` });
+  const meta = el("div", { className: "meta", textContent: `${(s.t1 - s.t0).toFixed(1)} s long · ${pitchLine(s)}` });
+  const origin = originLine(s);
   const card = el("article", { className: "card" },
-    el("div", { className: "see" }, shot, el("div", { className: "player" }, playBtn, track, time), meta,
+    el("div", { className: "see" }, shot, el("div", { className: "player" }, playBtn, track, time), meta, origin,
       s.fhi < DATA.low_hz ? el("div", { className: "slow", textContent: `Played ${DATA.speed_up} times faster so you can hear it.` }) : "", audio, bad),
     el("div", { className: "say" }, el("h3", { className: "q", textContent: "What is it?" }), chips, other, el("div", { className: "acts" }, skip, noise), more));
   card.addEventListener("pointerdown", () => { if (activeId !== id) setActive(id, false); });
@@ -521,8 +536,8 @@ $("who").onchange = () => { store.set("voxmaris:annotator", $("who").value.trim(
 document.querySelectorAll(".export").forEach((a) => a.addEventListener("click", (e) => {
   if (db) return;
   e.preventDefault();
-  const rows = [csvRow(["sound", "begin_s", "end_s", "low_hz", "high_hz", "median_hz", "type", "status", "label", "certainty", "box", "description"])];
-  DATA.sounds.forEach((s) => { const m = marks[s[0]]; if (m && state(m) !== "open") rows.push(csvRow([s[0], s[2], s[3], s[4], s[5], s[7] ?? "", DATA.groups[s[1]].title, state(m), m.label || "", m.certainty || "", m.flag || "", m.note || ""])); });
+  const rows = [csvRow(["sound", "begin_s", "end_s", "low_hz", "high_hz", "median_hz", "type", "status", "label", "certainty", "box", "description", "original_file", "original_offset_s", "recorded_at_utc"])];
+  DATA.sounds.forEach((s) => { const m = marks[s[0]]; if (m && state(m) !== "open") rows.push(csvRow([s[0], s[2], s[3], s[4], s[5], s[7] ?? "", DATA.groups[s[1]].title, state(m), m.label || "", m.certainty || "", m.flag || "", m.note || "", ...locateRow(s)])); });
   const l = document.createElement("a"); l.href = URL.createObjectURL(new Blob([rows.join("\n")], { type: "text/csv" })); l.download = "marks.csv"; l.click();
 }));
 load();

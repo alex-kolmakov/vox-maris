@@ -32,10 +32,21 @@ function finished(ids, marks) {
   return { open: c.open, skipped: c.skip, noise: c.noise, none_left: ids.length > 0 && c.open === 0 };
 }
 
+// Where second `t` of the analysed audio is in the original files: the file, the time in it, and
+// the clock time (UTC) when the file's start is known. Mirrors voxmaris.originals.locate.
+function locate(originals, t) {
+  let s = null;
+  for (const o of originals || []) if (o.start_s <= t + 1e-6) s = o;
+  if (!s) return null;
+  const offset = t - s.start_s + s.file_offset_s;
+  const at = s.starts_at ? new Date(Date.parse(s.starts_at) + Math.round(offset * 1000)) : null;
+  return { file: s.name, url: s.url, offset, at };
+}
+
 function csvRow(cells) {
   return cells.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(",");
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { state, canIdentify, deck, counts, finished, csvRow };
+  module.exports = { state, canIdentify, deck, counts, finished, locate, csvRow };
 }

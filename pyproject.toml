@@ -99,7 +99,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
 type = "layers"
-layers = ["app", "cli", "backgrounds_report | nebius_run", "teaser_run", "workflow", "(agent)", "tools", "coldopen", "teaser", "report | storyboard", "runner | detection | sections | sources | provenance", "budget | trace | store", "limits | errors | paths | brand", "contracts"]
+layers = ["app", "cli", "backgrounds_report | nebius_run", "teaser_run", "workflow", "(agent)", "tools", "coldopen", "teaser", "report | storyboard", "runner | detection | sections | sources | provenance | originals", "budget | trace | store", "limits | errors | paths | brand", "contracts"]
 containers = ["voxmaris"]
 exhaustive = false
 
@@ -114,6 +114,7 @@ source_modules = [
     "voxmaris.sections",
     "voxmaris.sources",
     "voxmaris.provenance",
+    "voxmaris.originals",
     "voxmaris.storyboard",
     "voxmaris.teaser",
     "voxmaris.runner",

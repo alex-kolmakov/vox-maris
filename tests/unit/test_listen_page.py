@@ -15,6 +15,7 @@ import psycopg
 import pytest
 
 from tests.audio import noise, write
+from voxmaris import originals
 from voxmaris.tools import listen_page
 from voxmaris.tools.listen_page import (
     make_server,
@@ -106,6 +107,41 @@ def test_the_selection_table_reads_like_a_raven_table() -> None:
     memory.remove("r", "me", "k1")
     memory.remove("r", "me", "never-there")
     assert list(memory.load("r", "me")) == ["k2"]
+
+
+def test_a_sound_is_found_in_the_original_file_it_came_from() -> None:
+    """Joined archive files: a time in the joined audio names the original file, the time in it
+    and the clock time, which is what lets anyone check a sound against the archive."""
+    assert originals.stamp_of("AMAR509.20190101T005141Z.flac") == "2019-01-01T00:51:41+00:00"
+    assert originals.stamp_of("ONMS_PM01_671129638_20221001_002958.flac").startswith(
+        "2022-10-01T00:29:58"
+    )
+    assert originals.stamp_of("FRAM_F5-17_SV1088_20170420-001740.flac").startswith(
+        "2017-04-20T00:17:40"
+    )
+    assert originals.stamp_of("Reef 1.wav") == ""
+    found_in = originals.joined([
+        ("AMAR509.20190101T001141Z.flac", "https://a/1.flac", 540.0),
+        ("AMAR509.20190101T005141Z.flac", "https://a/2.flac", 540.0),
+    ])  # fmt: skip
+    where = originals.locate(found_in, 600.25)
+    assert where == {"file": "AMAR509.20190101T005141Z.flac", "url": "https://a/2.flac",
+                     "offset_s": 60.25, "at": "2019-01-01T00:52:41.250000+00:00"}  # fmt: skip
+    assert originals.locate(found_in, 0.0)["file"] == "AMAR509.20190101T001141Z.flac"  # type: ignore[index]
+    sound = {"begin_s": 600.25, "end_s": 602.0, "low_hz": 20.0, "high_hz": 900.0, "freq_50": None}
+    memory = MemoryMarks()
+    memory.save("r", "me", "k", clean_mark(MARK), sound)
+    head, row = (
+        line.split("\t") for line in selection_table(memory.table("r", "me"), found_in).splitlines()
+    )
+    assert dict(zip(head, row, strict=True))["Begin File"] == "AMAR509.20190101T005141Z.flac"
+    assert row[-5:] == [
+        "AMAR509.20190101T005141Z.flac",
+        "60.250",
+        "2019-01-01",
+        "00:52:41.250",
+        "https://a/2.flac",
+    ]
 
 
 def _call(

@@ -30,6 +30,7 @@ import soundfile as sf
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.orm import Session, sessionmaker
 
+from voxmaris import originals
 from voxmaris.app import media
 from voxmaris.app.db import Recording, Status, update
 from voxmaris.app.dispatch import Dispatch, Job
@@ -380,6 +381,15 @@ def analyse(ctx: Context, rec_id: str, command: Command = run_command, poll_s: f
         ctx.dispatch("teaser", rec_id)
 
 
+def originals_of(rec: Recording) -> list[dict[str, Any]]:
+    """The original files a recording was made from; without a list, its own file is the one."""
+    listed = originals.clean(rec.sources)
+    if listed:
+        return listed
+    name = rec.file_name or Path(urllib.parse.urlparse(rec.source_url).path).name or rec.id
+    return [originals.original(name, rec.source_url)]
+
+
 def page(ctx: Context, rec_id: str) -> None:
     """Take what the library shows from a finished run, write its listening page with the first
     clips of each group, and open it to listeners."""
@@ -391,7 +401,10 @@ def page(ctx: Context, rec_id: str) -> None:
     soundscape = media.read_json(run_dir / "artifacts" / "soundscape.json")
     if soundscape:
         media.cover(soundscape, folder / "cover.jpg")
-    prepare_live(run_dir, folder / "page", home="/")
+    with ctx.sessions() as session:
+        rec = session.get(Recording, rec_id)
+        found_in = originals_of(rec) if rec else []
+    prepare_live(run_dir, folder / "page", home="/", found_in=found_in)
     publish_page(ctx.storage, folder, rec_id)
     ctx.storage.publish(run_dir, f"runs/{rec_id}/", only=_run_records(run_dir))
     with ctx.sessions.begin() as session:

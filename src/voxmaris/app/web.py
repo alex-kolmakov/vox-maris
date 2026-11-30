@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
 
+from voxmaris import originals
 from voxmaris.app import media
 from voxmaris.app.db import BUSY, COLUMNS, Recording, Status, update
 from voxmaris.app.dispatch import Dispatch
@@ -46,6 +47,7 @@ from voxmaris.app.jobs import (
     check_link,
     cover_key,
     new_id,
+    originals_of,
     page_prefix,
     queue,
     recording_key,
@@ -124,6 +126,17 @@ Db = Annotated[Session, Depends(_session)]
 RecId = Annotated[str, PathParam(pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$")]
 
 
+class Original(BaseModel):
+    """One original file: where it starts in the uploaded audio, and where that piece starts in
+    it. Its clock time is read from its name, unless `starts_at` (ISO, UTC) says."""
+
+    name: str = Field(min_length=1, max_length=300)
+    url: str = Field("", max_length=2000)
+    start_s: float = Field(0.0, ge=0)
+    file_offset_s: float = Field(0.0, ge=0)
+    starts_at: str = Field("", max_length=40)
+
+
 class NewRecording(BaseModel):
     """What the add dialog sends: what a person says about it, and where the file comes from."""
 
@@ -139,6 +152,8 @@ class NewRecording(BaseModel):
     note: str = Field("", max_length=2000)
     source_url: str = Field("", max_length=2000)  # a link, or else
     file_name: str = Field("", max_length=200)  # the name of the file the browser will upload
+    # the original files the audio was made from, in order, when it is not one file as it came
+    sources: list[Original] = Field(default_factory=list, max_length=2000)
     analyse: bool = True
     make_video: bool = True
 
@@ -195,7 +210,8 @@ def recordings(app: App, db: Db) -> dict[str, Any]:
 
 @library.post("/api/recordings", status_code=201)
 def add(new: NewRecording, app: App, db: Db) -> dict[str, Any]:
-    described = new.model_dump(exclude={"source_url", "file_name", "analyse"})
+    described = new.model_dump(exclude={"source_url", "file_name", "analyse", "sources"})
+    described["sources"] = originals.clean([s.model_dump() for s in new.sources])
     taken = [i for (i,) in db.query(Recording.id)]
     if new.source_url:
         try:
@@ -407,7 +423,10 @@ def unmark(rec_id: RecId, sound: int, app: App, sounds: Page, annotator: str = "
 
 @page.get("/api/selections.txt")
 def selections(rec_id: RecId, app: App, _: Page, annotator: str = "") -> Response:
-    text = selection_table(app.marks.table(rec_id, annotator_name(annotator)))
+    with app.sessions() as db:
+        rec = db.get(Recording, rec_id)
+        found_in = originals_of(rec) if rec else []
+    text = selection_table(app.marks.table(rec_id, annotator_name(annotator)), found_in)
     return Response(text, media_type="text/tab-separated-values; charset=utf-8")
 
 

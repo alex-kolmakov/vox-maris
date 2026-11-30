@@ -298,6 +298,9 @@ def test_an_upload_is_analysed_and_its_page_and_media_come_from_the_bucket(
     assert ready["place"] == "Palancar reef" and ready["sounds"] == 7 and ready["video"] is True
     assert ready["video_error"] == "narration failed: (No module named x)"
     assert ready["duration_s"] == 120.0 and ready["groups"] and "file_path" not in ready
+    # each sound can be found in the original: the page knows the file it came from
+    data = client.get(f"/r/{rec_id}/data.js").text
+    assert '"originals": [{"name": "Reef_1.wav"' in data
     meta = json.loads((library.settings.files / rec_id / "meta.json").read_text())
     assert meta["place"] == "Palancar reef" and meta["lat"] == 20.3
     # the recording, its page and the run's records are in the bucket
