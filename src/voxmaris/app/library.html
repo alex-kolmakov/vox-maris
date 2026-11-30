@@ -43,6 +43,7 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 .top-in{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:16px}
 .brand{display:flex;align-items:center;gap:8px;font:700 14px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--ink);text-decoration:none}
 .brand svg{border-radius:6px;flex:none}
+.brand{white-space:nowrap}
 .crumbs{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink2);min-width:0}
 .crumbs a{text-decoration:none}.crumbs a:hover{color:var(--accent)}
 .crumbs span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -189,7 +190,7 @@ details.optional summary{cursor:pointer;color:var(--ink2);font-size:14px}
 .toast.on{opacity:1;transform:translateX(-50%)}
 
 @media (max-width:900px){.cat-hero{grid-template-columns:1fr}.d-grid{grid-template-columns:1fr}}
-@media (max-width:640px){.cat-hero h1{font-size:32px}.d-hero h1{font-size:26px}.form .field,.form .field.third{grid-column:1/-1}}
+@media (max-width:640px){.crumbs{display:none}.toolbar select.input{flex:1 1 0;min-width:0}.cat-hero h1{font-size:32px}.d-hero h1{font-size:26px}.form .field,.form .field.third{grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 .pill.uploading,.pill.downloading,.pill.queued,.pill.analysing{color:var(--accent)}
