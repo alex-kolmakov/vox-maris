@@ -54,8 +54,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .progress{margin-top:20px;max-width:420px}
 .progress .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.progress .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .5s ease}
 .progress p{margin-top:6px;font-size:14px;color:var(--ink2)}.progress b{color:var(--ink)}
-.teaser{width:200px;display:grid;gap:8px;justify-items:center}
-.teaser video{width:200px;aspect-ratio:9/16;border-radius:12px;background:#000;display:block;box-shadow:var(--shadow)}
+.teaser{width:270px;display:grid;gap:8px;justify-items:center}
+.teaser video{width:270px;aspect-ratio:9/16;border-radius:12px;background:#000;display:block;box-shadow:var(--shadow)}
 .teaser .btn{font-size:13px}
 .alert{margin-top:12px;display:flex;align-items:center;gap:12px;padding:8px 12px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);font-size:14px}.alert span{flex:1}
 
@@ -134,7 +134,7 @@ dialog img{width:100%;border-radius:8px;display:block}
 
 @media (max-width:720px){
  .hero{grid-template-columns:1fr}.hero h1{font-size:26px}.lede{font-size:16px}
- .teaser{width:100%;grid-template-columns:120px 1fr;justify-items:start;align-items:center}.teaser video{width:120px}
+ .teaser{width:100%;max-width:300px;margin:0 auto!important}.teaser video{width:100%}
  .save span{display:none}.card{padding:12px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
