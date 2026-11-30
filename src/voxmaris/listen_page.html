@@ -432,7 +432,7 @@ function makeCard(id, alone = false) {
     cycleFlag() { const k = FLAGS.findIndex((f) => f[0] === st.flag); st.flag = FLAGS[(k + 1) % FLAGS.length][0]; sync(); pop(FLAG_LONG[st.flag]); },
   };
   skip.onclick = () => api.skip(); noise.onclick = () => api.noise();
-  const meta = el("div", { className: "meta", textContent: `${(s.t1 - s.t0).toFixed(1)} s long · ${pitchLine(s)}` });
+  const meta = el("div", { className: "meta", textContent: `${s.t1 - s.t0 < 0.1 ? `${Math.round(1000 * (s.t1 - s.t0))} ms` : `${(s.t1 - s.t0).toFixed(1)} s`} long · ${pitchLine(s)}` });
   const origin = originLine(s);
   const card = el("article", { className: "card" },
     el("div", { className: "see" }, shot, el("div", { className: "player" }, playBtn, track, time), meta, origin,
