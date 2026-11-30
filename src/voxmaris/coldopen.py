@@ -1,7 +1,8 @@
 """The cold-open teaser: the analysis plan reshaped, with no model and no randomness.
 
-  hook    the busiest seconds under water, drawn as they play; one line: how deep, where, and
-          that the sea is not silent
+  hook    the recording's main sound, drawn as it plays: the longest call whose pitch moves (a
+          clean, tonal line that rises or falls), else the busiest seconds; one line: how dark
+          the water is
   where   the water gives way to the globe, which closes in on the place; then the water opens
           out at the site again
   found   the total, said once
@@ -48,6 +49,21 @@ TONAL_DB = 6.0  # a frame is tonal when one pitch stands this much further out s
 TONAL_SHARE = 0.5  # a sound is tonal when at least this share of its frames are
 SAME_PITCH_OCTAVES = 0.5
 NOISE_PAD_S = 2.0  # the seconds either side that tell what the noise is
+# The main sound: a call, not a hum or a crackle. Its pitch line moves at least a quarter octave,
+# holds clean and tonal for most of it, is not jagged, has no gap (two sounds in one box), and
+# lasts long enough to be the opening. The opening plays at most MAIN_MAX_S of it.
+MAIN_MIN_S = 1.0
+MAIN_MAX_S = 8.0
+MAIN_MOVES_OCTAVES = 0.25
+MAIN_TONAL_SHARE = 0.5
+MAIN_RIDGE_SHARE = 0.5
+MAIN_ROUGH_SHARE = 0.3
+MAIN_GAP_S = 0.5
+# Below this the pitch line is too coarse to tell a moving call from a wobbling hum.
+MAIN_LOWEST_HZ = MIN_LOW_HZ
+MAIN_BAND_MARGIN = 1.5  # the opening is drawn from its low pitch / this to its high pitch * this
+BUSIEST = "the busiest few seconds of the recording"
+LONGEST_CALL = "the longest call with a moving pitch found in the recording"
 STYLE = {
     "show_counts": False,
     "reveal_rows": True,
@@ -200,16 +216,56 @@ def darkness(depth_m: float) -> str:
     return DARKNESS[-1][1]
 
 
-def _hook(intro: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
-    """The opening: the sound itself, then one line about how dark the water is. No place and no
-    numbers: the next slide shows them."""
+def _moving_pitch(sound: dict[str, Any]) -> bool:
+    """A call whose pitch rises or falls in one clean line, long enough to open with."""
+    line = sound.get("contour") or {}
+    pitch = (sound.get("measures") or {}).get("freq_50") or 0.0
+    return bool(
+        line
+        and pitch >= MAIN_LOWEST_HZ
+        and sound["t1"] - sound["t0"] >= MAIN_MIN_S
+        and line["range_octaves"] >= MAIN_MOVES_OCTAVES
+        and line["tonal_frames"] >= MAIN_TONAL_SHARE
+        and line["ridge_share"] >= MAIN_RIDGE_SHARE
+        and line["rough_share"] <= MAIN_ROUGH_SHARE
+        and line["gap_s"] <= MAIN_GAP_S
+    )
+
+
+def main_sound(clear: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The recording's main sound: the longest clear call whose pitch moves (the louder of two
+    as long), or None when no sound is one."""
+    calls = [s for s in clear if _moving_pitch(s)]
+    if not calls:
+        return None
+    return max(calls, key=lambda s: (round(s["t1"] - s["t0"], 2), s["peak_db"], -s["t0"]))
+
+
+def _call_band(call: dict[str, Any]) -> tuple[float, float]:
+    """The pitch range to draw the main call in: around where most of its energy is, so its line
+    fills the picture instead of a sliver of the detector's box."""
+    m = call["measures"]
+    return float(m["freq_5"]) / MAIN_BAND_MARGIN, float(m["freq_95"]) * MAIN_BAND_MARGIN
+
+
+def _hook(
+    intro: dict[str, Any], meta: dict[str, Any], clear: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The opening: the main sound itself, then one line about how dark the water is. No place
+    and no numbers: the next slide shows them. Without a moving-pitch call, the busiest seconds."""
     light = {"the_water_here": darkness(float(meta["depth_m"]))} if "depth_m" in meta else {}
+    clip, playing = intro["clip"], BUSIEST
+    call = main_sound(clear)
+    if call is not None:
+        lo, hi = _call_band(call)
+        end = min(float(call["t1"]), float(call["t0"]) + MAIN_MAX_S)
+        clip, playing = {"t0": float(call["t0"]), "t1": end, "f_lo": lo, "f_hi": hi}, LONGEST_CALL
     return {
         "id": "h_hook",
         "kind": "hook",
         "words": HOOK_WORDS,
-        "clip": intro["clip"],
-        "facts": {**light, "playing_now": "the busiest few seconds of the recording"},
+        "clip": clip,
+        "facts": {**light, "playing_now": playing},
     }
 
 
@@ -261,7 +317,7 @@ def cold_open(
         "facts": {"what_viewers_can_do": "listen to every sound on the page, and say what it is"},
     }
     segments = [
-        _hook(by_kind["intro"][0], meta),
+        _hook(by_kind["intro"][0], meta, clear),
         _where(meta, plan["total_s"]),
         *counts,
         *rows,

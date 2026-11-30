@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from voxmaris.agent.background_prompt import (
     colour_issues,
 )
-from voxmaris.coldopen import distinct_unknowns
+from voxmaris.coldopen import BUSIEST, LONGEST_CALL, cold_open, distinct_unknowns
 
 RATE = 16000
 
@@ -91,6 +91,36 @@ def _plan() -> dict[str, Any]:
         ],
         "chapters": [],
     }  # fmt: skip
+
+
+def _call(t0: float, seconds: float, moves: float, **line: float) -> dict[str, Any]:
+    contour = {"range_octaves": moves, "tonal_frames": 0.9, "ridge_share": 0.8,
+               "rough_share": 0.1, "gap_s": 0.0, **line}  # fmt: skip
+    measures = {"freq_5": 1000.0, "freq_50": 1200.0, "freq_95": 1500.0}
+    return {**_sound(t0, seconds, 900.0, 2000.0), "contour": contour, "measures": measures}
+
+
+def test_the_teaser_opens_on_the_longest_moving_call_else_the_busiest_seconds() -> None:
+    rec = Recording(200.0)
+    rec.put(100.0, _tone(1000.0, 3.0, sweep=300.0))
+    hum = _call(20.0, 12.0, moves=0.05)  # longest, but its pitch holds still
+    rough = _call(40.0, 6.0, moves=0.6, rough_share=0.6)  # moves, but in jagged jumps
+    merged = _call(60.0, 5.0, moves=0.6, gap_s=1.2)  # two sounds in one box
+    blip = _call(80.0, 0.5, moves=0.9)  # moves, but too short to open with
+    hum = {**hum, "measures": {**hum["measures"], "freq_50": 23.0}}
+    drone = {
+        **_call(140.0, 14.0, moves=0.7),
+        "measures": {"freq_5": 23.0, "freq_50": 23.0, "freq_95": 47.0},
+    }  # too low to tell
+    sweep = _call(100.0, 3.0, moves=0.5)
+    hook = cold_open(_plan(), [hum, rough, merged, blip, drone, sweep], rec.read)["segments"][0]
+    assert (hook["clip"]["t0"], hook["clip"]["t1"]) == (100.0, 103.0)
+    assert (hook["clip"]["f_lo"], hook["clip"]["f_hi"]) == (1000.0 / 1.5, 1500.0 * 1.5)
+    assert hook["facts"]["playing_now"] == LONGEST_CALL
+    hook = cold_open(_plan(), [hum, rough, merged, blip, drone], rec.read)["segments"][0]
+    assert (
+        hook["clip"] == _plan()["segments"][1]["clip"] and hook["facts"]["playing_now"] == BUSIEST
+    )
 
 
 @pytest.mark.parametrize(
