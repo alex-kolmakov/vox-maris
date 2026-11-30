@@ -12,6 +12,7 @@ from voxmaris.agent.background_prompt import (
     colour_issues,
 )
 from voxmaris.coldopen import BUSIEST, LONGEST_CALL, cold_open, distinct_unknowns
+from voxmaris.storyboard import _cold_open_issues
 
 RATE = 16000
 
@@ -116,11 +117,9 @@ def test_the_teaser_opens_on_the_longest_moving_call_else_the_busiest_seconds() 
     hook = cold_open(_plan(), [hum, rough, merged, blip, drone, sweep], rec.read)["segments"][0]
     assert (hook["clip"]["t0"], hook["clip"]["t1"]) == (100.0, 103.0)
     assert (hook["clip"]["f_lo"], hook["clip"]["f_hi"]) == (1000.0 / 1.5, 1500.0 * 1.5)
-    assert hook["facts"]["playing_now"] == LONGEST_CALL
+    assert hook["playing"] == LONGEST_CALL and "playing" not in str(hook["facts"])
     hook = cold_open(_plan(), [hum, rough, merged, blip, drone], rec.read)["segments"][0]
-    assert (
-        hook["clip"] == _plan()["segments"][1]["clip"] and hook["facts"]["playing_now"] == BUSIEST
-    )
+    assert hook["clip"] == _plan()["segments"][1]["clip"] and hook["playing"] == BUSIEST
 
 
 @pytest.mark.parametrize(
@@ -130,3 +129,15 @@ def test_the_teaser_opens_on_the_longest_moving_call_else_the_busiest_seconds() 
 )  # fmt: skip
 def test_a_water_colour_with_a_subject_or_the_wrong_length_is_refused(colour: str) -> None:
     assert colour_issues(colour)
+
+
+@pytest.mark.parametrize(
+    ("line", "refused"),
+    [("The pitch-black ocean at depth can sound like this.", False),
+     ("Dim blue water can sound like this — possibly a moving-pitch call.", True),
+     ("Dim blue water, sunlight fading, possibly sounds like this at its busiest.", True),
+     ("Near-dark water may sound like this.", True)],
+)  # fmt: skip
+def test_the_opening_line_is_plain_and_ends_on_the_sound(line: str, refused: bool) -> None:
+    issues = [i for i in _cold_open_issues({"h_hook": line}) if i.startswith("h_hook")]
+    assert bool(issues) == refused

@@ -364,6 +364,8 @@ def _grounding_issues(sid: str, text: str, plan: dict[str, Any]) -> list[str]:
     return issues
 
 
+_HOOK_HEDGE = re.compile(r"\b(possibly|perhaps|probably|maybe|may|might|could)\b", re.IGNORECASE)
+_HOOK_END = re.compile(r"\bsound(s)? like this[.!]?$", re.IGNORECASE)
 _SOME_A = re.compile(r"\b(some|others|many|most) (are|were) (\w+ )?an?\b", re.IGNORECASE)
 _NAME = re.compile(r"(?<![.!?]\s)(?<!^)\b[A-Z][a-z]+")
 
@@ -376,6 +378,13 @@ def _cold_open_issues(script: dict[str, str]) -> list[str]:
         for m in _SOME_A.finditer(text)
     ]
     hook, where = script.get("h_hook", ""), script.get("m_where", "")
+    hedge = _HOOK_HEDGE.search(hook)
+    if hedge:
+        issues.append(
+            f"h_hook: say it plainly, without '{hedge.group(0)}': ... can sound like this."
+        )
+    if hook.strip() and not _HOOK_END.search(hook.strip()):
+        issues.append("h_hook: end on 'can sound like this.' and add nothing after it")
     again = sorted(set(_NAME.findall(hook.strip())) & set(_NAME.findall(where.strip())))
     if again:
         issues.append(f"m_where: already said in the opening line, leave out: {', '.join(again)}")

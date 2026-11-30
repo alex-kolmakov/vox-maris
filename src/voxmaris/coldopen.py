@@ -265,7 +265,8 @@ def _hook(
         "kind": "hook",
         "words": HOOK_WORDS,
         "clip": clip,
-        "facts": {**light, "playing_now": playing},
+        "playing": playing,  # for the record only: the line itself never says what plays
+        "facts": light,
     }
 
 
