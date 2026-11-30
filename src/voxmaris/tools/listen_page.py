@@ -288,12 +288,12 @@ def _write_page(
     )
     page = resources.files("voxmaris").joinpath("listen_page.html").read_text()
     found = f"{'at least ' if plan.get('capped') else ''}{total:,}"
-    crumb = '<span class="crumb">Listen</span>'
-    if home:
-        crumb = f'<a class="crumb" href="{html.escape(home)}">Library</a>{crumb}'
+    crumb = f'<a class="crumb" href="{html.escape(home)}">Library</a>' if home else ""
+    has_video = video.is_file()
     fields = {
         "title": title, "facts": facts, "found": found, "home": html.escape(home or "#"),
-        "crumb": crumb, "video": _video_block(run_dir) if video.is_file() else "",
+        "crumb": crumb, "video": _video_block(run_dir) if has_video else "",
+        "post": _post_text(run_dir) if has_video else "",
     }  # fmt: skip
     for name, value in fields.items():
         page = page.replace("{{" + name + "}}", value)
@@ -301,25 +301,30 @@ def _write_page(
 
 
 def _video_block(run_dir: Path) -> str:
-    """The teaser, a button to save it, and the title and description written for posting it."""
+    """The teaser beside the recording's name, with a button to save it."""
     name = html.escape(f"{run_dir.name}-teaser.mp4")
-    block = (
-        '<video controls preload="metadata" src="video.mp4"></video><div class="promo">'
-        f'<a class="btn small primary" href="video.mp4?download=1" download="{name}">'
+    return (
+        '<figure class="teaser" style="margin:0"><video controls preload="metadata" playsinline '
+        'src="video.mp4"></video>'
+        f'<a class="btn small" href="video.mp4?download=1" download="{name}">'
         "Download the teaser</a>"
+        "</figure>"
     )
+
+
+def _post_text(run_dir: Path) -> str:
+    """The title and description written for posting the teaser, if there are any."""
     try:
         post = json.loads((run_dir / "artifacts" / "youtube.json").read_text())
     except (OSError, ValueError):
-        post = {}
-    if isinstance(post, dict) and post.get("title"):
-        text = f"{post['title']}\n\n{post.get('description', '')}".strip()
-        block += (
-            "<details><summary>Text for posting it</summary>"
-            f'<textarea readonly aria-label="Title and description">{html.escape(text)}</textarea>'
-            "</details>"
-        )
-    return block + "</div>"
+        return ""
+    if not (isinstance(post, dict) and post.get("title")):
+        return ""
+    text = f"{post['title']}\n\n{post.get('description', '')}".strip()
+    return (
+        '<p style="margin-top:16px;font-size:14px">Text for posting the teaser</p>'
+        f'<textarea readonly aria-label="Title and description">{html.escape(text)}</textarea>'
+    )
 
 
 def build_page(run_dir: Path, out_dir: Path, per_group: int = PER_GROUP) -> Path:

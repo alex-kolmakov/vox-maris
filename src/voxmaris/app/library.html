@@ -50,14 +50,13 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 
 /* Catalogue hero */
 .cat-hero{margin-top:24px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:24px;align-items:stretch}
-.cat-hero .intro{display:flex;flex-direction:column;justify-content:space-between;gap:24px;padding:8px 0}
+.cat-hero .intro{display:flex;flex-direction:column;justify-content:center;gap:24px;padding:8px 0}
 .eyebrow{font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
 .cat-hero h1{font:600 40px/1.1 var(--serif);margin:6px 0 10px}
-.cat-hero .lede{color:var(--ink2);max-width:34em}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-.stat{background:var(--surface);padding:12px 14px}
-.stat b{display:block;font:600 22px/1.2 var(--mono);font-variant-numeric:tabular-nums}
-.stat span{font-size:12px;color:var(--ink2)}
+.cat-hero .lede{color:var(--ink2);max-width:34em;font-size:17px}
+.totals{margin-top:16px;font:13px var(--mono);color:var(--ink2)}
+.cover .has-video{position:absolute;left:8px;bottom:8px;display:inline-flex;align-items:center;gap:4px;font:600 12px var(--sans);background:#000a;color:#fff;border-radius:6px;padding:2px 8px}
+.card .foot .done{color:var(--ok)}
 .map{position:relative;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#1a0f28;aspect-ratio:210/80;box-shadow:var(--shadow)}
 .map img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;filter:var(--mapfilter)}
 :root{--mapfilter:grayscale(.35) sepia(.35) hue-rotate(225deg) saturate(1.4) brightness(.5) contrast(1.15)}
@@ -73,6 +72,7 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 
 /* Toolbar */
 .toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:32px 0 16px}
+.toolbar .search{max-width:none}
 .search{position:relative;flex:1 1 260px;max-width:420px}
 .search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink2)}
 .search .input{padding-left:38px}
@@ -81,10 +81,6 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 .chip[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
 .chip .n{font-family:var(--mono);font-size:12px;margin-left:4px;color:var(--ink2)}
 .toolbar select.input{width:auto;min-height:32px;padding-top:4px;padding-bottom:4px;font-size:13px}
-.seg{display:inline-flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
-.seg button{border:0;background:transparent;min-height:32px;padding:4px 10px;cursor:pointer;color:var(--ink2)}
-.seg button[aria-pressed=true]{background:var(--surface2);color:var(--ink)}
-.count{font-size:13px;color:var(--ink2);margin-left:auto}
 
 /* Grid of cards */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
@@ -107,7 +103,7 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 .body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
 .place{font:600 18px/1.25 var(--serif);transition:color .15s;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .sub{font-size:13px;color:var(--ink2)}
-.facts{font:12px var(--mono);color:var(--ink2);display:flex;flex-wrap:wrap;gap:4px 12px}
+.facts{font-size:13px;color:var(--ink2)}
 .facts b{color:var(--ink);font-weight:600}
 .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:6px}
 .tag{font-size:12px;border-radius:6px;padding:2px 8px;background:var(--surface2);color:var(--ink2)}
@@ -115,14 +111,6 @@ select.input{appearance:none;background-image:linear-gradient(45deg,transparent 
 .bar{height:4px;border-radius:2px;background:var(--surface2);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--accent);transition:width .4s}
 
-/* List view */
-.table{width:100%;border-collapse:collapse;font-size:14px}
-.table th{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line2)}
-.table td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}
-.table tr.row{cursor:pointer}
-.table tr.row:hover td{background:var(--surface)}
-.table .thumb{width:96px;height:36px;object-fit:cover;border-radius:4px;display:block;background:#120a24}
-.table .num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .empty-state{border:1px dashed var(--line2);border-radius:var(--r);padding:40px 16px;text-align:center;color:var(--ink2)}
 
 /* Detail */
@@ -196,17 +184,12 @@ dialog::backdrop{background:#020812b3;backdrop-filter:blur(3px)}
 .field{display:grid;gap:4px;grid-column:span 3}
 .field.wide{grid-column:1/-1}.field.third{grid-column:span 2}
 .field label{font-size:13px;color:var(--ink2)}
-.choice{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.choice label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line2);border-radius:10px;padding:12px;cursor:pointer;background:var(--surface)}
-.choice label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
-.choice input{margin-top:4px;accent-color:var(--accent)}
-.choice b{display:block;font-size:14px}
-.choice span{font-size:12px;color:var(--ink2)}
+details.optional summary{cursor:pointer;color:var(--ink2);font-size:14px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--surface2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 16px;font-size:14px;opacity:0;transition:.2s;pointer-events:none;z-index:50;max-width:calc(100vw - 32px)}
 .toast.on{opacity:1;transform:translateX(-50%)}
 
 @media (max-width:900px){.cat-hero{grid-template-columns:1fr}.d-grid{grid-template-columns:1fr}}
-@media (max-width:640px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cat-hero h1{font-size:32px}.d-hero h1{font-size:26px}.form .field,.form .field.third{grid-column:1/-1}.choice{grid-template-columns:1fr}.table .hide-s{display:none}.count{margin-left:0;width:100%}}
+@media (max-width:640px){.cat-hero h1{font-size:32px}.d-hero h1{font-size:26px}.form .field,.form .field.third{grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 .pill.uploading,.pill.downloading,.pill.queued,.pill.analysing{color:var(--accent)}
@@ -265,20 +248,21 @@ dialog::backdrop{background:#020812b3;backdrop-filter:blur(3px)}
     <p class="muted" style="font-size:12px;margin-top:6px">The file is downloaded to this machine, then analysed like an upload.</p>
    </div>
    <div class="form">
-    <div class="field wide"><label for="fPlace">Where it was recorded</label><input class="input" id="fPlace" placeholder="e.g. off Santa Rosa Island, Channel Islands" required></div>
-    <div class="field"><label for="fStation">Station or device</label><input class="input" id="fStation" placeholder="e.g. SoundTrap ST600"></div>
-    <div class="field"><label for="fHabitat">Habitat</label><select class="input" id="fHabitat"></select></div>
-    <div class="field third"><label for="fDate">Date recorded</label><input class="input" id="fDate" type="date"></div>
-    <div class="field third"><label for="fLat">Latitude</label><input class="input mono" id="fLat" inputmode="decimal" placeholder="34.04"></div>
-    <div class="field third"><label for="fLon">Longitude</label><input class="input mono" id="fLon" inputmode="decimal" placeholder="-120.08"></div>
-    <div class="field third"><label for="fDepth">Depth (m)</label><input class="input mono" id="fDepth" inputmode="decimal" placeholder="17"></div>
-    <div class="field wide"><label for="fNote">Notes</label><textarea class="input" id="fNote" rows="2" maxlength="2000" placeholder="Conditions on the day, what to listen for. Said in the teaser as written."></textarea></div>
+    <div class="field wide"><label for="fPlace">Where was it recorded?</label><input class="input" id="fPlace" placeholder="e.g. off Santa Rosa Island, Channel Islands" required></div>
+    <div class="field"><label for="fDepth">Depth in metres</label><input class="input mono" id="fDepth" inputmode="decimal" placeholder="17"></div>
+    <div class="field"><label for="fDate">Date recorded</label><input class="input" id="fDate" type="date"></div>
    </div>
-   <div class="choice" role="radiogroup" aria-label="When to analyse">
-    <label><input type="radio" name="when" value="now" checked><span><b>Analyse now</b><span>Find and group its sounds. Roughly 2–4 minutes per hour of audio.</span></span></label>
-    <label><input type="radio" name="when" value="later"><span><b>Keep for later</b><span>Store it with its notes; start the analysis whenever you like.</span></span></label>
-   </div>
-   <label class="check"><input type="checkbox" id="fVideo" checked><span>Make a narrated teaser video<span>A one-minute video for sharing, with a spoken script. Adds about 5–10 minutes.</span></span></label>
+   <details class="optional"><summary>More details (optional)</summary>
+    <div class="form" style="margin-top:12px">
+     <div class="field"><label for="fLat">Latitude</label><input class="input mono" id="fLat" inputmode="decimal" placeholder="34.04"></div>
+     <div class="field"><label for="fLon">Longitude</label><input class="input mono" id="fLon" inputmode="decimal" placeholder="-120.08"></div>
+     <div class="field"><label for="fHabitat">Habitat</label><select class="input" id="fHabitat"></select></div>
+     <div class="field"><label for="fStation">Station or device</label><input class="input" id="fStation" placeholder="e.g. SoundTrap ST600"></div>
+     <div class="field wide"><label for="fNote">Notes</label><textarea class="input" id="fNote" rows="2" maxlength="2000" placeholder="Conditions on the day, what to listen for. Said in the teaser as written."></textarea></div>
+     <label class="check field wide"><input type="checkbox" id="fVideo" checked><span>Make a short teaser video<span>A narrated vertical video for sharing. Adds a few minutes.</span></span></label>
+     <label class="check field wide"><input type="checkbox" id="fLater"><span>Don't analyse it yet<span>Keep it in the library and start the analysis later.</span></span></label>
+    </div>
+   </details>
   </div>
   <div class="dlg-foot"><span class="muted" style="font-size:12px;margin-right:auto" id="addHint"></span><button class="btn" value="cancel" type="submit">Cancel</button><button class="btn primary" id="addGo" value="add" type="submit">Add to library</button></div>
  </form>
@@ -293,7 +277,7 @@ const BUSY = ["uploading", "downloading", "queued", "analysing"];
 const STEPS = ["Getting the file", "Checking the file", "Finding sounds", "Recognising what made them", "Writing and narrating the teaser", "Rendering the teaser video", "Preparing the listening page"];
 const PREFS = "voxmaris:library:view";  // only how the list is shown; everything else is in the database
 const local = { get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
-let prefs = Object.assign({ status: "all", habitat: "", sort: "added", view: "grid" }, local.get(PREFS, {}));
+let prefs = Object.assign({ status: "all", habitat: "", sort: "added" }, local.get(PREFS, {}));
 let query = "";
 let DATA = { recordings: [], map: null }, loaded = false, failedLoad = false;
 const uploads = {};  // id -> share uploaded, while this page sends a file
@@ -375,38 +359,21 @@ async function removeRec(r) {
 }
 function card(r) {
   const busy = BUSY.includes(r.status);
-  const facts = el("div", { class: "facts" },
-    r.recorded_on && el("span", {}, r.recorded_on), r.depth_m != null && el("span", {}, `${fmt(r.depth_m)} m deep`),
-    r.sounds ? el("span", {}, el("b", {}, fmt(r.sounds)), " sounds") : null);
-  const foot = r.status === "ready" ? el("div", { class: "foot" },
-      el("span", {}, r.marked ? `${fmt(r.marked)} identified` : "Not listened to yet"), el("span", { class: "grow" }),
-      !r.video && r.make_video && r.video_error ? el("span", { class: "err", title: r.video_error }, "No teaser video") : null,
-      r.video ? el("a", { class: "teaser", href: `${pageOf(r)}video.mp4`, download: `${r.id}-teaser.mp4`, title: "Download the teaser video", onclick: (e) => e.stopPropagation() }, icon("M12 4v12M7 11l5 5 5-5M5 20h14", 13), "Teaser") : null)
-    : null;
+  const facts = el("div", { class: "facts" }, [r.depth_m != null ? `${fmt(r.depth_m)} m deep` : null, r.recorded_on ? r.recorded_on.replace(/ \(approximate\)/, "") : null,
+    r.status === "ready" && r.sounds ? `${fmt(r.sounds)} sounds` : null].filter(Boolean).join(" · "));
+  const foot = r.status === "ready" && r.marked ? el("div", { class: "foot" }, el("span", { class: "done" }, `${fmt(r.marked)} identified by you`)) : null;
   const link = el("a", { class: "card", href: hrefOf(r), "data-id": r.id, onmouseenter: () => hot(r.id, true), onmouseleave: () => hot(r.id, false) },
-    el("div", { class: "cover" }, coverOf(r), pill(r), r.duration_s ? el("span", { class: "dur" }, hrs(r.duration_s)) : null),
+    el("div", { class: "cover" }, coverOf(r), r.status !== "ready" ? pill(r) : null, r.video ? el("span", { class: "has-video" }, icon("M8 5v14l11-7z", 12), "Teaser") : null,
+      r.duration_s ? el("span", { class: "dur" }, hrs(r.duration_s)) : null),
     el("div", { class: "body" },
       el("div", { class: "place" }, r.place || r.id),
-      el("div", { class: "sub" }, [r.station, r.habitat].filter(Boolean).join(" · ") || r.file_name),
       facts,
       busy ? [el("div", { class: "stage" }, r.stage || STATUS[r.status]), el("div", { class: "bar" }, el("i", { style: `width:${share(r) * 100}%` }))] : null,
       r.status === "failed" ? el("div", { class: "err" }, r.error) : null,
-      r.status === "ready" && r.named && r.named.length ? el("div", { class: "tags" }, r.named.slice(0, 3).map((n) => el("span", { class: "tag named" }, n.replace(/ \((probable|possible)\)/, "")))) : null,
+      r.status === "ready" && r.named && r.named.length ? el("div", { class: "tags" }, r.named.slice(0, 2).map((n) => el("span", { class: "tag named" }, n.replace(/ \((probable|possible)\)/, "")))) : null,
       foot));
   return el("div", { class: "card-wrap" }, link,
     r.status !== "analysing" ? el("button", { class: "icon-btn", type: "button", title: "Remove from the library", "aria-label": `Remove ${r.place}`, onclick: () => removeRec(r) }, icon("M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3")) : null);
-}
-function rowOf(r) {
-  const open = () => { location.href = hrefOf(r); };
-  return el("tr", { class: "row", tabindex: "0", onclick: open, onkeydown: (e) => { if (e.key === "Enter") open(); } },
-    el("td", {}, r.status === "ready" ? el("img", { class: "thumb", src: `/media/${encodeURIComponent(r.id)}/cover.jpg`, alt: "" }) : el("div", { class: "thumb" })),
-    el("td", {}, el("div", { style: "font-weight:600" }, r.place || r.id), el("div", { class: "muted mono", style: "font-size:12px" }, r.id)),
-    el("td", { class: "hide-s" }, r.recorded_on || "—"),
-    el("td", { class: "num hide-s" }, r.depth_m != null ? fmt(r.depth_m) + " m" : "—"),
-    el("td", { class: "num" }, r.duration_s ? hrs(r.duration_s) : "—"),
-    el("td", { class: "num hide-s" }, r.sounds ? fmt(r.sounds) : "—"),
-    el("td", { class: "num hide-s" }, r.marked ? fmt(r.marked) : "—"),
-    el("td", {}, pill(r)));
 }
 function hot(id, on) { const p = document.querySelector(`.map .pin[data-id="${CSS.escape(id)}"]`); if (p) p.classList.toggle("hot", on); }
 function xy(r) {
@@ -432,27 +399,19 @@ function renderCatalogue() {
   view.replaceChildren(
     el("section", { class: "cat-hero" },
       el("div", { class: "intro" },
-        el("div", {}, el("p", { class: "eyebrow" }, "Hydrophone recordings"), el("h1", {}, "The library"),
-          el("p", { class: "lede" }, list.length ? "Every recording you have added. Open one to listen through what the detector found, best first, and mark what each sound is." : "Nothing here yet. Add a hydrophone recording to find its sounds, make a teaser video and start listening.")),
-        el("div", { class: "stats" },
-          el("div", { class: "stat" }, el("b", {}, list.length), el("span", {}, "recordings")),
-          el("div", { class: "stat" }, el("b", {}, Math.round(list.reduce((s, r) => s + (r.duration_s || 0), 0) / 3600)), el("span", {}, "hours of sound")),
-          el("div", { class: "stat" }, el("b", {}, fmt(ready.reduce((s, r) => s + (r.sounds || 0), 0))), el("span", {}, "sounds found")),
-          el("div", { class: "stat" }, el("b", {}, fmt(marked)), el("span", {}, "identified")))),
+        el("div", {}, el("h1", {}, "The library"),
+          el("p", { class: "lede" }, list.length ? "Underwater recordings from around the world. Open one to hear what was found in it and say what each sound is." : "Nothing here yet. Add a hydrophone recording to find its sounds and start listening."),
+          list.length ? el("p", { class: "totals" }, [`${list.length} recordings`, `${fmt(Math.round(list.reduce((s, r) => s + (r.duration_s || 0), 0) / 3600))} hours of sound`, `${fmt(ready.reduce((s, r) => s + (r.sounds || 0), 0))} sounds found`, marked ? `${fmt(marked)} identified` : null].filter(Boolean).join(" · ")) : null)),
       m ? el("div", { class: "map", role: "group", "aria-label": "Where the recordings were made", style: `aspect-ratio:${m.east - m.west}/${m.north - m.south}` },
-        el("img", { src: "/media/relief.jpg", alt: "" }), list.map(pinFor), el("span", { class: "legend" }, `${sites.size} site${sites.size === 1 ? "" : "s"} · Natural Earth relief`)) : el("div")),
+        el("img", { src: "/media/relief.jpg", alt: "" }), list.map(pinFor), el("span", { class: "legend" }, `${sites.size} place${sites.size === 1 ? "" : "s"}`)) : el("div")),
     list.length ? el("div", { class: "toolbar" },
       el("label", { class: "search" }, icon("M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5"),
-        el("input", { class: "input", type: "search", id: "q", placeholder: "Search place, station, species, file…", value: query, "aria-label": "Search recordings", oninput: (e) => { query = e.target.value; renderList(); } })),
+        el("input", { class: "input", type: "search", id: "q", placeholder: "Search places or sounds", value: query, "aria-label": "Search recordings", oninput: (e) => { query = e.target.value; renderList(); } })),
       el("div", { class: "chips", id: "statusChips", role: "group", "aria-label": "Status" }),
       el("select", { class: "input", "aria-label": "Habitat", onchange: (e) => { setPrefs({ habitat: e.target.value }); renderList(); } },
         el("option", { value: "" }, "All habitats"), [...new Set(list.map((r) => r.habitat).filter(Boolean))].sort().map((h) => el("option", { value: h, selected: prefs.habitat === h }, h))),
       el("select", { class: "input", "aria-label": "Sort", onchange: (e) => { setPrefs({ sort: e.target.value }); renderList(); } },
-        Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: prefs.sort === k }, label))),
-      el("div", { class: "seg", role: "group", "aria-label": "View" },
-        el("button", { type: "button", "aria-pressed": String(prefs.view === "grid"), "aria-label": "Grid", title: "Grid", onclick: () => { setPrefs({ view: "grid" }); renderCatalogue(); } }, icon("M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z")),
-        el("button", { type: "button", "aria-pressed": String(prefs.view === "list"), "aria-label": "List", title: "List", onclick: () => { setPrefs({ view: "list" }); renderCatalogue(); } }, icon("M4 6h16M4 12h16M4 18h16"))),
-      el("span", { class: "count", id: "count" })) : null,
+        Object.entries(SORTS).map(([k, [label]]) => el("option", { value: k, selected: prefs.sort === k }, label)))) : null,
     el("div", { id: "results", style: list.length ? "" : "margin-top:24px" }));
   if (focused) { const q = $("#q"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   renderList();
@@ -466,19 +425,16 @@ function renderList() {
     return;
   }
   const counts = { all: list.length, ready: list.filter((r) => r.status === "ready").length, progress: list.filter((r) => BUSY.includes(r.status) || r.status === "waiting").length, attention: list.filter((r) => r.status === "failed").length };
+  const mixed = counts.ready < counts.all || prefs.status !== "all";
+  $("#statusChips").hidden = !mixed;
   $("#statusChips").replaceChildren(...[["all", "All"], ["ready", "Ready"], ["progress", "In progress"], ["attention", "Failed"]]
-    .filter(([k]) => k === "all" || counts[k] > 0 || prefs.status === k)
+    .filter(([k]) => mixed && (k === "all" || counts[k] > 0 || prefs.status === k))
     .map(([k, label]) => el("button", { class: "chip", type: "button", "aria-pressed": String(prefs.status === k), onclick: () => { setPrefs({ status: k }); renderList(); } }, label, el("span", { class: "n" }, counts[k]))));
   const shown = list.filter(matches).sort(SORTS[prefs.sort][1]);
-  $("#count").textContent = shown.length === list.length ? `${shown.length} recordings` : `${shown.length} of ${list.length} recordings`;
   for (const p of document.querySelectorAll(".map .pin")) p.style.opacity = shown.some((r) => r.id === p.dataset.id) ? "1" : ".25";
   if (!shown.length) {
     res.replaceChildren(el("div", { class: "empty-state" }, el("p", {}, "Nothing matches."), el("p", { style: "margin-top:12px" },
       el("button", { class: "btn small", type: "button", onclick: () => { query = ""; setPrefs({ status: "all", habitat: "" }); renderCatalogue(); } }, "Clear filters"))));
-  } else if (prefs.view === "list") {
-    res.replaceChildren(el("table", { class: "table" },
-      el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", {}, "Recording"), el("th", { class: "hide-s" }, "Recorded"), el("th", { class: "num hide-s" }, "Depth"), el("th", { class: "num" }, "Length"), el("th", { class: "num hide-s" }, "Sounds"), el("th", { class: "num hide-s" }, "Identified"), el("th", {}, "Status"))),
-      el("tbody", {}, shown.map(rowOf))));
   } else {
     res.replaceChildren(el("div", { class: "grid" }, shown.map(card)));
   }
@@ -620,7 +576,7 @@ $("#addForm").addEventListener("submit", async (e) => {
   const base = {
     place: $("#fPlace").value.trim(), station: $("#fStation").value.trim(), habitat: $("#fHabitat").value, recorded_on: date,
     lat: num("#fLat"), lon: num("#fLon"), depth_m: num("#fDepth"), note: $("#fNote").value.trim(),
-    analyse: $("input[name=when]:checked").value === "now", make_video: $("#fVideo").checked,
+    analyse: !$("#fLater").checked, make_video: $("#fVideo").checked,
   };
   const go = $("#addGo"); go.disabled = true;
   try {

@@ -1,13 +1,6 @@
 // The game rules of the listening page, kept apart from the page so they can be tested.
 const NEEDS_NOTE = "Other";
-const DECK = 4; // cards on screen per group at once
-const LEVELS = [
-  [100, "Soundscape mapper"],
-  [40, "Sound detective"],
-  [15, "Hydrophone hand"],
-  [5, "Ear in the water"],
-  [0, "Just listening"],
-];
+const DECK = 3; // cards on screen per group at once
 
 // A mark is {label, note, certainty, flag, state}. State is "done" (identified), "skip" (come
 // back to it) or "noise" (the detector's box holds no sound, so it is not one to identify).
@@ -33,32 +26,6 @@ function counts(ids, marks) {
   return c;
 }
 
-// The share of the recording's real sounds identified: found sounds less the boxes marked as
-// noise. It reads 100% only when every one is.
-function share(done, total, noise = 0) {
-  const real = total - noise;
-  if (!real || !done) return { value: 0, text: "0%" };
-  total = real;
-  const v = (100 * done) / total;
-  let text;
-  if (done === total) text = "100%";
-  else if (v < 0.01) text = "<0.01%";
-  else if (v < 1) text = v.toFixed(2) + "%";
-  else if (v < 10) text = v.toFixed(1) + "%";
-  else text = Math.min(99, Math.floor(v)) + "%";
-  return { value: v, text };
-}
-
-// Levels count sounds identified, so the first ones come quickly even in a huge recording.
-function level(done) {
-  return LEVELS.find(([floor]) => done >= floor)[1];
-}
-
-function nextLevel(done) {
-  const higher = LEVELS.filter(([floor]) => floor > done).pop();
-  return higher ? { name: higher[1], at: higher[0] } : null;
-}
-
 // What the recording needs next: nothing waiting means every found sound has an answer.
 function finished(ids, marks) {
   const c = counts(ids, marks);
@@ -70,5 +37,5 @@ function csvRow(cells) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { state, canIdentify, deck, counts, share, level, nextLevel, finished, csvRow };
+  module.exports = { state, canIdentify, deck, counts, finished, csvRow };
 }
