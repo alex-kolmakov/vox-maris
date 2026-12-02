@@ -54,6 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="model profile for difficult recordings, for example local; omit to stop at triage",
     )
     run.add_argument("--video", action="store_true", help="also make the narrated video")
+    run.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="name the sounds and write the plan a page or teaser needs, without making a video",
+    )
     run.add_argument("--title", default=None, help="title shown on screen; never sent to a model")
     run.add_argument(
         "--voice",
@@ -286,13 +291,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         profile = load_profile(args.agent)
         agent = AgentConfig(profile=profile, make_model=lambda: build_model(profile))
     media = None
-    if args.video:
+    if args.video or args.plan_only:
         repo = WORKERS.parent
         try:
             commit = require_committed(repo)
         except DirtyRepositoryError as exc:
-            sys.stderr.write(f"{exc}\n")
-            return 2
+            if not args.plan_only:  # only a video must be remade exactly
+                sys.stderr.write(f"{exc}\n")
+                return 2
+            commit = ""
         meta = read_meta(json.loads(args.meta.read_text())) if args.meta else {}
         settings = {
             "voice": args.voice,
@@ -318,6 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             page_url=args.page_url,
             manifest=manifest,
             dive=load_video_profile(args.dive) if args.dive else None,
+            render=not args.plan_only,
         )
     tools = None
     if media is not None and media.dive is not None:

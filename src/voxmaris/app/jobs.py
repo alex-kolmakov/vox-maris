@@ -311,7 +311,8 @@ def run_command(rec: Recording, meta: Path, runs: Path) -> list[str]:
     """The `voxmaris run` command for a recording, as a person would type it."""
     cmd = [sys.executable, "-m", "voxmaris", "run", rec.file_path, f"--id={rec.id}",
            f"--runs-dir={runs}", f"--meta={meta}", f"--title={rec.place or rec.id}"]  # fmt: skip
-    return [*cmd, "--video"] if rec.make_video else cmd
+    # without a teaser the sounds are still named and planned: the page and a later teaser need it
+    return [*cmd, "--video"] if rec.make_video else [*cmd, "--plan-only"]
 
 
 def failure(code: int, run_dir: Path, log: Path) -> str:

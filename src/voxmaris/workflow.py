@@ -129,6 +129,9 @@ class MediaConfig:
     script_from: str = ""
     manifest: dict[str, Any] = field(default_factory=dict)
     dive: VideoProfile | None = None  # make AI footage for the prelude (opt-in, costs money)
+    # False: name the sounds and write the plan (what a listening page and a later teaser need),
+    # but no script, voice or video
+    render: bool = True
 
 
 @dataclass(frozen=True)
@@ -509,6 +512,8 @@ def _make_video(
     plan, facts = _plan_teaser(
         deps, media, minutes, found, clear, percussive, report, source, outcome
     )
+    if not media.render:
+        return
     script = _settle_script(deps, plan, facts, outcome)
     if script is None:
         return

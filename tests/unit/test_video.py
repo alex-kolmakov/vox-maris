@@ -97,6 +97,37 @@ def test_whole_video_is_made_and_passes_its_checks(
     assert json.loads((artifacts / "plan.json").read_text())["segments"][0]["id"] == "m_prelude"
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_without_a_video_the_sounds_are_still_planned(
+    tmp_path: Path, limits: Limits, worker: Path
+) -> None:
+    """A recording with its teaser off still gets the plan and soundscape its page is built from,
+    and nothing is written, voiced or rendered."""
+    write(tmp_path / "a.wav", noise(180, RATE), RATE)
+    media = MediaConfig(
+        python=sys.executable, worker=str(worker), voice="bf_emma", title="Test",
+        meta={"place": "a test tank", "depth_m": 30.0}, render=False,
+    )  # fmt: skip
+
+    class NoWhales(FindWhales):
+        isolation = Isolation.INLINE
+
+        def run(self, inp: WhalesInput, ctx: ToolContext) -> ToolResult[WhaleRuns]:
+            return ToolResult(WhaleRuns(runs={}))
+
+    summary = run_recording(
+        Record(id="r1", source_path=str(tmp_path / "a.wav")),
+        tmp_path / "runs",
+        limits=limits.model_copy(update={"chunk_s": 60.0}),
+        media=media,
+        tools=ToolSet(whales=NoWhales()),
+    )
+    artifacts = tmp_path / "runs/r1/artifacts"
+    assert summary.status is RunStatus.COMPLETED, summary.reason
+    assert (artifacts / "plan.json").is_file() and (artifacts / "soundscape.json").is_file()
+    assert summary.script_source == "" and not (artifacts / "video.mp4").exists()
+
+
 def _video(tmp_path: Path) -> Path:
     path = tmp_path / "v.mp4"
     render_video._ffmpeg(
