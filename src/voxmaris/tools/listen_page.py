@@ -288,6 +288,8 @@ def _write_page(
         "capped": bool(plan.get("capped")), "low_hz": render_video.LOW_SOUND_HZ,
         "speed_up": render_video.SPEED_UP, "partial": len(shown) < total,
         "originals": found_in if found_in is not None else originals_of_run(run_dir, plan),
+        # served by the library app: answers always go to its database, never only to a browser
+        "library": bool(home),
     }  # fmt: skip
     text = json.dumps(data).replace("<", "\\u003c")
     (out_dir / "data.js").write_text(f"const DATA = {text};\n")

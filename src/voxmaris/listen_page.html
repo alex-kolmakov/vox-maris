@@ -218,7 +218,7 @@ const FLAGS = [["", "Fits"], ["cuts", "Cuts the sound"], ["several", "Holds seve
 const FLAG_LONG = { "": "The box fits the sound", cuts: "The box cuts the sound short", several: "The box holds several sounds" };
 const $ = (id) => document.getElementById(id);
 const who = () => ($("who").value.trim() || "me").slice(0, 40);
-const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }, drop(k) { try { localStorage.removeItem(k); } catch (e) {} } };
 let marks = {}, db = false, activeId = null, activeGroup = 0, lastSure = store.get("voxmaris:sure") || "probable", autoplay = store.get("voxmaris:auto") === "1";
 let playing = null;
 const history = [], unsaved = new Map();
@@ -272,23 +272,36 @@ async function flush() {
     catch (e) { status("bad", `Not saved (${unsaved.size} waiting): ${e.message}. Is the server still running? Your answers stay here until it is.`); return; }
   }
   status("ok", "Saved", "Your answers are stored in the database.");
+  store.drop(localKey());
 }
 function send(id, mark, record = true) {
   if (record) history.push({ id, prev: marks[id] });
   if (mark) marks[id] = mark; else delete marks[id];
   render(); showSharedAnswer();
-  if (!db) { saveLocal(); return; }
+  if (!db) { saveLocal(); return; }  // while away (or with no library), this browser keeps it
   unsaved.set(id, mark);
   flush();
 }
+// What this browser kept: answers given while the server could not be reached (or, for a page
+// with no library behind it, all of them).
+const kept = () => { try { return JSON.parse(store.get(localKey()) || "{}"); } catch (e) { return {}; } };
+let away = false;  // a library page that cannot reach its server right now
+async function reachable() {
+  try { const r = await fetch("api/marks?annotator=" + encodeURIComponent(who())); return r; } catch (e) { return null; }
+}
 async function load() {
-  marks = {}; db = false; unsaved.clear(); history.length = 0;
-  try {
-    const r = await fetch("api/marks?annotator=" + encodeURIComponent(who()));
-    if (r.ok) { marks = (await r.json()).marks; db = true; }
-  } catch (e) {}
-  if (!db) { try { marks = JSON.parse(store.get(localKey()) || "{}"); } catch (e) {} }
-  if (db) status("ok", "Saved", "Your answers are stored in the database.");
+  marks = {}; db = false; away = false; unsaved.clear(); history.length = 0;
+  const r = await reachable();
+  if (r && r.ok) {
+    marks = (await r.json()).marks; db = true;
+    // answers kept in this browser while the server was away go to the database now
+    for (const [id, m] of Object.entries(kept())) if (!marks[id]) { marks[id] = m; unsaved.set(id, m); }
+  } else {
+    marks = kept();
+    away = DATA.library;  // a library page waits for its server; a plain folder has none
+  }
+  if (db) { status("ok", "Saved", "Your answers are stored in the database."); if (unsaved.size) flush(); else store.drop(localKey()); }
+  else if (away) { status("bad", "Can't reach the server right now. Your answers are kept in this browser and sent as soon as it's back."); setTimeout(retryServer, 5000); }
   else status("local", "Saved in this browser only", "No database is connected. Download your answers to keep them elsewhere.");
   document.querySelectorAll(".export").forEach((a) => {
     a.textContent = "Download your answers";
@@ -300,7 +313,15 @@ async function load() {
   const first = order.findIndex((ids) => deck(ids, marks).length);
   showGroup(deck(order[activeGroup], marks).length ? activeGroup : first < 0 ? 0 : first);
 }
-$("retry").onclick = flush;
+$("retry").onclick = () => (away ? retryServer() : flush());
+// While away, look for the server again; once it answers, reload the answers from it (and send
+// what this browser kept).
+async function retryServer() {
+  if (!away) return;
+  const r = await reachable();
+  if (r && r.ok) { load(); pop("Connected again: your answers are saved"); }
+  else setTimeout(retryServer, 5000);
+}
 addEventListener("beforeunload", (e) => { if (unsaved.size) { e.preventDefault(); e.returnValue = ""; } });
 
 const sections = DATA.groups.map((g, i) => {
@@ -517,12 +538,14 @@ function renderGroup(i) {
 
 function render() {
   DATA.groups.forEach((_, i) => renderGroup(i));
-  const all = DATA.sounds.map((s) => s[0]), c = counts(all, marks), real = DATA.total - c.noise;
-  const pct = real ? Math.min(100, 100 * c.done / real) : 0;
-  $("gaugeFill").style.width = (c.done ? Math.max(pct, 1) : 0) + "%"; $("gauge").setAttribute("aria-valuenow", Math.round(pct));
-  $("counts").replaceChildren(c.done
-    ? el("span", {}, el("b", { textContent: c.done.toLocaleString() }), ` identified so far${c.skip ? `, ${c.skip} skipped` : ""}`)
-    : "Nothing identified yet. Start with the first sound below.");
+  const all = DATA.sounds.map((s) => s[0]), c = counts(all, marks);
+  // every sound with an answer is progress, identified or just noise; a skip is not an answer yet
+  const answered = c.done + c.noise, pct = DATA.total ? Math.min(100, 100 * answered / DATA.total) : 0;
+  $("gaugeFill").style.width = (answered ? Math.max(pct, 1) : 0) + "%"; $("gauge").setAttribute("aria-valuenow", Math.round(pct));
+  const parts = [c.done && `${c.done.toLocaleString()} identified`, c.noise && `${c.noise.toLocaleString()} just noise`, c.skip && `${c.skip.toLocaleString()} skipped`].filter(Boolean);
+  $("counts").replaceChildren(answered
+    ? el("span", {}, el("b", { textContent: answered.toLocaleString() }), ` of ${DATA.total.toLocaleString()}${DATA.capped ? "+" : ""} answered: ${parts.join(", ")}`)
+    : c.skip ? `${c.skip} skipped so far. Start with the first sound below.` : "Nothing answered yet. Start with the first sound below.");
   const f = finished(all, marks), box = $("finish");
   box.hidden = !f.none_left;
   if (f.none_left) {
