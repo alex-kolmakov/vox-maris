@@ -42,6 +42,7 @@ from voxmaris.app.dispatch import Dispatch
 from voxmaris.app.jobs import (
     PAGE_STAGE,
     RELIEF_KEY,
+    TEASER_RUN,
     Context,
     UnsafeLink,
     check_link,
@@ -324,6 +325,7 @@ def remove(rec_id: RecId, app: App, db: Db) -> Response:
         app.storage.remove(prefix)
     if brought:
         shutil.rmtree(app.settings.runs / rec_id, ignore_errors=True)
+    shutil.rmtree(app.settings.runs / TEASER_RUN.format(rec_id), ignore_errors=True)
     db.delete(rec)
     db.commit()
     app.pages.forget(rec_id)
