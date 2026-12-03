@@ -1,6 +1,6 @@
 [project]
 name = "voxmaris"
-version = "0.1.0"
+version = "0.2.0"
 description = "Upload any hydrophone recording; get a page, a teaser video and every detected sound."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
