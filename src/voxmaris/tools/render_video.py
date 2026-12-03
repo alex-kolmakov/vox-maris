@@ -381,7 +381,6 @@ class Studio:
             BackgroundLoop(
                 Path(background),
                 self.size,
-                bool(self.plan.get("water_grade")),
                 still=bool(self.plan.get("still_camera")),
             )
             if background

@@ -17,31 +17,24 @@ from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image, ImageFilter
+from PIL import Image
 
 ZOOM_PER_LOOP = 0.18  # how much closer the picture gets over one pass of the clip
 DISSOLVE_SHARE = 0.2  # the last part of each pass, where it dissolves into the next
 TURN_DEG = 4.0  # a slow sway of the picture, so it never quite repeats...
 TURN_PERIOD_S = 90.0  # ...too slow to read as back and forth
-WATER_TOP = (16, 58, 74)  # graded "water": a faint light from above...
-WATER_DEEP = (3, 12, 18)  # ...fading to near black below
-SNOW = (0.78, 0.9, 0.92)  # bright specks become pale marine snow, not blue stars
 
 Frame = NDArray[np.uint8]
 
 
 class BackgroundLoop:
-    def __init__(
-        self, clip: Path, size: tuple[int, int], water: bool = False, still: bool = False
-    ) -> None:
+    def __init__(self, clip: Path, size: tuple[int, int], still: bool = False) -> None:
         """`still` keeps the picture where it is (no zoom, no turn): for footage with something
         fixed in it, such as an ROV light cone, which must not tilt or swell."""
         self.size = size
         self.zoom = 0.0 if still else ZOOM_PER_LOOP
         self.turn = 0.0 if still else TURN_DEG
         self.frames, self.fps = _read(clip, size)
-        if water:
-            self.frames = [grade_as_water(frame) for frame in self.frames]
         self.length_s = len(self.frames) / self.fps
 
     def frame_at(self, t: float) -> Frame:
@@ -79,21 +72,6 @@ class BackgroundLoop:
         ).rotate(turn, resample=Image.Resampling.BILINEAR)
         left, top = (big.width - width) // 2, (big.height - height) // 2
         return np.asarray(big.crop((left, top, left + width, top + height)))
-
-
-def grade_as_water(frame: Frame) -> Frame:
-    """A dark clip graded to read as deep water rather than a night sky: the dark becomes a
-    blue-green column lit faintly from above, the bright specks pale drifting particles."""
-    height = frame.shape[0]
-    light = np.linspace(1.0, 0.0, height)[:, None, None] ** 1.6
-    column = np.array(WATER_DEEP, np.float32) + light * (
-        np.array(WATER_TOP, np.float32) - np.array(WATER_DEEP, np.float32)
-    )
-    soft = np.asarray(Image.fromarray(frame).filter(ImageFilter.GaussianBlur(1.6)), np.float32)
-    brightness = soft.max(axis=2, keepdims=True) / 255.0
-    specks = np.clip(brightness * 1.25, 0.0, 1.0) * 255.0 * np.array(SNOW, np.float32)
-    out: Frame = np.clip(column + specks * 0.85, 0, 255).astype(np.uint8)
-    return out
 
 
 def _read(clip: Path, size: tuple[int, int]) -> tuple[list[Frame], float]:
