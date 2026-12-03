@@ -2,7 +2,7 @@
 
 # Vox Maris
 
-[![check](https://github.com/alex-kolmakov/vox-maris/actions/workflows/check.yml/badge.svg)](https://github.com/alex-kolmakov/vox-maris/actions/workflows/check.yml)
+[![ci](https://img.shields.io/badge/ci-GitHub%20Actions-47315f)](https://github.com/alex-kolmakov/vox-maris/actions/workflows/check.yml)
 [![release](https://img.shields.io/badge/release-v0.2.0-f0628c)](https://github.com/alex-kolmakov/vox-maris/releases/tag/v0.2.0)
 ![python](https://img.shields.io/badge/python-3.12-812581)
 ![licence](https://img.shields.io/badge/licence-MIT-b5367a)
