@@ -2,6 +2,11 @@
 
 # Vox Maris
 
+[![check](https://github.com/alex-kolmakov/vox-maris/actions/workflows/check.yml/badge.svg)](https://github.com/alex-kolmakov/vox-maris/actions/workflows/check.yml)
+[![release](https://img.shields.io/badge/release-v0.2.0-f0628c)](https://github.com/alex-kolmakov/vox-maris/releases/tag/v0.2.0)
+![python](https://img.shields.io/badge/python-3.12-812581)
+![licence](https://img.shields.io/badge/licence-MIT-b5367a)
+
 Upload a hydrophone recording and Vox Maris finds the sounds in it, names the ones it has evidence
 for, and gives you a listening page where people say what each sound is. It can also make a short
 vertical teaser video about the recording.
