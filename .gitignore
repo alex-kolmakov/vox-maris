@@ -19,6 +19,6 @@ data/
 *.key
 nebius-key.txt
 
-# prototype media is generated from the data folder by prototype/library/make_data.py
+# local media left over from the removed library prototype
 prototype/library/assets/
 nebius-*.txt
