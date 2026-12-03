@@ -59,7 +59,7 @@ STAGES = (
     Stage(("admit", "fingerprint", "inspect"), "Checking the file", 0.0, 0.0),
     Stage(("measure_chunks",), "Finding sounds", 0.04, 0.04),
     Stage(("sections", "whales", "deliberate"), "Recognising what made them", 0.7, 0.9),
-    Stage(("write_script", "dive_prompt", "dive", "narrate"),
+    Stage(("write_script", "narrate"),
           "Writing and narrating the teaser", 0.78, 0.97),
     Stage(("render",), "Rendering the teaser video", 0.9, 0.97),
 )  # fmt: skip

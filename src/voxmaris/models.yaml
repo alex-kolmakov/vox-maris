@@ -42,30 +42,3 @@ profiles:
     request_timeout_s: 120.0
     usd_per_1k_input: 0.0005
     usd_per_1k_output: 0.0015
-
-# Video for the dive prelude. Opt in with --dive (default profile: still, which costs nothing);
-# without --dive the prelude is the deterministic map zoom. Swap the model by naming another
-# profile (--dive omni); a new provider is one entry in tools/dive.py BACKENDS. Prices are shadow prices (to exercise the gpu_usd limit): confirm the
-# provider's current rate before relying on the cost report. Output carries the provider's
-# SynthID watermark, and every frame carries our own "AI-generated" tag.
-video:
-  still:
-    provider: still
-    model: still-image
-    resolution: 1080p
-    seconds: 10
-    request_timeout_s: 60.0
-    usd_per_second: 0.0
-    watermark: none
-    licence_note: Drawn locally with Pillow; no model and no licence terms apply.
-    tag: Placeholder image, dive prompt shown
-  omni:
-    provider: gemini
-    model: gemini-omni-1.2-flash
-    resolution: 720p
-    seconds: 10
-    request_timeout_s: 600.0
-    usd_per_second: 0.10
-    watermark: SynthID
-    licence_note: Gemini API terms; generated footage is labelled AI-generated on every frame.
-    tag: AI-generated footage

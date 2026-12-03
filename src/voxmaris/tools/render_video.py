@@ -34,12 +34,9 @@ from voxmaris.errors import PermanentError
 from voxmaris.runner import Tool, ToolContext, ToolResult
 from voxmaris.tools import background, overlays, prelude
 from voxmaris.tools.background import BackgroundLoop
-from voxmaris.tools.dive import DiveOutput
 from voxmaris.tools.narrate import NarrateOutput
 
 Audio = NDArray[np.float64]
-
-WIDTH, HEIGHT = 1920, 1080
 
 
 @dataclass(frozen=True)
@@ -91,7 +88,7 @@ LAYOUTS = {"landscape": LANDSCAPE, "vertical": VERTICAL}
 PRELUDE_FPS = 15
 PRELUDE_MIN_S = 8.0
 PRELUDE_VOICE_AT = 0.8
-HOOK_VOICE_AFTER_S = 0.4  # the narrator comes in this long after the opening sound has played
+HOOK_SOUND_AT_S = 0.4  # the opening sound starts this long into the hook
 BACKGROUND_FPS = 30
 HOOK_MAX_S = 3.0  # a cold open: only the first seconds of the busiest stretch
 HOOK_VOICE_IN_S = 2.0  # the narrator comes in over the sound, this far into it
@@ -104,15 +101,6 @@ SCRIM = (
     *(c / 255 for c in brand.rgb(brand.DARK["bg"])),
     0.55,
 )  # between a moving background and the text and pictures on it
-DIVE_FPS = 30
-DIVE_AFTER_S = 6.0  # under the surface, with the recording and the depth readout
-DIVE_LEAD_S = 0.5  # the voice is done this long before the camera goes under
-DIVE_MAX_STRETCH = 2.5  # how far the approach may be slowed so the voice fits inside it
-DIVE_ABOVE_DB = -12.0  # the bed above the surface, relative to the bed
-DIVE_UNDER_DB = 4.0  # and under it: the recording itself, a little louder than the bed
-DIVE_ENTRY_RAMP_S = 0.4
-DIVE_CARD_IN_S = (0.6, 1.4)
-DIVE_DEPTH_LEAD_S = 0.3
 AUDIO_RATE = 48000
 LEAD_S = 1.5  # silence between the voice and the sound it introduces
 BETWEEN_CLIPS_S = 1.2  # two sounds played back to back blur into one
@@ -185,7 +173,6 @@ class RenderInput(BaseModel):
     soundscape: str
     narration: NarrateOutput
     page_url: str = ""
-    dive: DiveOutput | None = None  # AI footage for the prelude; absent means the map zoom
 
 
 class VideoReport(BaseModel):
@@ -329,19 +316,6 @@ def _smooth(x: float) -> float:
 def _ramp(at: float, start: float, end: float) -> float:
     """0 before `start`, 1 after `end`, smooth in between."""
     return _smooth((at - start) / max(end - start, 1e-9))
-
-
-def _retime(src_s: float, breach_src: float, breach: float, total: float) -> str:
-    """Slow the approach so the surface is crossed at `breach`, and fill the rest after it."""
-    pre = breach / breach_src
-    post = (total - breach) / max(src_s - breach_src, 1e-6)
-    return (
-        f"[0:v]split[a][b];"
-        f"[a]trim=0:{breach_src},setpts=(PTS-STARTPTS)*{pre:.5f}[pre];"
-        f"[b]trim={breach_src},setpts=(PTS-STARTPTS)*{post:.5f}[post];"
-        f"[pre][post]concat=n=2:v=1:a=0,minterpolate=fps={DIVE_FPS}:mi_mode=blend,"
-        f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT}[v]"
-    )
 
 
 def _fewer_columns(
@@ -701,8 +675,6 @@ class Studio:
     # ---- the teaser's beats ----
     def _prelude(self, item: dict[str, Any]) -> float:
         """From space to the place, then down to the hydrophone, under the spoken context."""
-        if self.inp.dive is not None:
-            return self._dive_prelude(item, self.inp.dive)
         if self.background is not None:
             return self._map_into_water(item)
         sid = item["id"]
@@ -731,66 +703,6 @@ class Studio:
         )  # fmt: skip
         return total
 
-    # ---- the AI dive: one continuous clip, no fades or cuts into or out of it ----
-    def _dive_prelude(self, item: dict[str, Any], dive: DiveOutput) -> float:
-        """Where we are, said while the camera closes in; then the surface, the recording's own
-        sound, and the depth on screen. The voice is done before the camera goes under."""
-        sid = item["id"]
-        meta = self.plan.get("meta", {})
-        zones = [(float(z["bottom_m"]), str(z["name"])) for z in self.plan.get("zones", [])]
-        voice = self._narration(sid)
-        wanted = PRELUDE_VOICE_AT + voice.seconds + DIVE_LEAD_S
-        breach = min(max(wanted, dive.breach_s), dive.breach_s * DIVE_MAX_STRETCH)
-        total = breach + DIVE_AFTER_S
-        graph = _retime(dive.seconds, dive.breach_s, breach, total)
-        _ffmpeg(
-            "-i", str(self.artifacts / dive.reference), "-filter_complex", graph, "-map", "[v]",
-            "-t", f"{total:.3f}", str(self.frames_dir / f"{sid}_%04d.png"),
-        )  # fmt: skip
-        depth_m = float(meta["depth_m"]) if "depth_m" in meta else 0.0
-        for index, path in enumerate(sorted(self.frames_dir.glob(f"{sid}_*.png"))):
-            at = index / DIVE_FPS
-            image = Image.open(path).convert("RGB")
-            card = _ramp(at, *DIVE_CARD_IN_S) * (1 - _ramp(at, breach - 0.9, breach - 0.3))
-            if card > 0:
-                image = overlays.place_card(image, meta, card).convert("RGB")
-            under = at - breach - DIVE_DEPTH_LEAD_S
-            if depth_m and under > 0:
-                now = depth_m * _smooth(under / (total - breach - DIVE_DEPTH_LEAD_S - 0.5))
-                image = overlays.depth_readout(
-                    image, now, depth_m, zones, _ramp(under, 0.0, 0.6)
-                ).convert("RGB")
-            overlays.disclosure_tag(image, dive.tag).convert("RGB").save(path)
-        wave = self.frames_dir / f"{sid}.wav"
-        sf.write(
-            wave,
-            np.clip(self._dive_audio(voice, breach, total), -1, 1).astype(np.float32),
-            AUDIO_RATE,
-        )
-        _ffmpeg(
-            "-framerate", str(DIVE_FPS), "-i", str(self.frames_dir / f"{sid}_%04d.png"),
-            "-i", str(wave), "-vf", "format=yuv420p", "-t", f"{total:.3f}",
-            *_ENCODE_ARGS, str(self.frames_dir / f"{sid}.mp4"),
-        )  # fmt: skip
-        return total
-
-    def _dive_audio(self, voice: Voice, breach: float, total: float) -> Audio:
-        """A quiet sea above the surface, the recording itself right after the crossing."""
-        t = np.arange(int(total * AUDIO_RATE)) / AUDIO_RATE
-        entry = np.clip((t - (breach - 0.1)) / DIVE_ENTRY_RAMP_S, 0.0, 1.0)
-        above = self._bed(total)
-        mix = (
-            above * 10 ** (DIVE_ABOVE_DB / 20) * (1 - entry)
-            + above * 10 ** (DIVE_UNDER_DB / 20) * entry
-        )
-        if voice.seconds:
-            i = int(PRELUDE_VOICE_AT * AUDIO_RATE)
-            mix[i : i + len(voice.speech)] += voice.speech[: max(0, len(mix) - i)] * 0.9
-        edge = int(0.05 * AUDIO_RATE)  # only enough to avoid a click; no audible fade
-        mix[:edge] *= np.linspace(0, 1, edge)
-        mix[-edge:] *= np.linspace(1, 0, edge)
-        return mix
-
     def _hook(self, item: dict[str, Any]) -> float:
         """A cold open under water: the first seconds of the recording's busiest stretch, drawn
         as they play, with the place and date in a corner; the narrator comes in over the end
@@ -802,9 +714,9 @@ class Studio:
         clip = {**item["clip"], "t1": min(item["clip"]["t1"], item["clip"]["t0"] + HOOK_MAX_S)}
         audio = self._band_audio(clip)
         sound_s = len(audio) / AUDIO_RATE
-        voice_at = 0.4 + min(sound_s, HOOK_VOICE_IN_S)
-        total = max(voice_at + voice.seconds + 0.8, 0.4 + sound_s + 0.5)
-        mix = self._mix(voice, [(0.4, audio)], voice_at, total)
+        voice_at = HOOK_SOUND_AT_S + min(sound_s, HOOK_VOICE_IN_S)
+        total = max(voice_at + voice.seconds + 0.8, HOOK_SOUND_AT_S + sound_s + 0.5)
+        mix = self._mix(voice, [(HOOK_SOUND_AT_S, audio)], voice_at, total)
         captions = _caption_parts(self.script.get(sid, "")) if voice.seconds else []
         ends = voice_at + _caption_marks(captions, max(voice.seconds, 0.01))
         strip = self._strip(clip)
@@ -818,7 +730,7 @@ class Studio:
             label = label.replace(" · ", "\n")  # place above date on a narrow frame
 
         def draw(image: Image.Image, t: float) -> None:
-            shown = round(strip.width * min(max((t - 0.4) / sound_s, 0.0), 1.0))
+            shown = round(strip.width * min(max((t - HOOK_SOUND_AT_S) / sound_s, 0.0), 1.0))
             if shown:
                 left = round(image.width * layout.centre_x - strip.width / 2)
                 top = round(image.height * layout.strip_top)

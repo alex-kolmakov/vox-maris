@@ -13,7 +13,6 @@ from typing import Any
 
 from voxmaris.agent.deliberate import PROMPT_VERSION as DELIBERATE_PROMPT
 from voxmaris.agent.deliberate import Deliberating, Deliberation, default_decision, deliberate
-from voxmaris.agent.dive_prompt import write_dive_prompt
 from voxmaris.agent.profiles import ModelProfile
 from voxmaris.agent.triage import PROMPT_VERSION as TRIAGE_PROMPT
 from voxmaris.agent.triage import ModelFactory, decide, excluded_chunks
@@ -33,7 +32,6 @@ from voxmaris.contracts import (
 )
 from voxmaris.errors import (
     AgentStoppedError,
-    BudgetRefusedError,
     PermanentError,
     RunStopError,
     ToolError,
@@ -55,7 +53,6 @@ from voxmaris.storyboard import (
 )
 from voxmaris.teaser import build_teaser, build_teaser_facts
 from voxmaris.teaser import template_script as teaser_template
-from voxmaris.tools.dive import Dive, DiveInput, DiveOutput, dive_prompt
 from voxmaris.tools.find_sounds import (
     CalibrateFloor,
     FindInput,
@@ -76,7 +73,6 @@ from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
 from voxmaris.tools.source import FingerprintInput, FingerprintSource
 from voxmaris.tools.whales import FindWhales, WhaleRuns, WhalesInput
 from voxmaris.trace import Tracer, read_events
-from voxmaris.videoprofile import VideoProfile
 
 LEVELS_ARTIFACT = "levels.json"
 SOUNDS_ARTIFACT = "sounds.json"
@@ -84,7 +80,6 @@ SELECTIONS_ARTIFACT = "selections.txt"
 PLAN_ARTIFACT = "plan.json"
 FACTS_ARTIFACT = "facts.json"
 SCRIPT_ARTIFACT = "script.json"
-DIVE_PROMPT_ARTIFACT = "dive_prompt.json"
 SOUNDSCAPE_ARTIFACT = "soundscape.json"
 MANIFEST_ARTIFACT = "run_manifest.json"
 DECISION_ARTIFACT = "decision.json"
@@ -102,7 +97,6 @@ class ToolSet:
     narrate: Tool[NarrateInput, NarrateOutput] = field(default_factory=Narrate)
     render: Tool[RenderInput, VideoReport] = field(default_factory=RenderVideo)
     whales: Tool[WhalesInput, WhaleRuns] = field(default_factory=FindWhales)
-    dive: Tool[DiveInput, DiveOutput] = field(default_factory=Dive)
 
 
 @dataclass(frozen=True)
@@ -128,7 +122,6 @@ class MediaConfig:
     page_url: str = ""
     script_from: str = ""
     manifest: dict[str, Any] = field(default_factory=dict)
-    dive: VideoProfile | None = None  # make AI footage for the prelude (opt-in, costs money)
     # False: name the sounds and write the plan (what a listening page and a later teaser need),
     # but no script, voice or video
     render: bool = True
@@ -337,7 +330,7 @@ def _plan_teaser(
     )
     plan = build_teaser(
         sections, clear, percussive, every, runs, passages, names, report.duration_s,
-        media.meta, media.page_url, dive=_wants_dive(media),
+        media.meta, media.page_url,
     )  # fmt: skip
     facts = build_teaser_facts(plan)
     outcome.claims = tuple(n for here in names for n in here)
@@ -369,64 +362,9 @@ def _settle_script(
     return result
 
 
-def _wants_dive(media: MediaConfig) -> bool:
-    return media.dive is not None and "lat" in media.meta and "lon" in media.meta
-
-
-def _dive_text(deps: _Deps, media: MediaConfig) -> str:
-    """The one-shot prompt: the language model writes it from the coordinates, else a template."""
-    meta = media.meta
-    if deps.agent is not None:
-        writing = Writing(
-            deps.agent.make_model, deps.agent.profile, deps.store, deps.tracer, deps.budget,
-            deps.limits,
-        )  # fmt: skip
-        try:
-            with deps.tracer.span(SpanKind.STEP, "dive_prompt"):
-                depth = float(meta["depth_m"]) if "depth_m" in meta else None
-                written = write_dive_prompt(
-                    float(meta["lat"]),
-                    float(meta["lon"]),
-                    depth,
-                    str(meta.get("place", "")),
-                    writing,
-                )
-            deps.store.write_artifact(
-                DIVE_PROMPT_ARTIFACT, written.model_dump_json(indent=1).encode()
-            )
-            return written.prompt
-        except (AgentStoppedError, BudgetRefusedError):
-            pass  # the template below is always available
-    return dive_prompt(meta)
-
-
-def _make_dive(deps: _Deps, media: MediaConfig, outcome: _Outcome) -> DiveOutput | None:
-    """AI footage for the prelude. Any failure means the map prelude, never a failed video."""
-    profile = media.dive
-    if profile is None or not _wants_dive(media):
-        return None
-    inp = DiveInput(
-        prompt=_dive_text(deps, media),
-        model=profile.model,
-        resolution=profile.resolution,
-        seconds=profile.seconds,
-        usd_per_second=profile.usd_per_second,
-        watermark=profile.watermark,
-        tag=profile.tag,
-    )
-    try:
-        with deps.tracer.span(SpanKind.STEP, "dive"):
-            return deps.runner.call(deps.tools.dive, inp)
-    except RunStopError:
-        raise
-    except (PermanentError, BudgetRefusedError) as exc:
-        outcome.video_warnings = (*outcome.video_warnings, f"dive footage skipped: {exc}")
-        return None
-
-
 def _narrate_and_render(
     deps: _Deps, media: MediaConfig, source: SourceRef, script: ScriptResult, outcome: _Outcome
-) -> tuple[VideoReport, DiveOutput | None] | None:
+) -> VideoReport | None:
     """Voice the script and render the video; a permanent failure ends the video, not the run."""
     narrate = NarrateInput(
         texts=script.script,
@@ -436,13 +374,12 @@ def _narrate_and_render(
         worker=media.worker,
         ming_dir=media.ming_dir,
     )
-    dive = _make_dive(deps, media, outcome)
     try:
         with deps.tracer.span(SpanKind.STEP, "narrate"):
             narration = deps.runner.call(deps.tools.narrate, narrate)
         outcome.narration_lowest_recall = min(s.recall for s in narration.segments.values())
         with deps.tracer.span(SpanKind.STEP, "render"):
-            report = deps.runner.call(
+            return deps.runner.call(
                 deps.tools.render,
                 RenderInput(
                     source=source,
@@ -452,10 +389,8 @@ def _narrate_and_render(
                     soundscape=SOUNDSCAPE_ARTIFACT,
                     narration=narration,
                     page_url=media.page_url,
-                    dive=dive,
                 ),
             )
-            return report, dive
     except RunStopError:
         raise
     except PermanentError as exc:
@@ -469,7 +404,6 @@ def _write_manifest(
     source: SourceRef,
     script: ScriptResult,
     video: VideoReport,
-    dive: DiveOutput | None = None,
 ) -> None:
     """Hashes and versions that let the video be reproduced, or shown not to be."""
     tools = (deps.tools.find, deps.tools.floor, deps.tools.whales, deps.tools.narrate)
@@ -485,7 +419,6 @@ def _write_manifest(
             "deliberate": DELIBERATE_PROMPT,
         },
         "tool_versions": {tool.name: tool.version for tool in (*tools, deps.tools.render)},
-        **({"dive": dive.model_dump()} if dive is not None else {}),
     }
     deps.store.write_artifact(
         MANIFEST_ARTIFACT, json.dumps(manifest, indent=1, sort_keys=True).encode()
@@ -517,12 +450,11 @@ def _make_video(
     script = _settle_script(deps, plan, facts, outcome)
     if script is None:
         return
-    rendered = _narrate_and_render(deps, media, source, script, outcome)
-    if rendered is None:
+    video = _narrate_and_render(deps, media, source, script, outcome)
+    if video is None:
         return
-    video, dive = rendered
     outcome.video = f"artifacts/{video.reference}"
-    _write_manifest(deps, media, source, script, video, dive)
+    _write_manifest(deps, media, source, script, video)
     outcome.video_seconds = video.duration_s
     outcome.video_warnings = (*outcome.video_warnings, *video.warnings)
     outcome.artifacts = (*outcome.artifacts, outcome.video)

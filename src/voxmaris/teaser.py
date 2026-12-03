@@ -45,7 +45,6 @@ BUSY = 2.0  # a stretch is busy when it has this many times the median sounds pe
 MAX_BUSY_PARTS = 2
 WORDS = {
     "prelude": 34,
-    "prelude_dive": 16,
     "intro": 18,
     "found": 16,
     "row": 12,
@@ -323,14 +322,12 @@ def _busy_parts(
     return parts
 
 
-def _prelude_segment(meta: dict[str, Any], dive: bool = False) -> dict[str, Any]:
-    """With the AI dive the voice only says where: it ends before the camera goes under, and the
-    depth is on screen, so the narrator neither describes the dive nor reads the depth."""
-    depth = depth_words(meta["depth_m"]) if "depth_m" in meta and not dive else {}
+def _prelude_segment(meta: dict[str, Any]) -> dict[str, Any]:
+    depth = depth_words(meta["depth_m"]) if "depth_m" in meta else {}
     return {
         "id": "m_prelude",
         "kind": "prelude",
-        "words": WORDS["prelude_dive" if dive else "prelude"],
+        "words": WORDS["prelude"],
         "facts": {**{k: meta[k] for k in ("place", "date", "note") if k in meta}, **depth},
     }
 
@@ -418,7 +415,6 @@ def build_teaser(
     total_s: float,
     meta: dict[str, Any] | None = None,
     page_url: str = "",
-    dive: bool = False,
 ) -> dict[str, Any]:
     """The ordered list of what the viewer sees and hears."""
     meta = read_meta(meta or {})
@@ -429,7 +425,7 @@ def build_teaser(
     away = [r for r in [*clear, *percussive] if not _in_passage(r, passages)]
     parts = _busy_parts(sections, clear, total_s)
     segments = [
-        *([_prelude_segment(meta, dive)] if placed else []),
+        *([_prelude_segment(meta)] if placed else []),
         _intro_segment(meta, not placed, _busiest(away, total_s), total_s),
         _found_segment(rows, found, capped),
         *(_row_segment(number, row) for number, row in enumerate(rows, start=1)),
