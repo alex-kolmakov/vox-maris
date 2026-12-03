@@ -24,6 +24,8 @@ x-settings: &settings
   VOXMARIS_S3_SECRET: ${VOXMARIS_S3_SECRET:?run make up once, or set the bucket keys in .env}
   # teaser scripts by the model in LM Studio on this Mac; `none` uses the plain template
   VOXMARIS_TEASER_AGENT: ${VOXMARIS_TEASER_AGENT:-host}
+  # the home cache holds the mounted model cache, so matplotlib keeps its own in /tmp
+  MPLCONFIGDIR: /tmp/matplotlib
 
 x-app: &app
   image: voxmaris-app
