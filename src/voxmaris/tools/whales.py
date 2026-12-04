@@ -14,6 +14,7 @@ from voxmaris.runner import Tool, ToolContext, ToolResult
 from voxmaris.sources import model_runs
 
 _TAIL = 300
+KILLED = (-9, 137)  # what a process killed by the system (for memory, most often) exits with
 
 
 class WhalesInput(BaseModel):
@@ -34,7 +35,7 @@ class WhaleRuns(BaseModel):
 
 class FindWhales(Tool[WhalesInput, WhaleRuns]):
     name = "find_whales"
-    version = "1"
+    version = "2"  # 2: short blocks, one score per second
     input_model = WhalesInput
     output_model = WhaleRuns
     timeout_s = 7200.0
@@ -58,6 +59,8 @@ class FindWhales(Tool[WhalesInput, WhaleRuns]):
         except subprocess.TimeoutExpired as exc:
             raise TransientError("whale scoring timed out") from exc
         except subprocess.CalledProcessError as exc:
+            if exc.returncode in KILLED:
+                raise PermanentError("whale scoring was killed, most likely out of memory") from exc
             raise PermanentError(f"whale scoring failed: {exc.stderr[-_TAIL:]}") from exc
         scores = json.loads(scores_path.read_text())
         return ToolResult(WhaleRuns(runs=model_runs(scores, inp.duration_s)))

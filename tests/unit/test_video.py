@@ -128,6 +128,32 @@ def test_without_a_video_the_sounds_are_still_planned(
     assert summary.script_source == "" and not (artifacts / "video.mp4").exists()
 
 
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_a_failed_whale_model_is_reported_not_hidden(
+    tmp_path: Path, limits: Limits, worker: Path
+) -> None:
+    write(tmp_path / "a.wav", noise(180, RATE), RATE)
+    media = MediaConfig(
+        python=sys.executable, worker=str(worker), voice="bf_emma", title="Test", render=False,
+    )  # fmt: skip
+
+    class KilledWhales(FindWhales):
+        isolation = Isolation.INLINE
+
+        def run(self, inp: WhalesInput, ctx: ToolContext) -> ToolResult[WhaleRuns]:
+            raise PermanentError("whale scoring was killed, most likely out of memory")
+
+    summary = run_recording(
+        Record(id="r1", source_path=str(tmp_path / "a.wav")),
+        tmp_path / "runs",
+        limits=limits.model_copy(update={"chunk_s": 60.0}),
+        media=media,
+        tools=ToolSet(whales=KilledWhales()),
+    )
+    assert summary.status is RunStatus.COMPLETED
+    assert any("out of memory" in w for w in summary.video_warnings)
+
+
 def _video(tmp_path: Path) -> Path:
     path = tmp_path / "v.mp4"
     render_video._ffmpeg(

@@ -286,9 +286,9 @@ def _deliberate(deps: _Deps, claims: list[dict[str, Any]]) -> Deliberation:
 
 
 def _whale_runs(
-    deps: _Deps, source: SourceRef, report: InspectReport, media: MediaConfig
+    deps: _Deps, source: SourceRef, report: InspectReport, media: MediaConfig, outcome: _Outcome
 ) -> dict[str, list[tuple[float, float]]]:
-    """Whale evidence. A failed model means no claim, never a false one."""
+    """Whale evidence. A failed model means no claim, never a false one, and a warning about it."""
     inp = WhalesInput(
         source=source,
         duration_s=report.duration_s,
@@ -301,7 +301,8 @@ def _whale_runs(
             return dict(deps.runner.call(deps.tools.whales, inp).runs)
     except RunStopError:
         raise
-    except PermanentError:
+    except PermanentError as exc:
+        outcome.video_warnings = (*outcome.video_warnings, f"no whales could be named: {exc}")
         return {}
 
 
@@ -319,7 +320,7 @@ def _plan_teaser(
     """Decide what may be claimed and what the video shows; write the plan and what it rests on."""
     sections = find_sections(minutes)
     every = [row for chunk in found for row in chunk["sounds"]]
-    runs = confirm_runs(_whale_runs(deps, source, report, media), every)
+    runs = confirm_runs(_whale_runs(deps, source, report, media, outcome), every)
     passages = find_vessel_passages(found)
     names = attribute(sections, found, runs, passages)
     decision = _deliberate(deps, list_claims(sections, names, report.duration_s))
