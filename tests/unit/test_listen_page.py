@@ -18,6 +18,7 @@ from tests.audio import noise, write
 from voxmaris import originals
 from voxmaris.tools import listen_page
 from voxmaris.tools.listen_page import (
+    build_catalogue,
     make_server,
 )
 from voxmaris.tools.marks import (
@@ -214,3 +215,21 @@ def test_postgres_keeps_marks_per_person_and_replaces_them_on_change() -> None:
     finally:
         for who in ("ana", "bob"):
             store.remove(run, who, "k1")
+
+
+def test_calls_come_longest_first_and_keep_their_numbers() -> None:
+    """Within a group of calls the longest continuous one comes first (a gap inside a box does not
+    count as calling); each sound is numbered by its place in time, whatever the order shown."""
+
+    def call(t0: float, length: float, gap: float = 0.0, peak: float = 30.0) -> dict[str, Any]:
+        return {"t0": t0, "t1": t0 + length, "f_lo": 500.0, "f_hi": 900.0, "peak_db": peak,
+                "measures": {"duration_90": length, "freq_5": 520.0, "freq_50": 700.0, "freq_95": 880.0},
+                "contour": {"gap_s": gap}}  # fmt: skip
+
+    clear = [call(10.0, 1.0, peak=40.0), call(30.0, 3.0), call(50.0, 4.0, gap=2.5), call(70.0, 2.0)]
+    groups, items = build_catalogue(
+        {"segments": [], "rows": []}, {"clear": clear, "percussive": []}
+    )
+    assert [g["title"] for g in groups] == ["Mid-pitch calls"]
+    assert [i[2] for i in items] == [30.0, 70.0, 50.0, 10.0]  # 3 s, 2 s, 4 s less a 2.5 s gap, 1 s
+    assert {i[2]: i[0] for i in items} == {10.0: 1, 30.0: 2, 50.0: 3, 70.0: 4}

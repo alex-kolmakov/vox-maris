@@ -120,10 +120,22 @@ def _pitch(clip: dict[str, Any]) -> str:
     return "low" if centre < LOW_BELOW_HZ else "mid" if centre < HIGH_FROM_HZ else "high"
 
 
-def best_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Strongest first, but a second detection within MIN_APART_S of one already chosen waits
-    until every distinct moment has had its turn."""
-    ranked = sorted(rows, key=lambda r: -r.get("peak_db", 0.0))
+def continuous_s(row: dict[str, Any]) -> float:
+    """How long a call sounds without a break: the span holding 90% of its energy, less the
+    longest quiet gap inside it (two calls merged into one box are not one long call)."""
+    length = (row.get("measures") or {}).get("duration_90") or row["t1"] - row["t0"]
+    gap = (row.get("contour") or {}).get("gap_s") or 0.0
+    return max(0.0, float(length) - float(gap))
+
+
+def best_first(rows: list[dict[str, Any]], longest: bool = False) -> list[dict[str, Any]]:
+    """Strongest first (or, for calls, the longest continuous first, the loudest of equals first),
+    but a second detection within MIN_APART_S of one already chosen waits until every distinct
+    moment has had its turn."""
+    if longest:
+        ranked = sorted(rows, key=lambda r: (-round(continuous_s(r), 1), -r.get("peak_db", 0.0)))
+    else:
+        ranked = sorted(rows, key=lambda r: -r.get("peak_db", 0.0))
     chosen: list[float] = []  # start times kept in the first pass, sorted
     first: list[dict[str, Any]] = []
     later: list[dict[str, Any]] = []
@@ -145,7 +157,9 @@ def build_catalogue(
 ) -> tuple[list[dict[str, Any]], list[list[Any]]]:
     """Groups (what the detector named, then pitch groups of clear sounds and of short bursts) and
     every sound in them as [id, group, t0, t1, f_lo, f_hi, freq_5, freq_50, freq_95] (the last
-    three are the measured pitch, null when it was not measured), numbered in the order shown."""
+    three are the measured pitch, null when it was not measured), in the order shown. A sound's
+    id is its place in time order, so its number (and its link) stays the same when the order
+    the page shows sounds in changes."""
     groups: list[dict[str, Any]] = []
     items: list[list[Any]] = []
     taken: set[tuple[float, float]] = set()
@@ -175,7 +189,10 @@ def build_catalogue(
             ]
             title = titles[0 if kind == "clear" else 1]
             hint = "clear, tonal sounds" if kind == "clear" else "quick clicks, cracks and thumps"
-            add(f"{kind}-{pitch}", title, hint, best_first(rows_here))
+            add(f"{kind}-{pitch}", title, hint, best_first(rows_here, longest=kind == "clear"))
+    by_time = sorted(range(len(items)), key=lambda k: (items[k][2], items[k][4], items[k][1]))
+    for number, k in enumerate(by_time, start=1):
+        items[k][0] = number
     return groups, items
 
 
