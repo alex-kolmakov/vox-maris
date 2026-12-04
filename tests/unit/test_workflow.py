@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -175,6 +176,21 @@ def reject_reason(path: Path, root: Path, limits: Limits) -> tuple[RunStatus, st
         Record(id="r1", source_path=str(path)), root, limits=limits, tools=tools()
     )
     return summary.status, summary.reason
+
+
+class BrokenFind(Find):
+    def run(self, inp: Any, ctx: ToolContext) -> ToolResult[Any]:
+        raise PermanentError("cannot find sounds")
+
+
+def test_failing_to_find_sounds_fails_the_run(wav: Path, tmp_path: Path, fast: Limits) -> None:
+    """Chunks whose sounds could not be found must not pass as a recording with no sounds."""
+    toolset = ToolSet(fingerprint=Fingerprint(), inspect=Inspect(), measure=Measure(),
+                      floor=Floor(), find=BrokenFind())  # fmt: skip
+    summary = run_recording(
+        Record(id="r1", source_path=str(wav)), tmp_path / "runs", limits=fast, tools=toolset
+    )
+    assert summary.status is RunStatus.FAILED and "finding sounds failed" in summary.reason
 
 
 def test_directory_refused(tmp_path: Path, fast: Limits) -> None:

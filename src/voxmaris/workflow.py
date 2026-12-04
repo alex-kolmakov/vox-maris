@@ -487,6 +487,13 @@ def _detect(
             continue
         funnel.update(result.funnel)
         found.append(json.loads((deps.store.artifacts_dir / result.reference).read_text()))
+    tried = len([c for c in chunks if c.index not in skip])
+    if tried and funnel["chunks_failed"] / tried > deps.limits.max_dead_fraction:
+        # a recording whose sounds could not be found is not one with no sounds
+        outcome.status = RunStatus.FAILED
+        outcome.reason = f"finding sounds failed in {funnel['chunks_failed']} of {tried} chunks"
+        outcome.funnel = dict(funnel)
+        return
     clear, percussive, truncated = rank_sounds(found, deps.limits.max_sounds)
     document = json.dumps({"clear": clear, "percussive": percussive}).encode()
     outcome.artifacts = (
