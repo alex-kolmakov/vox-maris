@@ -52,6 +52,7 @@ packages = ["src/voxmaris"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+extend-exclude = ["homework"]  # course code, kept as the course wrote it
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RET", "PTH", "S", "BLE", "T20", "RUF", "PL"]
