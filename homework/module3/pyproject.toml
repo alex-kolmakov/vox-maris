@@ -1,0 +1,30 @@
+# Homework 3 of DataTalksClub's media-agents course. Its own dependencies, apart from the app's.
+[project]
+name = "voxmaris-homework-module3"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "boto3>=1.35,<2",
+    "openai==3.57.0",
+    "pillow>=13,<15",
+    "pydantic==2.14.3",
+    "pydantic-ai-slim[openai]==2.71.0",
+    "python-dotenv>=1.2.4",
+    "rich>=13.7,<15",
+    "typer>=0.12,<1",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["course"]  # the course's own files, copied unchanged
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP"]
+
+[dependency-groups]
+# Only for results.ipynb: `uv sync --group notebooks`
+notebooks = ["jupyterlab>=4.4,<5", "ipykernel>=6.29,<8", "matplotlib>=3.9,<4"]
