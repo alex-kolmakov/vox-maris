@@ -1,7 +1,9 @@
 """Short clips that start from approved stills: one Nebius job, then a page to judge them.
 
 A record names its approved still by its place in the bucket (`still`) and says what moves
-(`motion`). The still already fixes the scene, so the prompt is only about motion.
+(`motion`). The still already fixes the scene, so the prompt is only about motion. Optional:
+`static` for a scene where nothing moves, `steps`, and `seed_of`, another record's id, to compare
+two clips that differ in one thing.
 """
 
 from __future__ import annotations
@@ -15,8 +17,12 @@ from typing import Any
 from voxmaris import nebius_run
 from voxmaris.agent.background_prompt import negative_biome
 from voxmaris.nebius_run import NebiusSettings, seed_for
-from voxmaris.stills import HEIGHT, JOB_TIMEOUT, PAGE, WIDTH, fill_page
-from voxmaris.tools.background_clip import MODEL, STEPS, request_for
+from voxmaris.stills import HEIGHT, PAGE, WIDTH, fill_page
+from voxmaris.tools.background_clip import MODEL, request_for
+
+STEPS = 50  # what the authors of Wan recommend for this model; 25 gave shaky clips
+JOB_TIMEOUT = "40m"
+ASKS_FOR_MOTION = ", still image, frozen"  # banning these makes the model move something
 
 
 def plan(recordings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -25,9 +31,12 @@ def plan(recordings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for rec in recordings:
         if not rec.get("still") or not rec.get("motion"):
             raise ValueError(f"{rec['id']}: needs an approved still and a motion")
-        request = request_for(
-            rec["motion"], negative_biome(True), STEPS, seed=seed_for(rec["id"]), vertical=True
-        )
+        negative = negative_biome(True)
+        if rec.get("static"):
+            negative = negative.replace(ASKS_FOR_MOTION, "")
+        seed = seed_for(rec.get("seed_of", rec["id"]))
+        steps = rec.get("steps", STEPS)
+        request = request_for(rec["motion"], negative, steps, seed=seed, vertical=True)
         size = (request["width"], request["height"])
         if size != (WIDTH, HEIGHT) or request["model"] != MODEL:
             raise ValueError(f"the clip's size {size} is not the still's")

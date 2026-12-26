@@ -48,6 +48,12 @@ def test_a_clip_starts_from_its_approved_still(
     assert "A &lt;shore&gt;" in (tmp_path / "c/review.html").read_text()
 
 
+def test_a_static_scene_is_not_told_to_move_and_can_share_a_seed() -> None:
+    moving, still = clips.plan([REC, {**REC, "id": "b", "static": True, "seed_of": "kelp"}])
+    assert "frozen" in moving["negative"] and "frozen" not in still["negative"]
+    assert moving["seed"] == still["seed"] and moving["steps"] == 50
+
+
 def test_a_recording_without_an_approved_still_is_refused() -> None:
     with pytest.raises(ValueError, match="approved still"):
         clips.plan([{**REC, "still": ""}])
