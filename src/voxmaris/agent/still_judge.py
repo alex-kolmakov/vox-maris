@@ -16,22 +16,16 @@ from pydantic_ai.usage import UsageLimits
 
 from voxmaris.agent.writer import Writing, _guarded
 from voxmaris.errors import AgentStoppedError
+from voxmaris.prompts import fingerprint, load
 
-# 4 was told the depth and rejected 16 of 27 good stills; 5 is 3 with clearer surface rules
-# 6: no animals (the owner's rule); 7: no coral either, unless the place is known for it
-JUDGE_VERSION = "7"
+PROMPTS = load("judge")
+JUDGE_VERSION = fingerprint("judge")  # a changed question makes every old verdict stale
 WARNINGS = frozenset({"not_a_photo"})  # noted, but too strict to reject a picture by itself
 RETRY_TEMPERATURE = 0.4  # at 0 the model can think in circles until its tokens run out
 
-INSTRUCTIONS = """\
-You check a generated still picture before it is used as the background of an underwater video.
-First describe what is really in the picture, including its corners and edges. Look closely at
-each animal and coral in the foreground: is it one whole, possible thing? Look for
-small or distant animals too. Then answer each
-question about faults with true if the picture has that fault and false if it does not.
-Judge only what you can see. The expected scene is a guide to the habitat: a missing species,
-a different count or a different camera angle is not a fault.
-"""
+
+def _asked(question: str) -> Any:
+    return Field(description=" ".join(PROMPTS["questions"][question].split()))
 
 
 class Faults(BaseModel):
@@ -39,35 +33,18 @@ class Faults(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    seen: str = Field(description="what is in the picture, corners and edges included")
-    wrong_habitat: bool = Field(description="shows a clearly different habitat than expected")
-    wrong_light: bool = Field(
-        description="clearly contradicts the expected light, or shows the water surface or "
-        "sunlight where the brief says they must not be; brighter or dimmer than expected is fine"
-    )
-    above_water: bool = Field(description="shows the water surface from above, sky, or land")
-    writing: bool = Field(description="any text, letters, signature, watermark, logo or border")
-    equipment_or_people: bool = Field(
-        description="any hydrophone, instrument, cable, mooring, vehicle, boat, diver or person"
-    )
-    not_a_photo: bool = Field(
-        description="unmistakably a painting, drawing or cartoon; vivid colours, smooth "
-        "surfaces or dramatic light are fine"
-    )
-    animal: bool = Field(
-        description="any animal, even tiny, distant or partly hidden: fish, sea star, brittle "
-        "star, urchin, anemone, sea cucumber, worm, crab, jellyfish"
-    )
-    coral: bool = Field(
-        description="coral or sponges are visible although the brief says they are not allowed"
-    )
-    malformed: bool = Field(
-        description="a coral, sponge or plant is deformed, fused with something else, or has a "
-        "shape, colour or texture that is an obvious artefact"
-    )
-    dark_edge_object: bool = Field(
-        description="an unexplained dark object cuts in from an edge; plain dark water is fine"
-    )
+    seen: str = _asked("seen")
+    wrong_habitat: bool = _asked("wrong_habitat")
+    wrong_light: bool = _asked("wrong_light")
+    above_water: bool = _asked("above_water")
+    wrong_view: bool = _asked("wrong_view")
+    writing: bool = _asked("writing")
+    equipment_or_people: bool = _asked("equipment_or_people")
+    not_a_photo: bool = _asked("not_a_photo")
+    animal: bool = _asked("animal")
+    coral: bool = _asked("coral")
+    malformed: bool = _asked("malformed")
+    dark_edge_object: bool = _asked("dark_edge_object")
 
     def names(self) -> list[str]:
         """The faults that reject the picture; empty means it passes."""
@@ -91,7 +68,7 @@ def _ask(
     image: bytes, media_type: str, brief: dict[str, str], writing: Writing, temperature: float
 ) -> Faults:
     agent: Agent[None, Any] = Agent(
-        _guarded(writing), output_type=NativeOutput(Faults), instructions=INSTRUCTIONS
+        _guarded(writing), output_type=NativeOutput(Faults), instructions=PROMPTS["instructions"]
     )
     prompt = (
         f"Expected scene: {brief['scene']}\n"

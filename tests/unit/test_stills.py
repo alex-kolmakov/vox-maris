@@ -17,6 +17,7 @@ from voxmaris.agent.still_judge import Faults
 from voxmaris.errors import AgentStoppedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings
+from voxmaris.prompts import load
 from voxmaris.teaser_run import Model
 
 RECORDS = [
@@ -24,7 +25,7 @@ RECORDS = [
     {"id": "reef", "place": "A <reef>", "depth_m": 12.0, "biome": "Clear water over coral heads"},
 ]
 CLEAN = dict.fromkeys(
-    ["wrong_habitat", "wrong_light", "above_water", "writing", "equipment_or_people",
+    ["wrong_habitat", "wrong_light", "above_water", "wrong_view", "writing", "equipment_or_people",
      "not_a_photo", "animal", "coral", "malformed", "dark_edge_object"], False,
 )  # fmt: skip
 
@@ -79,7 +80,7 @@ def test_a_rejected_recording_is_redrawn_with_new_seeds_and_the_other_is_not(
 
     out, cloud = _run(tmp_path, limits, monkeypatch, judge)
     assert len(cloud.created) == 2
-    assert any("workers/sana/batch.py" in a for a in cloud.created[0])
+    assert any("workers/stills/batch.py" in a for a in cloud.created[0])
     assert out["accepted"] == {"deep-a": [], "reef": ["reef-0", "reef-1"]}
     assert out["without_a_still"] == ["deep-a"]
     again = json.loads((tmp_path / "runs/s/round-1/requests.json").read_text())
@@ -98,6 +99,7 @@ def test_a_picture_that_cannot_be_judged_is_rejected(
     def judge(*_: Any) -> Faults:
         raise AgentStoppedError("no answer")
 
+    monkeypatch.setattr(stills, "ASK_AGAIN_S", (0.0,))
     out, cloud = _run(tmp_path, limits, monkeypatch, judge)
     assert out["passed"] == 0 and len(out["not_judged"]) == 4
     assert len(cloud.created) == 1  # and no new pictures are paid for
@@ -133,3 +135,47 @@ def test_the_agent_decides_on_coral_and_a_scene_that_disagrees_is_replaced(
     bank, mud = stills.write_scenes(records, tmp_path, "s", model, limits)
     assert bank["biome"] == "Coral heads on a pale bank" and mud["biome"] == plain
     assert "coral" not in stills.negative_for(bank) and "coral" in stills.negative_for(mud)
+
+
+def test_one_unanswered_recording_does_not_stop_redraws_for_the_others(
+    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def judge(image: bytes, kind: str, brief: dict[str, str], writing: Any) -> Faults:
+        if "Black" in brief["scene"]:
+            raise AgentStoppedError("overloaded")
+        return Faults(seen="water", **{**CLEAN, "animal": True})
+
+    monkeypatch.setattr(stills, "ASK_AGAIN_S", (0.0,))
+    _, cloud = _run(tmp_path, limits, monkeypatch, judge)
+    again = json.loads((tmp_path / "runs/s/round-1/requests.json").read_text())
+    assert len(cloud.created) == 2 and [r["name"] for r in again] == ["reef-2", "reef-3"]
+
+
+def test_a_comparison_draws_every_look_once_and_does_not_reveal_which() -> None:
+    records = [{**RECORDS[0], "id": f"site-{n}"} for n in range(8)]
+    rows = stills.plan_comparison(records)
+    looks = set(load("stills")["looks"])
+    first = {r["look"] for r in rows if r["name"].endswith("-0")}
+    for rec in records:
+        assert {r["look"] for r in rows if r["name"].rsplit("-", 1)[0] == rec["id"]} == looks
+    assert len(rows) == 8 * len(looks) and len(first) > 1
+
+
+def test_daylight_and_the_surface_stop_at_fifty_metres_and_in_murky_water() -> None:
+    def surface(**rec: Any) -> bool:
+        rec = {"id": "a", "biome": "mud", **rec}
+        banned = "light from above" in stills.negative_for(rec)
+        assert banned == ("must not" in stills.brief_for(rec)["surface"])
+        return not banned
+
+    assert surface(depth_m=5.0) and surface(depth_m=50.0)
+    assert not surface(depth_m=54.9) and not surface(depth_m=47.3, dim=True)
+
+
+def test_no_look_or_light_names_what_must_stay_out() -> None:
+    for depth in (5.0, 40.0, 100.0, 800.0):
+        for look in load("stills")["looks"]:
+            rec = {"id": "a", "biome": "plain grey mud", "depth_m": depth}
+            prompt = stills.request_for(rec, look, 0)["prompt"].lower()
+            for word in ("lamp", "vehicle", "rov", "video", "frame", "river", "surface", "{"):
+                assert word not in prompt

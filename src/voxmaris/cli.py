@@ -14,15 +14,18 @@ from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.backgrounds_report import PAGE, make_backgrounds
 from voxmaris.clips import run as run_clips
 from voxmaris.contracts import Record, RunStatus
+from voxmaris.errors import BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, run
-from voxmaris.paths import backgrounds_dir, models_dir, runs_dir
+from voxmaris.paths import backgrounds_dir, data_root, models_dir, runs_dir
+from voxmaris.prompts import load as load_prompts
 from voxmaris.provenance import (
     DirtyRepositoryError,
     build_manifest,
     lm_model_fingerprint,
     require_committed,
 )
+from voxmaris.spend import Spend
 from voxmaris.stills import agreement, write_scenes
 from voxmaris.stills import run as run_stills
 from voxmaris.teaser import read_meta
@@ -94,6 +97,8 @@ def build_parser() -> argparse.ArgumentParser:
     _media_commands(commands)
     _stills_command(commands)
     _clips_command(commands)
+    spend = commands.add_parser("spend", help="what Nebius has cost, against the ceilings")
+    spend.add_argument("--minutes", type=float, default=0.0, help="a planned job's length")
     return parser
 
 
@@ -102,7 +107,7 @@ def _nebius_settings(repo: Path, usd_per_hour: float) -> NebiusSettings:
         profile="vox-maris", bucket_id="storagebucket-e006844777601014192928",
         bucket_name="voxmaris", endpoint="https://storage.eu-north1.nebius.cloud",
         key_file=repo / "nebius-cloud.txt", subnet="vpcsubnet-e00jxkar8pgr5r8nte",
-        usd_per_hour=usd_per_hour,
+        usd_per_hour=usd_per_hour, before_submit=Spend(data_root(), "vox-maris").check,
     )  # fmt: skip
 
 
@@ -134,6 +139,7 @@ def _stills(args: argparse.Namespace) -> int:
     result = run_stills(
         records, args.runs_dir, args.id, repo, _nebius_settings(repo, 0.0), model,
         Limits.load(args.limits), per=args.per, redraws=args.redraws, go=args.go,
+        look=args.look, compare=args.compare,
     )  # fmt: skip
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
     return 0
@@ -146,10 +152,27 @@ def _clips(args: argparse.Namespace) -> int:
     records = [json.loads(line) for line in args.records.read_text().splitlines() if line.strip()]
     if args.only:
         records = [r for r in records if r["id"] in args.only]
+    model = _model(args)
+    if model is None or not records:
+        sys.stderr.write("clips need a judge model and at least one record\n")
+        return 2
     repo = WORKERS.parent
-    settings = _nebius_settings(repo, 0.0)
-    result = run_clips(records, args.runs_dir, args.id, repo, settings, go=args.go)
+    result = run_clips(
+        records, args.runs_dir, args.id, repo, _nebius_settings(repo, 0.0), model,
+        Limits.load(args.limits), redraws=args.redraws, go=args.go,
+    )  # fmt: skip
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
+    return 0
+
+
+def _spend(args: argparse.Namespace) -> int:
+    """What is spent and left; exits 1 if a job of --minutes could cross a ceiling."""
+    try:
+        found = Spend(data_root(), "vox-maris").check(args.minutes)
+    except BudgetRefusedError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    sys.stdout.write(json.dumps(found, indent=2) + "\n")
     return 0
 
 
@@ -252,6 +275,13 @@ def _stills_command(commands: Any) -> None:
     stills.add_argument("--only", nargs="*", default=[], help="only these record ids")
     stills.add_argument("--per", type=int, default=3, help="candidates per recording and round")
     stills.add_argument("--redraws", type=int, default=2, help="extra rounds for the rejected")
+    stills.add_argument(
+        "--look", choices=sorted(load_prompts("stills")["looks"]), default="",
+        help="which look in prompts/stills.yaml; default the one named there",
+    )  # fmt: skip
+    stills.add_argument(
+        "--compare", action="store_true", help="draw every look once per recording, shuffled"
+    )
     stills.add_argument("--agent", default="tokenfactory-vision", help="the judge's model profile")
     stills.add_argument(
         "--scenes", action="store_true",
@@ -265,8 +295,11 @@ def _stills_command(commands: Any) -> None:
 
 
 def _clips_command(commands: Any) -> None:
-    clips = commands.add_parser("clips", help="animate approved stills in one Nebius job")
-    clips.add_argument("records", type=Path, help="JSON lines: id, still, motion, ...")
+    clips = commands.add_parser("clips", help="animate accepted stills, reject and remake bad ones")
+    clips.add_argument("records", type=Path, help="JSON lines: id, depth_m, biome, still, ...")
+    clips.add_argument("--redraws", type=int, default=1, help="extra rounds for the rejected")
+    clips.add_argument("--agent", default="tokenfactory-vision", help="the judge's model profile")
+    clips.add_argument("--limits", type=Path, default=None)
     clips.add_argument("--id", required=True, help="the run's id; also its folder in the bucket")
     clips.add_argument("--only", nargs="*", default=[], help="only these record ids")
     clips.add_argument("--runs-dir", type=Path, default=runs_dir())
@@ -350,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     makers = {
         "teaser": _teaser, "backgrounds": _backgrounds, "clips": _clips, "stills": _stills,
-        "nebius": _nebius,
+        "nebius": _nebius, "spend": _spend,
     }  # fmt: skip
     if args.command in makers:
         return makers[args.command](args)

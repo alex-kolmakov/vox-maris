@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,10 @@ from voxmaris.tools.background_clip import MODEL, remember_place, request_for, r
 from voxmaris.trace import Tracer
 from voxmaris.workflow import _new_budget
 
+SUCCESS = {"COMPLETED", "SUCCEEDED"}
+STOPPED_BY_HAND = {"CANCELLED", "CANCELED", "STOPPED"}
+MAX_JOBS = 3  # a Spot machine can be taken away; the workers skip what is already made
+MAX_MISSED = 10  # unanswered questions in a row about a job's state
 ENDED = {"COMPLETED", "SUCCEEDED", "FAILED", "CANCELLED", "CANCELED", "ERROR", "STOPPED"}
 POLL_S = 60.0
 
@@ -57,6 +62,7 @@ class NebiusSettings:
     image: str = "docker.io/mnrozhkov/santa-worker:v0.1.0"
     timeout: str = "4h"
     usd_per_hour: float = 4.50  # the course's regular H100 price; give the spot price if known
+    before_submit: Callable[[float], Any] | None = None  # given the longest minutes; may refuse
 
 
 def seed_for(recording_id: str) -> int:
@@ -161,6 +167,10 @@ def check(
     return out
 
 
+def _minutes(timeout: str) -> float:
+    return float(timeout[:-1]) * {"m": 1, "h": 60}[timeout[-1]]
+
+
 def submit(
     run_id: str, folder: Path, repo: Path, settings: NebiusSettings, worker: str = "wan"
 ) -> str:
@@ -168,6 +178,8 @@ def submit(
     job_file = folder / "job.json"
     if job_file.is_file():
         return str(json.loads(job_file.read_text())["id"])
+    if settings.before_submit:
+        settings.before_submit(_minutes(settings.timeout))
     out = _nebius(
         [*_job_args(run_id, folder, repo, settings, worker), "--async", "--format", "json"]
     )
@@ -182,22 +194,18 @@ def watch(
     """Follow the job until it ends, keeping each change of state with its time."""
     log = folder / "states.jsonl"
     last = None
+    missed = 0
+    ask = ["nebius", "ai", "job", "get", job_id, "--profile", settings.profile, "--format", "json"]
     while True:
-        data = json.loads(
-            _nebius(
-                [
-                    "nebius",
-                    "ai",
-                    "job",
-                    "get",
-                    job_id,
-                    "--profile",
-                    settings.profile,
-                    "--format",
-                    "json",
-                ]
-            )
-        )
+        try:
+            data = json.loads(_nebius(ask))
+            missed = 0
+        except (RuntimeError, subprocess.TimeoutExpired):  # a lost connection, not a lost job
+            missed += 1
+            if missed > MAX_MISSED:
+                raise
+            time.sleep(poll_s)
+            continue
         state = str(_find(data, ("state", "phase")) or "UNKNOWN").upper()
         if state != last:
             with log.open("a") as handle:
@@ -221,6 +229,33 @@ def _bucket(settings: NebiusSettings) -> Any:
     )  # fmt: skip
 
 
+def _finish(
+    run_id: str, folder: Path, repo: Path, settings: NebiusSettings, watch_s: float, worker: str
+) -> None:
+    """Follow the run's job until one succeeds. A job that failed or lost its machine is filed
+    under attempts/ and sent again, at most MAX_JOBS in all: finished files in the bucket are
+    skipped. One stopped by hand is sent again only when the command is."""
+    attempts = folder / "attempts"
+    while True:
+        job_id = submit(run_id, folder, repo, settings, worker)
+        final = folder / "job_final.json"
+        data = (
+            json.loads(final.read_text())
+            if final.is_file()
+            else watch(job_id, folder, settings, watch_s)
+        )
+        state = str(_find(data, ("state", "phase")) or "").upper()
+        if state in SUCCESS:
+            return
+        filed = attempts / job_id
+        filed.mkdir(parents=True, exist_ok=True)
+        for name in ("job_final.json", "states.jsonl", "job.json"):
+            if (folder / name).is_file():
+                (folder / name).replace(filed / name)
+        if state in STOPPED_BY_HAND or len(list(attempts.iterdir())) >= MAX_JOBS:
+            raise RuntimeError(f"job {job_id} ended {state}; see {filed} and `nebius ai job logs`")
+
+
 def batch(
     run_id: str, requests: list[dict[str, Any]], folder: Path, repo: Path,
     settings: NebiusSettings, watch_s: float, go: bool, *, worker: str, suffix: str,
@@ -237,16 +272,7 @@ def batch(
         check(run_id, folder, repo, settings, worker)
     if not go:
         return False
-    job_id = submit(run_id, folder, repo, settings, worker)
-    final = folder / "job_final.json"
-    data = (
-        json.loads(final.read_text())
-        if final.is_file()
-        else watch(job_id, folder, settings, watch_s)
-    )
-    state = str(_find(data, ("state", "phase")) or "").upper()
-    if state not in {"COMPLETED", "SUCCEEDED"}:
-        raise RuntimeError(f"job {job_id} ended {state}; see {final} and `nebius ai job logs`")
+    _finish(run_id, folder, repo, settings, watch_s, worker)
     s3 = _bucket(settings)
     for name in [*(f"{n}{suffix}" for n in wanted), "report.json"]:
         partial = folder / f"{name}.part"

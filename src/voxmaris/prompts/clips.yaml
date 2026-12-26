@@ -1,0 +1,11 @@
+# Clips: the still already fixes the scene, so the prompt is only about motion.
+# A slow push-in passed where a drift shook and a fixed camera let a fish swim in.
+
+motion: The camera pushes in slowly and steadily over the seabed.
+steps: 50
+frames: 97  # four seconds; every intruder so far came after frame 90
+negative: >-
+  CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, letters,
+  numbers, overlay, logo, watermark, subtitles, people, person, hand, diver, hydrophone, instrument,
+  equipment, cables, robot arm, vehicle parts, camera shake, flicker, morphing, kelp, fish, animals,
+  creatures, starfish, crabs, jellyfish, still image, frozen

@@ -1,0 +1,43 @@
+# Still pictures: the first frame of each clip.
+# The model draws the nouns it reads. Say what fills the picture, never what must be absent and
+# never what makes the light: "the vehicle's lamps" drew a truck, "river bed" drew a river bank.
+
+default_look: ahead
+
+# {scene} is the place's own seabed, written by the agent; {light} is one of `light` below.
+looks:
+  ahead:
+    model: sana
+    steps: 20
+    guidance: 4.5
+    prompt: >-
+      Underwater photograph of the seabed, seen from one meter above, looking down and ahead.
+      {scene}. {light}. Muted color.
+  down:
+    model: sana
+    steps: 20
+    guidance: 4.5
+    prompt: &down >-
+      Underwater photograph looking steeply down at the seabed from one meter above. The seabed
+      fills the whole picture from edge to edge. {scene}. {light}. Muted color.
+  down-zimage:
+    model: zimage
+    steps: 50
+    guidance: 4.0
+    prompt: *down
+
+light:
+  deep: Flat white light on the seabed nearby, fading to solid black at the top of the picture
+  blue: Flat white light on the seabed nearby, fading into dim blue water at the top of the picture
+  dim: Flat white light on the seabed nearby, fading into dark green haze at the top of the picture
+  shallow: Soft natural daylight
+  ice: Dim blue-green light, fading into darkness
+
+negative:
+  always: >-
+    kelp, tall seaweed, fish, animal, creature, starfish, sea urchin, anemone, sea cucumber, worm,
+    crab, jellyfish, text, letters, numbers, signature, watermark, logo, border, frame, painting,
+    drawing, illustration, cartoon, CGI, 3D render, oversaturated, neon, people, diver, hydrophone,
+    microphone, instrument, equipment, cable, vehicle, submarine, boat, sky, deformed, blurry
+  no_surface: sunlight, sun rays, sunbeams, light from above, water surface, ripples, caustics, bubbles
+  no_coral: coral, sponge, reef

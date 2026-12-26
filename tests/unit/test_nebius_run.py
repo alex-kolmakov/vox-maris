@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from voxmaris import nebius_run
+from voxmaris.errors import BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings
 
@@ -141,3 +143,47 @@ def test_a_biome_with_an_instrument_or_too_like_another_is_sent_back() -> None:
     assert biome_issues(named, []) and not biome_issues(named, [], coral=True)
     assert biome_issues("a swaying kelp canopy in green water with sunlight flickering", used)
     assert not biome_issues("algae-covered boulders in hazy green water with soft daylight", used)
+
+
+def _batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nebius: Nebius, **kw: Any) -> bool:
+    monkeypatch.setattr(nebius_run, "_nebius", nebius)
+    monkeypatch.setattr(nebius_run, "_bucket", lambda settings: Bucket(["a"], _clip(tmp_path)))
+    settings = replace(_settings(tmp_path), **kw)
+    return nebius_run.batch("r", [{"name": "a"}], tmp_path / "r", tmp_path, settings, 0.0, True,
+                            worker="wan", suffix=".mp4")  # fmt: skip
+
+
+def _created(nebius: Nebius) -> int:
+    return len([c for c in nebius.calls if c[3] == "create" and "--dry-run" not in c])
+
+
+def test_a_job_that_lost_its_machine_is_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nebius = Nebius()
+    nebius.states = ["RUNNING", "FAILED", "RUNNING", "COMPLETED"]
+    assert _batch(tmp_path, monkeypatch, nebius) and _created(nebius) == 2
+    assert (tmp_path / "r/a.mp4").is_file() and (tmp_path / "r/attempts/aijob-1").is_dir()
+
+
+def test_a_job_stopped_by_hand_waits_for_the_next_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nebius = Nebius()
+    nebius.states = ["CANCELLED", "COMPLETED"]
+    with pytest.raises(RuntimeError, match="CANCELLED"):
+        _batch(tmp_path, monkeypatch, nebius)
+    assert _created(nebius) == 1
+    assert _batch(tmp_path, monkeypatch, nebius) and _created(nebius) == 2
+
+
+def test_a_job_over_the_ceiling_is_never_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(minutes: float) -> None:
+        raise BudgetRefusedError(f"{minutes} minutes is too much")
+
+    nebius = Nebius()
+    with pytest.raises(BudgetRefusedError, match=r"240\.0 minutes"):
+        _batch(tmp_path, monkeypatch, nebius, before_submit=refuse)
+    assert _created(nebius) == 0

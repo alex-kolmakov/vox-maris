@@ -25,6 +25,7 @@ from diffusers.utils import export_to_video
 from PIL import Image, ImageOps
 
 MODEL = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
+REVISION = "b8fff7315c768468a5333511427288870b2e9635"  # pragma: allowlist secret
 BUCKET = Path("/data")
 
 
@@ -57,8 +58,12 @@ def main() -> None:
     report = json.loads(report_path.read_text()) if report_path.is_file() else {"clips": {}}
     where = device()
     started = time.time()
-    vae = AutoencoderKLWan.from_pretrained(MODEL, subfolder="vae", torch_dtype=torch.float32)
-    pipe = WanPipeline.from_pretrained(MODEL, vae=vae, torch_dtype=torch.bfloat16).to(where)
+    vae = AutoencoderKLWan.from_pretrained(
+        MODEL, revision=REVISION, subfolder="vae", torch_dtype=torch.float32
+    )
+    pipe = WanPipeline.from_pretrained(
+        MODEL, revision=REVISION, vae=vae, torch_dtype=torch.bfloat16
+    ).to(where)
     from_image = None
     if any(request.get("image") for request in requests):  # the same weights, not a second load
         from_image = WanImageToVideoPipeline(
@@ -73,6 +78,7 @@ def main() -> None:
         pipe.vae.enable_tiling()  # decoding a whole 720p clip at once runs out of memory here
     report.update(
         model=MODEL,
+        revision=REVISION,
         device=where,
         gpu=torch.cuda.get_device_name(0) if where == "cuda" else where,
         load_s=round(time.time() - started, 1),
