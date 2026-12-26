@@ -221,6 +221,40 @@ def _bucket(settings: NebiusSettings) -> Any:
     )  # fmt: skip
 
 
+def batch(
+    run_id: str, requests: list[dict[str, Any]], folder: Path, repo: Path,
+    settings: NebiusSettings, watch_s: float, go: bool, *, worker: str, suffix: str,
+) -> bool:  # fmt: skip
+    """One job making a file per request, and those files in `folder`. False if only checked."""
+    folder.mkdir(parents=True, exist_ok=True)
+    asked = folder / "requests.json"
+    if not asked.is_file():  # what the files were made from is never rewritten
+        asked.write_text(json.dumps(requests, indent=1))
+    wanted = [r["name"] for r in requests]
+    if all((folder / f"{name}{suffix}").is_file() for name in wanted):
+        return True
+    if not (folder / "job.json").is_file():
+        check(run_id, folder, repo, settings, worker)
+    if not go:
+        return False
+    job_id = submit(run_id, folder, repo, settings, worker)
+    final = folder / "job_final.json"
+    data = (
+        json.loads(final.read_text())
+        if final.is_file()
+        else watch(job_id, folder, settings, watch_s)
+    )
+    state = str(_find(data, ("state", "phase")) or "").upper()
+    if state not in {"COMPLETED", "SUCCEEDED"}:
+        raise RuntimeError(f"job {job_id} ended {state}; see {final} and `nebius ai job logs`")
+    s3 = _bucket(settings)
+    for name in [*(f"{n}{suffix}" for n in wanted), "report.json"]:
+        partial = folder / f"{name}.part"
+        s3.download_file(settings.bucket_name, f"runs/{run_id}/{name}", str(partial))
+        partial.replace(folder / name)
+    return True
+
+
 def fetch(run_id: str, rows: list[dict[str, Any]], folder: Path, cache: Path,
           settings: NebiusSettings) -> dict[str, Any]:  # fmt: skip
     """The job's report and every clip, into the run folder and the local cache."""

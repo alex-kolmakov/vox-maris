@@ -12,6 +12,7 @@ from typing import Any
 
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.backgrounds_report import PAGE, make_backgrounds
+from voxmaris.clips import run as run_clips
 from voxmaris.contracts import Record, RunStatus
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, run
@@ -92,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _media_commands(commands)
     _stills_command(commands)
+    _clips_command(commands)
     return parser
 
 
@@ -133,6 +135,20 @@ def _stills(args: argparse.Namespace) -> int:
         records, args.runs_dir, args.id, repo, _nebius_settings(repo, 0.0), model,
         Limits.load(args.limits), per=args.per, redraws=args.redraws, go=args.go,
     )  # fmt: skip
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
+    return 0
+
+
+def _clips(args: argparse.Namespace) -> int:
+    """Plan and check the job; with --go, make the clips and the page to judge them."""
+    if _committed(args) is None:
+        return 2
+    records = [json.loads(line) for line in args.records.read_text().splitlines() if line.strip()]
+    if args.only:
+        records = [r for r in records if r["id"] in args.only]
+    repo = WORKERS.parent
+    settings = _nebius_settings(repo, 0.0)
+    result = run_clips(records, args.runs_dir, args.id, repo, settings, go=args.go)
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
     return 0
 
@@ -248,6 +264,16 @@ def _stills_command(commands: Any) -> None:
     stills.add_argument("--allow-dirty", action="store_true")
 
 
+def _clips_command(commands: Any) -> None:
+    clips = commands.add_parser("clips", help="animate approved stills in one Nebius job")
+    clips.add_argument("records", type=Path, help="JSON lines: id, still, motion, ...")
+    clips.add_argument("--id", required=True, help="the run's id; also its folder in the bucket")
+    clips.add_argument("--only", nargs="*", default=[], help="only these record ids")
+    clips.add_argument("--runs-dir", type=Path, default=runs_dir())
+    clips.add_argument("--go", action="store_true", help="start the job (billed)")
+    clips.add_argument("--allow-dirty", action="store_true")
+
+
 def _committed(args: argparse.Namespace) -> str | None:
     """The commit everything is made from; None, with the reason printed, if it is not clean."""
     try:
@@ -322,14 +348,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run one recording and print its summary. Exits 1 if it failed or stopped, 2 if dirty."""
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     args = build_parser().parse_args(argv)
-    if args.command == "teaser":
-        return _teaser(args)
-    if args.command == "backgrounds":
-        return _backgrounds(args)
-    if args.command == "stills":
-        return _stills(args)
-    if args.command == "nebius":
-        return _nebius(args)
+    makers = {
+        "teaser": _teaser, "backgrounds": _backgrounds, "clips": _clips, "stills": _stills,
+        "nebius": _nebius,
+    }  # fmt: skip
+    if args.command in makers:
+        return makers[args.command](args)
     record = Record(id=args.id, source_path=str(args.source))
     agent = None
     if args.agent:

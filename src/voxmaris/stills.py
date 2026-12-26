@@ -139,40 +139,6 @@ def _jpeg(path: Path) -> bytes:
     return out.getvalue()
 
 
-def _draw(
-    run_id: str, requests: list[dict[str, Any]], folder: Path, repo: Path,
-    settings: NebiusSettings, watch_s: float, go: bool,
-) -> bool:  # fmt: skip
-    """The job for one round and its pictures. False if it was only checked."""
-    folder.mkdir(parents=True, exist_ok=True)
-    asked = folder / "requests.json"
-    if not asked.is_file():  # what the pictures were made from is never rewritten
-        asked.write_text(json.dumps(requests, indent=1))
-    wanted = [r["name"] for r in requests]
-    if all((folder / f"{name}.png").is_file() for name in wanted):
-        return True
-    if not (folder / "job.json").is_file():
-        nebius_run.check(run_id, folder, repo, settings, worker="sana")
-    if not go:
-        return False
-    job_id = nebius_run.submit(run_id, folder, repo, settings, worker="sana")
-    final = folder / "job_final.json"
-    data = (
-        json.loads(final.read_text())
-        if final.is_file()
-        else nebius_run.watch(job_id, folder, settings, watch_s)
-    )
-    state = str(nebius_run._find(data, ("state", "phase")) or "").upper()
-    if state not in {"COMPLETED", "SUCCEEDED"}:
-        raise RuntimeError(f"job {job_id} ended {state}; see {final} and `nebius ai job logs`")
-    s3 = nebius_run._bucket(settings)
-    for name in [*(f"{n}.png" for n in wanted), "report.json"]:
-        partial = folder / f"{name}.part"
-        s3.download_file(settings.bucket_name, f"runs/{run_id}/{name}", str(partial))
-        partial.replace(folder / name)
-    return True
-
-
 def judge_all(
     pictures: dict[str, Path], briefs: dict[str, dict[str, str]], verdicts_path: Path,
     writing: Writing,
@@ -223,7 +189,10 @@ def run(
     for round_number in range(redraws + 1):
         folder = store.root / f"round-{round_number}"
         requests = plan(waiting, per, round_number)
-        if not _draw(f"{run_id}-r{round_number}", requests, folder, repo, settings, watch_s, go):
+        if not nebius_run.batch(
+            f"{run_id}-r{round_number}", requests, folder, repo, settings, watch_s, go,
+            worker="sana", suffix=".png",
+        ):  # fmt: skip
             return {"planned": len(requests), "checked": True, "folder": str(folder)}
         by_id = {rec["id"]: rec for rec in waiting}
         for request in requests:
@@ -290,14 +259,18 @@ def review_page(
             f"<section><h2>{e(rec['place'])}, {e(str(rec['depth_m']))} m</h2>"
             f"<p>{e(rec['biome'])}</p><div class=row>{cards}</div></section>"
         )
+    return fill_page(PAGE, run_id, "".join(parts))
+
+
+def fill_page(page: str, run_id: str, body: str) -> str:
     return (
-        _PAGE.replace("@@RUN_JSON@@", json.dumps(run_id).replace("<", "\\u003c"))
-        .replace("@@RUN@@", e(run_id))
-        .replace("@@BODY@@", "".join(parts))
+        page.replace("@@RUN_JSON@@", json.dumps(run_id).replace("<", "\\u003c"))
+        .replace("@@RUN@@", html.escape(run_id))
+        .replace("@@BODY@@", body)
     )
 
 
-_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Stills @@RUN@@</title>
 <style>
 body{margin:0;background:#0b1620;color:#e6eff6;font:15px/1.5 system-ui,sans-serif}
