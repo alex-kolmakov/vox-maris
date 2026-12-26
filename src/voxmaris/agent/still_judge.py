@@ -18,14 +18,16 @@ from voxmaris.agent.writer import Writing, _guarded
 from voxmaris.errors import AgentStoppedError
 
 # 4 was told the depth and rejected 16 of 27 good stills; 5 is 3 with clearer surface rules
-JUDGE_VERSION = "5"
+# 6: no animals (the owner's rule)
+JUDGE_VERSION = "6"
 WARNINGS = frozenset({"not_a_photo"})  # noted, but too strict to reject a picture by itself
 RETRY_TEMPERATURE = 0.4  # at 0 the model can think in circles until its tokens run out
 
 INSTRUCTIONS = """\
 You check a generated still picture before it is used as the background of an underwater video.
 First describe what is really in the picture, including its corners and edges. Look closely at
-each animal and coral in the foreground: is it one whole, possible thing? Then answer each
+each animal and coral in the foreground: is it one whole, possible thing? Look for
+small or distant animals too. Then answer each
 question about faults with true if the picture has that fault and false if it does not.
 Judge only what you can see. The expected scene is a guide to the habitat: a missing species,
 a different count or a different camera angle is not a fault.
@@ -52,9 +54,13 @@ class Faults(BaseModel):
         description="unmistakably a painting, drawing or cartoon; vivid colours, smooth "
         "surfaces or dramatic light are fine"
     )
+    animal: bool = Field(
+        description="any animal, even tiny, distant or partly hidden: fish, sea star, brittle "
+        "star, urchin, anemone, sea cucumber, worm, crab, jellyfish; coral and sponges do not count"
+    )
     malformed: bool = Field(
-        description="an animal, coral or plant is deformed, fused with another (a fish growing "
-        "out of coral), or has a shape, colour or texture that is an obvious artefact"
+        description="a coral, sponge or plant is deformed, fused with something else, or has a "
+        "shape, colour or texture that is an obvious artefact"
     )
     dark_edge_object: bool = Field(
         description="an unexplained dark object cuts in from an edge; plain dark water is fine"

@@ -24,7 +24,7 @@ RECORDS = [
 ]
 CLEAN = dict.fromkeys(
     ["wrong_habitat", "wrong_light", "above_water", "writing", "equipment_or_people",
-     "not_a_photo", "malformed", "dark_edge_object"], False,
+     "not_a_photo", "animal", "malformed", "dark_edge_object"], False,
 )  # fmt: skip
 
 

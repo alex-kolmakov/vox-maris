@@ -27,7 +27,7 @@ from pydantic_ai import Agent, ModelRetry
 
 from voxmaris.agent.writer import Writing, _guarded, _run
 
-PROMPT_VERSION = "6"
+PROMPT_VERSION = "7"  # 7: no animals in any picture or clip (the owner's rule)
 DEEP_M = 200.0
 BLUE_M = 30.0
 ICE_CEILING_M = 100.0  # deeper than this, the ice above is far out of sight
@@ -67,15 +67,15 @@ _NOTHING = (
     "Audio: only a quiet low hum and faint water sounds, no music, no voices."
 )
 _OPEN_NOTHING = (
-    "No people, no divers, no equipment or instruments, no cables, no parts of the vehicle in "
-    "frame. No text, no overlays, no logos. Audio: only a quiet low hum and faint water sounds, "
-    "no music, no voices."
+    "No fish or other animals. No people, no divers, no equipment or instruments, no cables, no "
+    "parts of the vehicle in frame. No text, no overlays, no logos. Audio: only a quiet low hum "
+    "and faint water sounds, no music, no voices."
 )
 NEGATIVE_BIOME = (  # for a prompt with its place's life and seabed in view: those are allowed
     "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
     "letters, numbers, overlay, logo, watermark, subtitles, people, diver, hydrophone, "
     "instrument, equipment, cables, robot arm, vehicle parts, camera shake, flicker, morphing, "
-    "deformed animals, extra limbs, still image, frozen"
+    "fish, animals, creatures, starfish, crabs, jellyfish, still image, frozen"
 )
 NEGATIVE = (
     "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
@@ -176,9 +176,10 @@ def write_water_colour(meta: dict[str, Any], writing: Writing) -> WaterColour:
 BIOME_SYSTEM = """\
 You know what real underwater footage looks like at a given place and depth. Describe, in 8 to
 30 words, what an ROV camera there would show: the water (tint, clarity, what drifts in it)
-and the life or seabed typical of that exact place and depth, for example cold-water corals
-on a dark slope, a kelp canopy swaying in green water, reef fish over coral heads, rippled
-sand, jellyfish drifting in blue. Only what really lives or lies there at that depth; if you
+and the seabed typical of that exact place and depth, for example cold-water corals on a dark
+slope, a kelp canopy swaying in green water, coral heads on pale rubble, rippled sand, bare
+grey mud. Never an animal: coral and sponges count as seabed, but no fish, sea stars, urchins,
+anemones, jellyfish or anything else that lives there. Only what really lies there; if you
 are unsure, keep to what is common at that depth anywhere and say so in "uncertain".
 It must look clearly different from every description already used, which you are given.
 Never a hydrophone, instrument, mooring, cable, buoy, diver, person, boat, ship, submarine,
@@ -187,6 +188,10 @@ vehicle, text or logo. One phrase, no full stops.
 
 BIOME_BANNED = re.compile(
     r"\b(hydrophones?|instruments?|microphones?|devices?|sensors?|moorings?|cables?|buoys?|"
+    r"(?:[a-z]+)?fish(?:es)?|animals?|creatures?|sharks?|whales?|dolphins?|seals?|turtles?|rays|"
+    r"snappers?|groupers?|wrasses?|sea stars?|brittle stars?|urchins?|anemones?|sea cucumbers?|"
+    r"sea pens?|crabs?|shrimps?|lobsters?|mussels?|oysters?|clams?|octopus(?:es)?|squids?|"
+    r"worms?|tube worms?|snails?|jell(?:y|ies)|"
     r"divers?|people|person|boats?|ships?|submarines?|vehicles?|rov|text|logos?|words?)\b",
     re.IGNORECASE,
 )

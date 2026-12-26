@@ -48,6 +48,7 @@ LIGHT = {
 }
 # What must stay out goes here only: naming it in the prompt tends to draw it.
 NEGATIVE = (
+    "fish, animal, creature, starfish, sea urchin, anemone, sea cucumber, worm, crab, jellyfish, "
     "text, letters, numbers, signature, watermark, logo, border, frame, painting, drawing, "
     "illustration, cartoon, CGI, 3D render, oversaturated, neon, people, diver, hydrophone, "
     "microphone, instrument, equipment, cable, vehicle, submarine, boat, sky, deformed, blurry"
@@ -86,7 +87,7 @@ def brief_for(rec: dict[str, Any]) -> dict[str, str]:
 def prompt_for(rec: dict[str, Any]) -> str:
     brief = brief_for(rec)
     return (
-        "Realistic underwater photograph, documentary wildlife photography, natural colours. "
+        "Realistic underwater photograph, documentary seascape photography, natural colours. "
         f"{brief['scene']}. Light: {brief['light']}."
     )
 
