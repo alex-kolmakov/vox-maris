@@ -83,7 +83,7 @@ def plan(
                 used.append(written.biome)
                 style = style_for(rec)
                 prompt = rov_prompt(style, vertical, biome=written.biome)
-                negative, source = negative_biome(rec), "agent biome"
+                negative, source = negative_biome(written.coral), "agent biome"
                 notes = {"style": style, **written.model_dump()}
             except (AgentStoppedError, BudgetRefusedError):
                 pass  # the depth's prompt, with its own seed

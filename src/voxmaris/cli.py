@@ -22,7 +22,7 @@ from voxmaris.provenance import (
     lm_model_fingerprint,
     require_committed,
 )
-from voxmaris.stills import agreement
+from voxmaris.stills import agreement, write_scenes
 from voxmaris.stills import run as run_stills
 from voxmaris.teaser import read_meta
 from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser
@@ -121,6 +121,13 @@ def _stills(args: argparse.Namespace) -> int:
     if model is None or not records:
         sys.stderr.write("stills need a judge model and at least one record\n")
         return 2
+    if args.scenes:
+        rows = write_scenes(records, args.runs_dir, args.id, model, Limits.load(args.limits))
+        done = {row["id"]: row for row in rows}
+        kept = [json.loads(line) for line in args.records.read_text().splitlines() if line.strip()]
+        lines = [json.dumps(done.get(r["id"], r), ensure_ascii=False) + "\n" for r in kept]
+        args.records.write_text("".join(lines))
+        return 0
     repo = WORKERS.parent
     result = run_stills(
         records, args.runs_dir, args.id, repo, _nebius_settings(repo, 0.0), model,
@@ -230,6 +237,10 @@ def _stills_command(commands: Any) -> None:
     stills.add_argument("--per", type=int, default=3, help="candidates per recording and round")
     stills.add_argument("--redraws", type=int, default=2, help="extra rounds for the rejected")
     stills.add_argument("--agent", default="tokenfactory-vision", help="the judge's model profile")
+    stills.add_argument(
+        "--scenes", action="store_true",
+        help="only have the agent write each scene, and decide if coral belongs, into the records",
+    )  # fmt: skip
     stills.add_argument("--labels", type=Path, default=None, help="compare a person's labels.json")
     stills.add_argument("--runs-dir", type=Path, default=runs_dir())
     stills.add_argument("--limits", type=Path, default=None)

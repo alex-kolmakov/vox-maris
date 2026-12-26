@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from voxmaris import nebius_run, stills
+from voxmaris.agent.background_prompt import Biome
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.agent.still_judge import Faults
 from voxmaris.errors import AgentStoppedError
@@ -114,3 +115,21 @@ def test_a_hosted_model_needs_its_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
     with pytest.raises(ValueError, match="NEBIUS_API_KEY"):
         build_model(load_profile("tokenfactory-vision"))
+
+
+def test_the_agent_decides_on_coral_and_a_scene_that_disagrees_is_replaced(
+    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def write(rec: dict[str, Any], used: list[str], writing: Any) -> Biome:
+        coral = rec["id"] == "bank"
+        scene = "Coral heads on a pale bank" if coral else "Another scene of plain mud"
+        return Biome(coral=coral, coral_why="known", biome=scene, why="", uncertain="")
+
+    monkeypatch.setattr(stills, "write_biome", write)
+    profile = load_profile("tokenfactory-vision")
+    model = Model(profile, lambda: build_model(profile))
+    plain = "Flat bare soft grey mud with a few small stones"
+    records = [{"id": i, "place": i, "depth_m": 20.0, "biome": plain} for i in ("bank", "mud")]
+    bank, mud = stills.write_scenes(records, tmp_path, "s", model, limits)
+    assert bank["biome"] == "Coral heads on a pale bank" and mud["biome"] == plain
+    assert "coral" not in stills.negative_for(bank) and "coral" in stills.negative_for(mud)

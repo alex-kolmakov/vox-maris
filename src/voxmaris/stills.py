@@ -24,7 +24,7 @@ from typing import Any
 from PIL import Image
 
 from voxmaris import nebius_run
-from voxmaris.agent.background_prompt import coral_allowed, style_for
+from voxmaris.agent.background_prompt import biome_issues, style_for, write_biome
 from voxmaris.agent.still_judge import JUDGE_VERSION, judge_still
 from voxmaris.agent.writer import Writing
 from voxmaris.contracts import Record
@@ -81,13 +81,33 @@ def brief_for(rec: dict[str, Any]) -> dict[str, str]:
     return {
         "scene": rec["biome"].strip().rstrip("."), "light": LIGHT[style],
         "surface": SURFACE.get(style, "may be visible"),
-        "coral": "allowed" if coral_allowed(rec) else "not allowed",
+        "coral": "allowed" if rec.get("coral") else "not allowed",
     }  # fmt: skip
+
+
+def write_scenes(
+    recordings: list[dict[str, Any]], runs_root: Path, run_id: str, model: Model, limits: Limits
+) -> list[dict[str, Any]]:
+    """The agent decides for each recording whether coral or sponges belong there, with its
+    reason. It also writes the scene, unless the one already there agrees with that."""
+    store = RunStore(runs_root, run_id)
+    store.save_record(Record(id=run_id, source_path=str(runs_root)))
+    tracer = Tracer(store.events_path, run_id=run_id, record_id=run_id)
+    writing = Writing(model.make, model.profile, store, tracer, _new_budget(limits, store), limits)
+    rows: list[dict[str, Any]] = []
+    for rec in recordings:
+        written = write_biome(rec, [r["biome"] for r in rows], writing)
+        kept = rec.get("biome", "")
+        if not kept or biome_issues(kept, [], written.coral):
+            kept = written.biome
+        rows.append({**rec, "biome": kept, "coral": written.coral,
+                     "coral_why": written.coral_why, "uncertain": written.uncertain})  # fmt: skip
+    return rows
 
 
 def negative_for(rec: dict[str, Any]) -> str:
     negative = NEGATIVE_DEEP if _style(rec) in {"deep", "dim"} else NEGATIVE
-    return negative if coral_allowed(rec) else f"coral, sponge, reef, {negative}"
+    return negative if rec.get("coral") else f"coral, sponge, reef, {negative}"
 
 
 def prompt_for(rec: dict[str, Any]) -> str:

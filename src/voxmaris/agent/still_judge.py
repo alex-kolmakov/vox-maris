@@ -18,7 +18,7 @@ from voxmaris.agent.writer import Writing, _guarded
 from voxmaris.errors import AgentStoppedError
 
 # 4 was told the depth and rejected 16 of 27 good stills; 5 is 3 with clearer surface rules
-# 6: no animals (the owner's rule); 7: no coral either, unless the recording is named for it
+# 6: no animals (the owner's rule); 7: no coral either, unless the place is known for it
 JUDGE_VERSION = "7"
 WARNINGS = frozenset({"not_a_photo"})  # noted, but too strict to reject a picture by itself
 RETRY_TEMPERATURE = 0.4  # at 0 the model can think in circles until its tokens run out
