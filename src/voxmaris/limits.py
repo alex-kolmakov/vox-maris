@@ -33,6 +33,8 @@ class Limits(BaseModel):
     chunk_s: PositiveFloat
     llm_usd: float = Field(ge=0)
     gpu_usd: float = Field(ge=0)
+    judge_usd: float = Field(ge=0)
+    judge_retries: int = Field(ge=0)
     agent_turns: PositiveInt
     script_revisions: int = Field(ge=0)
     voice_regenerations: int = Field(ge=0)

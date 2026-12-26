@@ -180,6 +180,9 @@ def open_run(
     store = RunStore(runs_root, run_id)
     store.save_record(Record(id=run_id, source_path=str(runs_root)))
     tracer = Tracer(store.events_path, run_id=run_id, record_id=run_id)
+    limits = limits.model_copy(
+        update={"llm_usd": limits.judge_usd, "run_retries": limits.judge_retries}
+    )
     budget = _new_budget(limits, store)
     return store, Writing(model.make, model.profile, store, tracer, budget, limits)
 
