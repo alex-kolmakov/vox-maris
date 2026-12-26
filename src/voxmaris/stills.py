@@ -24,7 +24,7 @@ from typing import Any
 from PIL import Image
 
 from voxmaris import nebius_run
-from voxmaris.agent.background_prompt import style_for
+from voxmaris.agent.background_prompt import coral_allowed, style_for
 from voxmaris.agent.still_judge import JUDGE_VERSION, judge_still
 from voxmaris.agent.writer import Writing
 from voxmaris.contracts import Record
@@ -81,7 +81,13 @@ def brief_for(rec: dict[str, Any]) -> dict[str, str]:
     return {
         "scene": rec["biome"].strip().rstrip("."), "light": LIGHT[style],
         "surface": SURFACE.get(style, "may be visible"),
+        "coral": "allowed" if coral_allowed(rec) else "not allowed",
     }  # fmt: skip
+
+
+def negative_for(rec: dict[str, Any]) -> str:
+    negative = NEGATIVE_DEEP if _style(rec) in {"deep", "dim"} else NEGATIVE
+    return negative if coral_allowed(rec) else f"coral, sponge, reef, {negative}"
 
 
 def prompt_for(rec: dict[str, Any]) -> str:
@@ -97,7 +103,7 @@ def plan(recordings: list[dict[str, Any]], per: int, round_number: int) -> list[
     return [
         {
             "name": f"{rec['id']}-{n}", "prompt": prompt_for(rec),
-            "negative": NEGATIVE_DEEP if _style(rec) in {"deep", "dim"} else NEGATIVE,
+            "negative": negative_for(rec),
             "width": WIDTH, "height": HEIGHT, "steps": STEPS, "guidance": GUIDANCE,
             "seed": seed_for(rec["id"]) + n,
         }

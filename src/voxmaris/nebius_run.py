@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from voxmaris.agent.background_prompt import NEGATIVE_BIOME, rov_prompt, style_for, write_biome
+from voxmaris.agent.background_prompt import negative_biome, rov_prompt, style_for, write_biome
 from voxmaris.agent.writer import Writing
 from voxmaris.contracts import Record
 from voxmaris.errors import AgentStoppedError, BudgetRefusedError
@@ -83,7 +83,7 @@ def plan(
                 used.append(written.biome)
                 style = style_for(rec)
                 prompt = rov_prompt(style, vertical, biome=written.biome)
-                negative, source = NEGATIVE_BIOME, "agent biome"
+                negative, source = negative_biome(rec), "agent biome"
                 notes = {"style": style, **written.model_dump()}
             except (AgentStoppedError, BudgetRefusedError):
                 pass  # the depth's prompt, with its own seed

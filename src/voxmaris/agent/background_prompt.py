@@ -77,6 +77,19 @@ NEGATIVE_BIOME = (  # for a prompt with its place's life and seabed in view: tho
     "instrument, equipment, cables, robot arm, vehicle parts, camera shake, flicker, morphing, "
     "fish, animals, creatures, starfish, crabs, jellyfish, still image, frozen"
 )
+CORAL_NAMED = re.compile(r"\b(corals?|reefs?|sponges?)\b", re.IGNORECASE)
+
+
+def coral_allowed(meta: dict[str, Any]) -> bool:
+    """Coral and sponges are animals too: shown only when the recording's name mentions them."""
+    return bool(CORAL_NAMED.search(str(meta.get("place", ""))))
+
+
+def negative_biome(meta: dict[str, Any]) -> str:
+    """What must stay out of a clip of this place."""
+    return NEGATIVE_BIOME if coral_allowed(meta) else f"{NEGATIVE_BIOME}, coral, sponges"
+
+
 NEGATIVE = (
     "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
     "letters, numbers, overlay, logo, watermark, subtitles, people, diver, fish, animals, "
@@ -176,11 +189,12 @@ def write_water_colour(meta: dict[str, Any], writing: Writing) -> WaterColour:
 BIOME_SYSTEM = """\
 You know what real underwater footage looks like at a given place and depth. Describe, in 8 to
 30 words, what an ROV camera there would show: the water (tint, clarity, what drifts in it)
-and the seabed typical of that exact place and depth, for example cold-water corals on a dark
-slope, a kelp canopy swaying in green water, coral heads on pale rubble, rippled sand, bare
-grey mud. Never an animal: coral and sponges count as seabed, but no fish, sea stars, urchins,
-anemones, jellyfish or anything else that lives there. Only what really lies there; if you
-are unsure, keep to what is common at that depth anywhere and say so in "uncertain".
+and the seabed typical of that exact place and depth, for example bare boulders on a
+dark slope, a kelp canopy swaying in green water, rippled sand, grey mud with a few stones.
+Never an animal: no fish, sea stars, urchins, anemones, jellyfish or anything else that lives
+there. Coral and sponges are animals too: only if the facts say CORAL ALLOWED. Only what
+really lies there; if you are unsure, keep to what is common at that depth anywhere
+and say so in "uncertain".
 It must look clearly different from every description already used, which you are given.
 Never a hydrophone, instrument, mooring, cable, buoy, diver, person, boat, ship, submarine,
 vehicle, text or logo. One phrase, no full stops.
@@ -215,12 +229,17 @@ def _words(text: str) -> set[str]:
     return set(_WORD.findall(text.lower())) - _STOP
 
 
-def biome_issues(biome: str, used: list[str]) -> list[str]:
+def biome_issues(biome: str, used: list[str], coral: bool = False) -> list[str]:
     """Checks that need no model: nothing banned, the right length, unlike every other one."""
     words = len(biome.split())
     issues = [f"never in the shot; remove: {m.group(0)}" for m in BIOME_BANNED.finditer(biome)]
     if not BIOME_WORDS[0] <= words <= BIOME_WORDS[1]:
         issues.append(f"{words} words; write {BIOME_WORDS[0]} to {BIOME_WORDS[1]}")
+    if not coral:
+        issues += [
+            f"the recording's name has no coral; remove: {m.group(0)}"
+            for m in CORAL_NAMED.finditer(biome)
+        ]
     if "." in biome.strip().rstrip("."):
         issues.append("one phrase, no full stops")
     mine = _words(biome)
@@ -234,6 +253,7 @@ def biome_issues(biome: str, used: list[str]) -> list[str]:
 
 def write_biome(meta: dict[str, Any], used: list[str], writing: Writing) -> Biome:
     """One model call, retried on failed checks. Raises AgentStoppedError if it cannot pass."""
+    coral = coral_allowed(meta)
     agent: Agent[None, Biome] = Agent(
         _guarded(writing),
         output_type=Biome,
@@ -243,12 +263,13 @@ def write_biome(meta: dict[str, Any], used: list[str], writing: Writing) -> Biom
 
     @agent.output_validator
     def validate(written: Biome) -> Biome:
-        issues = biome_issues(written.biome, used)
+        issues = biome_issues(written.biome, used, coral)
         if issues:
             raise ModelRetry("Fix these and answer again:\n" + "\n".join(issues))
         return written
 
     facts = {k: meta[k] for k in ("place", "lat", "lon", "depth_m", "habitat", "note") if k in meta}
-    prompt = f"FACTS: {facts}\nALREADY USED: {json.dumps(used)}"
+    allowed = "\nCORAL ALLOWED" if coral else ""
+    prompt = f"FACTS: {facts}{allowed}\nALREADY USED: {json.dumps(used)}"
     result: Biome = _run(agent, prompt, writing, "low")
     return result
