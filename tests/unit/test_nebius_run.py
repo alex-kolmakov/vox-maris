@@ -139,4 +139,5 @@ def test_a_biome_with_an_instrument_or_too_like_another_is_sent_back() -> None:
     assert biome_issues("parrotfish and a brittle star over coral heads in clear blue water", [])
     named = "coral heads and sponges on pale rubble in clear blue tropical water"
     assert biome_issues(named, []) and not biome_issues(named, [], coral=True)
-    assert not biome_issues("a swaying kelp canopy in green water with sunlight flickering", used)
+    assert biome_issues("a swaying kelp canopy in green water with sunlight flickering", used)
+    assert not biome_issues("algae-covered boulders in hazy green water with soft daylight", used)

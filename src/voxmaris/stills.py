@@ -48,6 +48,7 @@ LIGHT = {
 }
 # What must stay out goes here only: naming it in the prompt tends to draw it.
 NEGATIVE = (
+    "kelp, tall seaweed, "
     "fish, animal, creature, starfish, sea urchin, anemone, sea cucumber, worm, crab, jellyfish, "
     "text, letters, numbers, signature, watermark, logo, border, frame, painting, drawing, "
     "illustration, cartoon, CGI, 3D render, oversaturated, neon, people, diver, hydrophone, "

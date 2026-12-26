@@ -75,7 +75,7 @@ NEGATIVE_BIOME = (  # for a prompt with its place's life and seabed in view: tho
     "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
     "letters, numbers, overlay, logo, watermark, subtitles, people, diver, hydrophone, "
     "instrument, equipment, cables, robot arm, vehicle parts, camera shake, flicker, morphing, "
-    "fish, animals, creatures, starfish, crabs, jellyfish, still image, frozen"
+    "kelp, fish, animals, creatures, starfish, crabs, jellyfish, still image, frozen"
 )
 CORAL = re.compile(r"\b(corals?|reefs?|sponges?|bioherms?)\b", re.IGNORECASE)
 
@@ -185,7 +185,8 @@ BIOME_SYSTEM = """\
 You know what real underwater footage looks like at a given place and depth. Describe, in 8 to
 30 words, what an ROV camera there would show: the water (tint, clarity, what drifts in it)
 and the seabed typical of that exact place and depth, for example bare boulders on a
-dark slope, a kelp canopy swaying in green water, rippled sand, grey mud with a few stones.
+dark slope, algae-covered rocks in green water, rippled sand, grey mud with a few stones.
+Never kelp or other tall plants: they move like plastic in the clips.
 Never an animal: no fish, sea stars, urchins, anemones, jellyfish or anything else that lives
 there. Coral and sponges are the one exception, and you decide first: set "coral"
 to true only if coral or sponges are known to be a real feature of this named place at this
@@ -206,6 +207,7 @@ BIOME_BANNED = re.compile(
     r"snappers?|groupers?|wrasses?|sea stars?|brittle stars?|urchins?|anemones?|sea cucumbers?|"
     r"sea pens?|crabs?|shrimps?|lobsters?|mussels?|oysters?|clams?|octopus(?:es)?|squids?|"
     r"worms?|tube worms?|snails?|jell(?:y|ies)|"
+    r"kelps?|"
     r"divers?|people|person|boats?|ships?|submarines?|vehicles?|rov|text|logos?|words?)\b",
     re.IGNORECASE,
 )
