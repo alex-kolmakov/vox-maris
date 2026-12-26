@@ -98,13 +98,16 @@ def plan(
     return rows
 
 
-def _job_args(run_id: str, folder: Path, repo: Path, settings: NebiusSettings) -> list[str]:
+def _job_args(
+    run_id: str, folder: Path, repo: Path, settings: NebiusSettings, worker: str = "wan"
+) -> list[str]:
+    """The job that runs workers/<worker>/batch.py on this run's requests."""
     return [
         "nebius", "ai", "job", "create", "--profile", settings.profile,
         "--name", f"voxmaris-{run_id}"[:60], "--image", settings.image,
         "--container-command", "bash", "--args", "/app/vox/nebius_job.sh",
-        "--inject-file", f"{repo / 'workers/wan/nebius_job.sh'}:/app/vox/nebius_job.sh",
-        "--inject-file", f"{repo / 'workers/wan/batch.py'}:/app/vox/batch.py",
+        "--inject-file", f"{repo / 'workers' / worker / 'nebius_job.sh'}:/app/vox/nebius_job.sh",
+        "--inject-file", f"{repo / 'workers' / worker / 'batch.py'}:/app/vox/batch.py",
         "--inject-file", f"{folder / 'requests.json'}:/app/vox/requests.json",
         "--env", f"RUN_PREFIX=runs/{run_id}",
         "--volume", f"{settings.bucket_id}:/data:rw",
@@ -149,19 +152,25 @@ def _job_id(data: Any) -> str:
     return found.group(1)
 
 
-def check(run_id: str, folder: Path, repo: Path, settings: NebiusSettings) -> str:
+def check(
+    run_id: str, folder: Path, repo: Path, settings: NebiusSettings, worker: str = "wan"
+) -> str:
     """Nebius validates the job and starts nothing."""
-    out = _nebius([*_job_args(run_id, folder, repo, settings), "--dry-run"])
+    out = _nebius([*_job_args(run_id, folder, repo, settings, worker), "--dry-run"])
     (folder / "dry_run.txt").write_text(out)
     return out
 
 
-def submit(run_id: str, folder: Path, repo: Path, settings: NebiusSettings) -> str:
+def submit(
+    run_id: str, folder: Path, repo: Path, settings: NebiusSettings, worker: str = "wan"
+) -> str:
     """Start the job (billed) once; its id is kept, so a rerun does not start another."""
     job_file = folder / "job.json"
     if job_file.is_file():
         return str(json.loads(job_file.read_text())["id"])
-    out = _nebius([*_job_args(run_id, folder, repo, settings), "--async", "--format", "json"])
+    out = _nebius(
+        [*_job_args(run_id, folder, repo, settings, worker), "--async", "--format", "json"]
+    )
     job_id = _job_id(json.loads(out))
     job_file.write_text(json.dumps({"id": job_id, "submitted_at": time.time()}, indent=1))
     return job_id

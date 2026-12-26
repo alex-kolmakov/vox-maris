@@ -42,3 +42,14 @@ profiles:
     request_timeout_s: 120.0
     usd_per_1k_input: 0.0005
     usd_per_1k_output: 0.0015
+  tokenfactory-vision:  # judges still pictures; hosted by Nebius Token Factory, billed per token
+    base_url: https://api.tokenfactory.nebius.com/v1/
+    model: zai-org/GLM-5.3-Flash
+    api_key_env: NEBIUS_API_KEY  # pragma: allowlist secret
+    context_length: 1048576
+    temperature: 0.0
+    seed: 7
+    max_tokens: 12000  # it thinks before answering
+    request_timeout_s: 120.0
+    usd_per_1k_input: 0.00015
+    usd_per_1k_output: 0.0005

@@ -22,6 +22,8 @@ from voxmaris.provenance import (
     lm_model_fingerprint,
     require_committed,
 )
+from voxmaris.stills import agreement
+from voxmaris.stills import run as run_stills
 from voxmaris.teaser import read_meta
 from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser
 from voxmaris.tools.background_clip import STEPS
@@ -89,7 +91,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="folder holding Ming-3.0-tts and Ming-3.0-tts-0.5b; default $VOXMARIS_DATA/models",
     )
     _media_commands(commands)
+    _stills_command(commands)
     return parser
+
+
+def _nebius_settings(repo: Path, usd_per_hour: float) -> NebiusSettings:
+    return NebiusSettings(
+        profile="vox-maris", bucket_id="storagebucket-e006844777601014192928",
+        bucket_name="voxmaris", endpoint="https://storage.eu-north1.nebius.cloud",
+        key_file=repo / "nebius-cloud.txt", subnet="vpcsubnet-e00jxkar8pgr5r8nte",
+        usd_per_hour=usd_per_hour,
+    )  # fmt: skip
+
+
+def _stills(args: argparse.Namespace) -> int:
+    """Plan and check the job; with --go, draw and judge the pictures. With --labels, compare."""
+    if args.labels:
+        verdicts = json.loads((args.runs_dir / args.id / "verdicts.json").read_text())
+        found = agreement(json.loads(args.labels.read_text()), verdicts)
+        (args.runs_dir / args.id / "agreement.json").write_text(json.dumps(found, indent=1))
+        sys.stdout.write(json.dumps(found, indent=2) + "\n")
+        return 0
+    if _committed(args) is None:
+        return 2
+    records = [json.loads(line) for line in args.records.read_text().splitlines() if line.strip()]
+    if args.only:
+        records = [r for r in records if r["id"] in args.only]
+    model = _model(args)
+    if model is None or not records:
+        sys.stderr.write("stills need a judge model and at least one record\n")
+        return 2
+    repo = WORKERS.parent
+    result = run_stills(
+        records, args.runs_dir, args.id, repo, _nebius_settings(repo, 0.0), model,
+        Limits.load(args.limits), per=args.per, redraws=args.redraws, go=args.go,
+    )  # fmt: skip
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
+    return 0
 
 
 def _nebius(args: argparse.Namespace) -> int:
@@ -98,12 +136,7 @@ def _nebius(args: argparse.Namespace) -> int:
     if commit is None:
         return 2
     repo = WORKERS.parent
-    settings = NebiusSettings(
-        profile="vox-maris", bucket_id="storagebucket-e006844777601014192928",
-        bucket_name="voxmaris", endpoint="https://storage.eu-north1.nebius.cloud",
-        key_file=repo / "nebius-cloud.txt", subnet="vpcsubnet-e00jxkar8pgr5r8nte",
-        usd_per_hour=args.usd_per_hour,
-    )  # fmt: skip
+    settings = _nebius_settings(repo, args.usd_per_hour)
     result = run(
         json.loads(args.recordings.read_text()), args.runs_dir, args.id, repo,
         backgrounds_dir(), settings, vertical=args.format == "vertical", steps=args.steps,
@@ -187,6 +220,23 @@ def _media_commands(commands: Any) -> None:
     neb.add_argument("--allow-dirty", action="store_true")
 
 
+def _stills_command(commands: Any) -> None:
+    stills = commands.add_parser(
+        "stills", help="draw first-frame candidates in one Nebius job and reject the bad ones"
+    )
+    stills.add_argument("records", type=Path, help="JSON lines: id, place, depth_m, biome, ...")
+    stills.add_argument("--id", required=True, help="the run's id; also its folder in the bucket")
+    stills.add_argument("--only", nargs="*", default=[], help="only these record ids")
+    stills.add_argument("--per", type=int, default=3, help="candidates per recording and round")
+    stills.add_argument("--redraws", type=int, default=2, help="extra rounds for the rejected")
+    stills.add_argument("--agent", default="tokenfactory-vision", help="the judge's model profile")
+    stills.add_argument("--labels", type=Path, default=None, help="compare a person's labels.json")
+    stills.add_argument("--runs-dir", type=Path, default=runs_dir())
+    stills.add_argument("--limits", type=Path, default=None)
+    stills.add_argument("--go", action="store_true", help="start the job (billed)")
+    stills.add_argument("--allow-dirty", action="store_true")
+
+
 def _committed(args: argparse.Namespace) -> str | None:
     """The commit everything is made from; None, with the reason printed, if it is not clean."""
     try:
@@ -265,6 +315,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _teaser(args)
     if args.command == "backgrounds":
         return _backgrounds(args)
+    if args.command == "stills":
+        return _stills(args)
     if args.command == "nebius":
         return _nebius(args)
     record = Record(id=args.id, source_path=str(args.source))

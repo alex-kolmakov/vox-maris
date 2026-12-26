@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from importlib import resources
 from typing import Literal
 
@@ -25,6 +26,7 @@ class ModelProfile(BaseModel):
     usd_per_1k_output: float = Field(ge=0)
     writer_reasoning: str = "low"
     judge_reasoning: str = "low"
+    api_key_env: str = ""  # the variable holding the key; empty for a local model
 
 
 class _ProfileFile(BaseModel):
@@ -45,6 +47,9 @@ def load_profile(name: str) -> ModelProfile:
 
 def build_model(profile: ModelProfile) -> OpenAIChatModel:
     """An OpenAI-compatible client. Retries are ours, so the client must not add its own."""
-    provider = OpenAIProvider(base_url=profile.base_url, api_key="not-needed-locally")
+    key = os.environ.get(profile.api_key_env, "") if profile.api_key_env else "not-needed-locally"
+    if not key:
+        raise ValueError(f"set {profile.api_key_env} to use {profile.model}")
+    provider = OpenAIProvider(base_url=profile.base_url, api_key=key)
     provider.client.max_retries = 0
     return OpenAIChatModel(profile.model, provider=provider)

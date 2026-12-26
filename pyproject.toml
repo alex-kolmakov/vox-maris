@@ -13,6 +13,7 @@ dependencies = [
     "pyyaml>=6.0",
     "pydantic-ai-slim[openai]>=2.66",
     "matplotlib>=3.9",
+    "pillow>=11",
     "psycopg[binary]>=3.2",
     "fastapi>=0.115",
     "uvicorn>=0.32",
@@ -99,7 +100,7 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Layers: contracts <- core <- runner <- tools <- workflow <- cli"
 type = "layers"
-layers = ["app", "cli", "backgrounds_report | nebius_run", "teaser_run", "workflow", "(agent)", "tools", "coldopen", "teaser", "report | storyboard", "runner | detection | sections | sources | provenance | originals", "budget | trace | store", "limits | errors | paths | brand", "contracts"]
+layers = ["app", "cli", "stills", "backgrounds_report | nebius_run", "teaser_run", "workflow", "(agent)", "tools", "coldopen", "teaser", "report | storyboard", "runner | detection | sections | sources | provenance | originals", "budget | trace | store", "limits | errors | paths | brand", "contracts"]
 containers = ["voxmaris"]
 exhaustive = false
 

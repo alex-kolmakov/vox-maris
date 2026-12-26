@@ -3,7 +3,8 @@ in the list becomes an mp4. Runs on a CUDA GPU (a Nebius Serverless AI Job) or o
 
 usage: python batch.py <requests.json> <out_dir>
 requests.json: [{"name", "prompt", "negative", "width", "height", "frames", "steps", "seed",
-                 "guidance", "fps"}, ...]
+                 "guidance", "fps", "image" (optional)}, ...]
+`image` is a picture the clip starts from, as a path under /data (the bucket) or a full path.
 Writes <out_dir>/<name>.mp4 for each request, and <out_dir>/report.json with the device, the
 time to load the model and the time each clip took: what the cost per clip is made of.
 A clip already in <out_dir> is not made again, so a run that was stopped carries on.
@@ -19,10 +20,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import torch
-from diffusers import AutoencoderKLWan, WanPipeline
+from diffusers import AutoencoderKLWan, WanImageToVideoPipeline, WanPipeline
 from diffusers.utils import export_to_video
+from PIL import Image, ImageOps
 
 MODEL = "Wan-AI/Wan2.2-TI2V-5B-Diffusers"
+BUCKET = Path("/data")
 
 
 @contextmanager
@@ -40,6 +43,12 @@ def device() -> str:
     return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
+def first_frame(request: dict) -> Image.Image:
+    """The picture a clip starts from, at the clip's own size."""
+    with Image.open(BUCKET / request["image"]) as still:
+        return ImageOps.fit(still.convert("RGB"), (request["width"], request["height"]))
+
+
 def main() -> None:
     requests = json.loads(Path(sys.argv[1]).read_text())
     out = Path(sys.argv[2])
@@ -50,6 +59,16 @@ def main() -> None:
     started = time.time()
     vae = AutoencoderKLWan.from_pretrained(MODEL, subfolder="vae", torch_dtype=torch.float32)
     pipe = WanPipeline.from_pretrained(MODEL, vae=vae, torch_dtype=torch.bfloat16).to(where)
+    from_image = None
+    if any(request.get("image") for request in requests):  # the same weights, not a second load
+        from_image = WanImageToVideoPipeline(
+            tokenizer=pipe.tokenizer,
+            text_encoder=pipe.text_encoder,
+            vae=pipe.vae,
+            scheduler=pipe.scheduler,
+            transformer=pipe.transformer,
+            expand_timesteps=True,  # how this 5B model takes its first frame
+        )
     if where != "cuda":
         pipe.vae.enable_tiling()  # decoding a whole 720p clip at once runs out of memory here
     report.update(
@@ -64,7 +83,9 @@ def main() -> None:
             print(f"{request['name']}: already made", flush=True)
             continue
         began = time.time()
-        frames = pipe(
+        start = {"image": first_frame(request)} if request.get("image") else {}
+        frames = (from_image if start else pipe)(
+            **start,
             prompt=request["prompt"],
             negative_prompt=request["negative"],
             width=request["width"],
