@@ -3,7 +3,7 @@
 
 motion: The camera pushes in slowly and steadily over the seabed.
 steps: 50
-frames: 97  # four seconds; every intruder so far came after frame 90
+frames: 121  # five seconds, as Wan was trained; the same clip at 97 ran faster and shook
 negative: >-
   CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, letters,
   numbers, overlay, logo, watermark, subtitles, people, person, hand, diver, hydrophone, instrument,
