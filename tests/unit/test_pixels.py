@@ -49,4 +49,14 @@ def test_a_clip_that_does_not_move_is_static_and_a_brightening_one_drifts(tmp_pa
     still = _clip(tmp_path / "a.mp4", "color=gray:s=176x320:d=1:r=24")
     assert pixels.clip_checks(still)["faults"] == ["static"]
     fade = _clip(tmp_path / "b.mp4", "color=white:s=176x320:d=1:r=24,fade=in:0:24")
-    assert pixels.clip_checks(fade)["faults"] == ["light_drift"]
+    assert pixels.clip_checks(fade)["faults"] == ["static", "light_drift"]
+
+
+def test_pale_mud_that_slides_past_is_not_static(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    small = Image.fromarray(np.clip(rng.normal(120, 12, (200, 60)), 0, 255).astype(np.uint8))
+    small.resize((180, 600), Image.Resampling.BICUBIC).save(tmp_path / "mud.png")
+    slide = _clip(tmp_path / "a.mp4", f"movie={tmp_path / 'mud.png'}:loop=0,setpts=N/24/TB,"
+                  "trim=duration=2,crop=176:320:0:'n'")  # fmt: skip
+    found = pixels.clip_checks(slide)
+    assert found["faults"] == [] and 20 < found["moved"] < 28
