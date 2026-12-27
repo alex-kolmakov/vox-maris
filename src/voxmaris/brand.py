@@ -23,20 +23,13 @@ MAGMA = (
     (0.63, "#e55064"), (0.75, "#fb8761"), (0.88, "#fec287"), (1.0, "#fcfdbf"),
 )  # fmt: skip
 
-# The palette. Dark is the default look (pages and videos); light is for the page's light theme.
+# The palette. Pages and videos are dark.
 DARK = {
     "bg": "#0b0712", "bg2": "#110a1c", "surface": "#170f25", "surface2": "#21152f",
     "ink": "#f4eefb", "ink2": "#b4a5c8", "line": "#2f2143", "line2": "#47315f",
     "accent": "#f0628c", "accent_ink": "#1a0610", "warm": "#fb8761", "cream": "#fec287",
     "purple": "#812581", "magenta": "#b5367a", "ok": "#7be0a0", "bad": "#ff8a7a",
     "scope": "#07040c",
-}  # fmt: skip
-LIGHT = {
-    "bg": "#f7f3fa", "bg2": "#eee6f4", "surface": "#fdfbfe", "surface2": "#efe7f5",
-    "ink": "#1d1030", "ink2": "#5f4f75", "line": "#dacfe6", "line2": "#bba9cf",
-    "accent": "#a8286f", "accent_ink": "#ffffff", "warm": "#9a4a12", "cream": "#9a4a12",
-    "purple": "#6a1f78", "magenta": "#a8286f", "ok": "#17703f", "bad": "#b3261e",
-    "scope": "#f1eaf6",
 }  # fmt: skip
 
 LOGO_BG = "#000004"

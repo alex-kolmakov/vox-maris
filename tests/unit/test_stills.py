@@ -1,116 +1,71 @@
-"""First-frame pictures: planning, rejecting, redrawing, comparing with a person. The cloud and
-the judge are stand-ins."""
+"""First-frame pictures: what is asked for and what is rejected. The judge is a stand-in."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 from PIL import Image
 
-from voxmaris import nebius_run, stills
-from voxmaris.agent.background_prompt import Biome
+from voxmaris import pixels, stills
+from voxmaris.agent.background_prompt import Biome, biome_issues
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.agent.still_judge import Faults
 from voxmaris.errors import AgentStoppedError
 from voxmaris.limits import Limits
-from voxmaris.nebius_run import NebiusSettings
-from voxmaris.prompts import load
 from voxmaris.teaser_run import Model
 
-RECORDS = [
-    {"id": "deep-a", "place": "Deep A", "depth_m": 900.0, "biome": "Black water over coral"},
-    {"id": "reef", "place": "A <reef>", "depth_m": 12.0, "biome": "Clear water over coral heads"},
-]
 CLEAN = dict.fromkeys(
     ["wrong_habitat", "wrong_light", "above_water", "wrong_view", "writing", "equipment_or_people",
      "not_a_photo", "animal", "coral", "malformed", "dark_edge_object"], False,
 )  # fmt: skip
 
 
-class Cloud:
-    def __init__(self) -> None:
-        self.created: list[list[str]] = []
-
-    def __call__(self, args: list[str], timeout_s: float = 300.0) -> str:
-        if "--dry-run" in args:
-            return "ok"
-        if args[3] == "create":
-            self.created.append(args)
-            return json.dumps({"id": "aijob-1"})
-        return json.dumps({"status": {"state": "COMPLETED"}})
-
-    def download_file(self, bucket: str, key: str, target: str) -> None:
-        if key.endswith(".json"):
-            Path(target).write_text("{}")
-        else:
-            Image.new("RGB", (8, 8), "navy").save(target, "PNG")
+REC = {"id": "reef", "place": "A reef", "depth_m": 12.0, "biome": "Clear water over sand"}
 
 
-def _run(
-    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch, judge: Any, go: bool = True
-) -> tuple[dict[str, Any], Cloud]:
-    cloud = Cloud()
-    monkeypatch.setattr(nebius_run, "_nebius", cloud)
-    monkeypatch.setattr(nebius_run, "_bucket", lambda settings: cloud)
-    monkeypatch.setattr(stills, "judge_still", judge)
-    settings = NebiusSettings("p", "bucket-id", "b", "https://example.invalid", tmp_path, "subnet")
+def _judged(tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch, judge: Any) -> Any:
     profile = load_profile("tokenfactory-vision")
-    model = Model(profile, lambda: build_model(profile))
-    out = stills.run(RECORDS, tmp_path / "runs", "s", tmp_path, settings, model, limits,
-                     per=2, redraws=1, go=go, watch_s=0.0)  # fmt: skip
-    return out, cloud
+    _, writing = stills.open_run(
+        tmp_path, "s", Model(profile, lambda: build_model(profile)), limits
+    )
+    picture = tmp_path / "reef-0.png"
+    Image.effect_noise((64, 64), 60).convert("RGB").save(picture)
+    monkeypatch.setattr(stills, "judge_still", judge)
+    monkeypatch.setattr(stills, "ASK_AGAIN_S", (0.0,))
+    monkeypatch.setattr(pixels, "still_faults", lambda *_: [])
+    return stills.judge_all({"reef-0": picture}, [REC], tmp_path / "verdicts.json", writing)
 
 
-def test_nothing_starts_without_go(
-    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    out, cloud = _run(tmp_path, limits, monkeypatch, None, go=False)
-    assert out["planned"] == 4 and not cloud.created
-
-
-def test_a_rejected_recording_is_redrawn_with_new_seeds_and_the_other_is_not(
-    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def judge(image: bytes, kind: str, brief: dict[str, str], writing: Any) -> Faults:
-        bad = "Black" in brief["scene"]
-        return Faults(seen="water", **{**CLEAN, "writing": bad})
-
-    out, cloud = _run(tmp_path, limits, monkeypatch, judge)
-    assert len(cloud.created) == 2
-    assert any("workers/stills/batch.py" in a for a in cloud.created[0])
-    assert out["accepted"] == {"deep-a": [], "reef": ["reef-0", "reef-1"]}
-    assert out["without_a_still"] == ["deep-a"]
-    again = json.loads((tmp_path / "runs/s/round-1/requests.json").read_text())
-    first = json.loads((tmp_path / "runs/s/round-0/requests.json").read_text())
-    assert [r["name"] for r in again] == ["deep-a-2", "deep-a-3"]
-    assert not {r["seed"] for r in again} & {r["seed"] for r in first}
-    page = (tmp_path / "runs/s/review.html").read_text()
-    assert page.count("<figure ") == 6 and "A &lt;reef&gt;" in page
-    _, second = _run(tmp_path, limits, monkeypatch, None)  # all kept: no job, no judge call
-    assert not second.created
-
-
-def test_a_picture_that_cannot_be_judged_is_rejected(
+def test_any_fault_rejects_and_an_answer_is_never_asked_for_twice(
     tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def judge(*_: Any) -> Faults:
+        return Faults(seen="water", **{**CLEAN, "writing": True})
+
+    found = _judged(tmp_path, limits, monkeypatch, judge)["reef-0"]
+    assert found["judged"] and not found["passed"] and found["faults"] == ["writing"]
+    assert _judged(tmp_path, limits, monkeypatch, None)["reef-0"] == found
+
+
+def test_a_picture_the_judge_is_silent_about_never_passes(
+    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = []
+
+    def judge(*_: Any) -> Faults:
+        asked.append(1)
         raise AgentStoppedError("no answer")
 
-    monkeypatch.setattr(stills, "ASK_AGAIN_S", (0.0,))
-    out, cloud = _run(tmp_path, limits, monkeypatch, judge)
-    assert out["passed"] == 0 and len(out["not_judged"]) == 4
-    assert len(cloud.created) == 1  # and no new pictures are paid for
+    found = _judged(tmp_path, limits, monkeypatch, judge)["reef-0"]
+    assert not found["judged"] and not found["passed"] and len(asked) == 2
 
 
-def test_agreement_names_what_the_judge_got_wrong() -> None:
-    verdicts = {n: {"judged": True, "passed": p} for n, p in
-                {"a": True, "b": True, "c": False, "d": False}.items()}  # fmt: skip
-    found = stills.agreement({"a": "PASS", "b": "FAIL", "c": "PASS", "d": "FAIL"}, verdicts)
-    assert found["agreement"] == 0.5 and found["human_pass_rate"] == 0.5
-    assert found["judge_let_through"] == ["b"] and found["judge_wrongly_rejected"] == ["c"]
+def test_every_try_has_new_seeds() -> None:
+    rows = [r for n in range(3) for r in stills.plan([REC], 2, n)]
+    assert [r["name"] for r in rows] == [f"reef-{n}" for n in range(6)]
+    assert len({r["seed"] for r in rows}) == 6
 
 
 def test_a_hosted_model_needs_its_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,30 +92,6 @@ def test_the_agent_decides_on_coral_and_a_scene_that_disagrees_is_replaced(
     assert "coral" not in stills.negative_for(bank) and "coral" in stills.negative_for(mud)
 
 
-def test_one_unanswered_recording_does_not_stop_redraws_for_the_others(
-    tmp_path: Path, limits: Limits, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def judge(image: bytes, kind: str, brief: dict[str, str], writing: Any) -> Faults:
-        if "Black" in brief["scene"]:
-            raise AgentStoppedError("overloaded")
-        return Faults(seen="water", **{**CLEAN, "animal": True})
-
-    monkeypatch.setattr(stills, "ASK_AGAIN_S", (0.0,))
-    _, cloud = _run(tmp_path, limits, monkeypatch, judge)
-    again = json.loads((tmp_path / "runs/s/round-1/requests.json").read_text())
-    assert len(cloud.created) == 2 and [r["name"] for r in again] == ["reef-2", "reef-3"]
-
-
-def test_a_comparison_draws_every_look_once_and_does_not_reveal_which() -> None:
-    records = [{**RECORDS[0], "id": f"site-{n}"} for n in range(8)]
-    rows = stills.plan_comparison(records)
-    looks = set(load("stills")["looks"])
-    first = {r["look"] for r in rows if r["name"].endswith("-0")}
-    for rec in records:
-        assert {r["look"] for r in rows if r["name"].rsplit("-", 1)[0] == rec["id"]} == looks
-    assert len(rows) == 8 * len(looks) and len(first) > 1
-
-
 def test_daylight_and_the_surface_stop_at_fifty_metres_and_in_murky_water() -> None:
     def surface(**rec: Any) -> bool:
         rec = {"id": "a", "biome": "mud", **rec}
@@ -172,10 +103,20 @@ def test_daylight_and_the_surface_stop_at_fifty_metres_and_in_murky_water() -> N
     assert not surface(depth_m=54.9) and not surface(depth_m=47.3, dim=True)
 
 
-def test_no_look_or_light_names_what_must_stay_out() -> None:
+def test_no_prompt_or_light_names_what_must_stay_out() -> None:
     for depth in (5.0, 40.0, 100.0, 800.0):
-        for look in load("stills")["looks"]:
-            rec = {"id": "a", "biome": "plain grey mud", "depth_m": depth}
-            prompt = stills.request_for(rec, look, 0)["prompt"].lower()
-            for word in ("lamp", "vehicle", "rov", "video", "frame", "river", "surface", "{"):
-                assert word not in prompt
+        rec = {"id": "a", "biome": "plain grey mud", "depth_m": depth}
+        prompt = stills.request_for(rec, 0)["prompt"].lower()
+        for word in ("lamp", "vehicle", "rov", "video", "frame", "river", "surface", "{"):
+            assert word not in prompt
+
+
+def test_a_biome_with_an_instrument_or_too_like_another_is_sent_back() -> None:
+    used = ["pale marine snow drifting over dark cold-water coral mounds on a steep slope"]
+    assert biome_issues("a hydrophone on a tripod over rippled sand in green water", [])
+    assert biome_issues("marine snow drifting over dark cold-water coral mounds on a slope", used)
+    assert biome_issues("parrotfish and a brittle star over coral heads in clear blue water", [])
+    named = "coral heads and sponges on pale rubble in clear blue tropical water"
+    assert biome_issues(named, []) and not biome_issues(named, [], coral=True)
+    assert biome_issues("a swaying kelp canopy in green water with sunlight flickering", used)
+    assert not biome_issues("algae-covered boulders in hazy green water with soft daylight", used)

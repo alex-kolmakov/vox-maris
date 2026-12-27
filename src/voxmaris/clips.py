@@ -1,4 +1,4 @@
-"""Short clips that start from accepted stills: one Nebius job a round, then checks.
+"""Short clips that start from accepted stills: the request for each, then the checks.
 
 A record names its accepted still by its place in the bucket (`still`). The still already fixes
 the scene, so the prompt (prompts/clips.yaml) is only about motion and the same for every clip.
@@ -6,34 +6,26 @@ the scene, so the prompt (prompts/clips.yaml) is only about motion and the same 
 Nobody has to watch a clip to catch an intruder. First the measured faults (pixels.py): a clip in
 which the camera stands still is where a hand, a man and a fish appeared. Then the judge of stills
 looks at frames from the whole clip, closely at the last second, because intruders come late. A
-rejected clip is made again with a new seed, a bounded number of times, and then reported as
-failed. No picture is ever repaired.
+rejected clip is made again with a new seed (production.py). No picture is ever repaired.
 """
 
 from __future__ import annotations
 
-import html
-import json
 import subprocess
 import tempfile
-from base64 import b64encode
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from voxmaris import nebius_run, pixels
+from voxmaris import pixels
 from voxmaris.agent.still_judge import JUDGE_VERSION, judge_frames, judge_still
 from voxmaris.agent.writer import Writing
 from voxmaris.contracts import SpanKind
 from voxmaris.errors import AgentStoppedError, BudgetRefusedError
-from voxmaris.limits import Limits
-from voxmaris.nebius_run import NebiusSettings, seed_for
+from voxmaris.nebius_run import seed_for
 from voxmaris.prompts import fingerprint, load
-from voxmaris.stills import HEIGHT, PAGE, WIDTH, brief_for, fill_page, open_run
-from voxmaris.teaser_run import Model
+from voxmaris.stills import HEIGHT, WIDTH, brief_for
 from voxmaris.tools.background_clip import FPS, GUIDANCE
 
-JOB_TIMEOUT = "60m"
 EVERY = 8  # frames between looks, over the whole clip
 LATE, EVERY_LATE = 24, 2  # and in the last second
 TOGETHER = 6  # frames in one question, after the clip's first frame
@@ -112,76 +104,3 @@ def check(clip: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]:
         return {**row, "judged": False, "passed": False, "faults": ["not judged"],
                 "frames": {}, "seen": str(exc)}  # fmt: skip
     return {**row, "judged": True, "passed": not found["faults"], **found}
-
-
-def run(
-    recordings: list[dict[str, Any]], runs_root: Path, run_id: str, repo: Path,
-    settings: NebiusSettings, model: Model, limits: Limits, *,
-    redraws: int, go: bool, watch_s: float = nebius_run.POLL_S,
-) -> dict[str, Any]:  # fmt: skip
-    """Make, check and remake the clips. Without `go` the first job is only checked."""
-    store, writing = open_run(runs_root, run_id, model, limits)
-    settings = replace(settings, timeout=JOB_TIMEOUT)
-    kept_path = store.root / "verdicts.json"
-    kept = json.loads(kept_path.read_text()) if kept_path.is_file() else {}
-    made: dict[str, Path] = {}
-    accepted: dict[str, str] = {}
-    waiting = recordings
-    for round_number in range(redraws + 1):
-        folder = store.root / f"round-{round_number}"
-        requests = plan(waiting, round_number)
-        if not nebius_run.batch(
-            f"{run_id}-r{round_number}", requests, folder, repo, settings, watch_s, go,
-            worker="wan", suffix=".mp4",
-        ):  # fmt: skip
-            return {"planned": len(requests), "checked": True, "folder": str(folder)}
-        rejected = []
-        for rec, request in zip(waiting, requests, strict=True):
-            name = request["name"]
-            made[name] = folder / f"{name}.mp4"
-            row = kept.get(name, {})
-            if not row.get("judged") or row["judge"] != JUDGE_VERSION:
-                row = kept[name] = check(made[name], rec, writing)
-                kept_path.write_text(json.dumps(kept, indent=1))
-            if row["passed"]:
-                accepted[rec["id"]] = f"{run_id}-r{round_number}/{name}"
-            elif row["judged"]:  # one that could not be judged is asked about again next time
-                rejected.append(rec)
-        waiting = rejected
-        if not waiting:
-            break
-    page = store.root / "review.html"
-    page.write_text(review_page(run_id, recordings, made, kept))
-    result = {
-        "accepted": accepted,
-        "failed": [rec["id"] for rec in recordings if rec["id"] not in accepted],
-        "not_judged": [n for n in made if not kept[n]["judged"]],
-        "clips": len(made), "page": str(page),
-    }  # fmt: skip
-    (store.root / "clips.json").write_text(json.dumps(result, indent=1))
-    return result
-
-
-def review_page(
-    run_id: str, recordings: list[dict[str, Any]], made: dict[str, Path],
-    verdicts: dict[str, dict[str, Any]],
-) -> str:  # fmt: skip
-    """One file with every clip in it. The checks' answers show only once all are labelled."""
-    e = html.escape
-    parts = []
-    for rec in recordings:
-        cards = "".join(
-            f'<figure data-name="{e(n)}"><video controls loop muted autoplay playsinline '
-            f'style="width:100%" src="data:video/mp4;base64,'
-            f'{b64encode(p.read_bytes()).decode()}"></video><figcaption>{e(n)}</figcaption>'
-            '<div><button data-v="PASS">Pass</button><button data-v="FAIL">Fail</button></div>'
-            f'<p class="judge" hidden>Checks: {"PASS" if verdicts[n]["passed"] else "REJECT"} '
-            f"{e(', '.join(verdicts[n]['faults']).replace('_', ' '))}</p></figure>"
-            for n, p in made.items()
-            if n.rsplit("-", 1)[0] == rec["id"]
-        )
-        parts.append(
-            f"<section><h2>{e(rec['place'])}, {e(str(rec['depth_m']))} m</h2>"
-            f"<div class=row>{cards}</div></section>"
-        )
-    return fill_page(PAGE, run_id, "".join(parts)).replace("each picture", "each clip")

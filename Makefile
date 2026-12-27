@@ -1,9 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-local eval-sources app worker migration lock-media-linux up down logs bucket-keys
-
-PROFILE ?= local
-MODEL ?= qwen/qwen3.8-27b
-CONTEXT ?= 16384
-REPEATS ?= 5
+.PHONY: setup setup-media setup-ming check test gate eval-sources app worker migration lock-media-linux up down logs bucket-keys
 
 setup:
 	uv sync --all-extras
@@ -69,10 +64,6 @@ test:
 gate:
 	uv run pytest --cov
 	uv run python scripts/planted_bugs.py
-
-eval-local:
-	~/.lmstudio/bin/lms load $(MODEL) --context-length $(CONTEXT) -y
-	uv run python evals/local_agent.py $(PROFILE) $(REPEATS); status=$$?; ~/.lmstudio/bin/lms unload --all; exit $$status
 
 # The workers' Linux environment (the analysis image): the Mac lock without the Apple-only mlx
 # packages, with faster-whisper for the listen-back and CPU-only torch, for Linux on ARM.

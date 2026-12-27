@@ -163,7 +163,7 @@ def _km(a: dict[str, Any], b: dict[str, Any]) -> float:
 
 def find_background(meta: dict[str, Any], folder: Path, vertical: bool = True) -> Path | None:
     """A clip already made for this recording, never a new one: the clip made for this place (by
-    `voxmaris nebius`), else the clip of the depth's own prompt, else None."""
+    `voxmaris produce`), else the clip of the depth's own prompt, else None."""
     style = style_for(meta)
     if "lat" in meta and "lon" in meta:
         near = [

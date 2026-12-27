@@ -31,7 +31,9 @@ A module may import only from layers below it. import-linter enforces this in `m
 ```
 app
 cli
-backgrounds_report | nebius_run
+clips
+stills | speech
+nebius_run
 teaser_run
 workflow
 agent
@@ -53,6 +55,8 @@ contracts
 - `tools`: the units of work the runner calls (inspect, find sounds, narrate, render, ...).
 - `agent`: the only package that imports `pydantic_ai`. It handles triage, choosing claims and
   writing scripts, behind a spend and turn guard.
+- `nebius_run`, `stills`, `clips`, `speech`: one GPU job, and what each kind of job is asked for and
+  how its results are checked. `production`: teasers in bulk (see [production.md](production.md)).
 - `workflow`: runs the pipeline for one recording. `cli`: the `voxmaris` command. `app`: the library.
 - `brand`: the logo and palette, computed from the magma spectrogram colours.
 

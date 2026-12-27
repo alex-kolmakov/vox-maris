@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -60,6 +61,15 @@ def remember_place(folder: Path, name: str, place: dict[str, Any]) -> None:
     partial = index.with_suffix(".part")
     partial.write_text(json.dumps(known, indent=1))
     partial.replace(index)
+
+
+def keep_for_place(folder: Path, name: str, clip: Path, place: dict[str, Any]) -> None:
+    """An accepted clip into the clip folder, for later teasers of the same place."""
+    folder.mkdir(parents=True, exist_ok=True)
+    partial = folder / f"{name}.part"
+    shutil.copyfile(clip, partial)
+    partial.replace(folder / f"{name}.mp4")
+    remember_place(folder, name, place)
 
 
 def places(folder: Path) -> dict[str, dict[str, Any]]:

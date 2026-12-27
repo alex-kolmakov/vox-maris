@@ -66,23 +66,7 @@ _NOTHING = (
     "equipment, no parts of the vehicle in frame. No people, no text, no overlays, no logos. "
     "Audio: only a quiet low hum and faint water sounds, no music, no voices."
 )
-_OPEN_NOTHING = (
-    "No fish or other animals. No people, no divers, no equipment or instruments, no cables, no "
-    "parts of the vehicle in frame. No text, no overlays, no logos. Audio: only a quiet low hum "
-    "and faint water sounds, no music, no voices."
-)
-NEGATIVE_BIOME = (  # for a prompt with its place's life and seabed in view: those are allowed
-    "CGI, 3D render, video game, illustration, cartoon, stylized, oversaturated, neon, text, "
-    "letters, numbers, overlay, logo, watermark, subtitles, people, diver, hydrophone, "
-    "instrument, equipment, cables, robot arm, vehicle parts, camera shake, flicker, morphing, "
-    "kelp, fish, animals, creatures, starfish, crabs, jellyfish, still image, frozen"
-)
 CORAL = re.compile(r"\b(corals?|reefs?|sponges?|bioherms?)\b", re.IGNORECASE)
-
-
-def negative_biome(coral: bool) -> str:
-    """What must stay out of a clip; coral and sponges too where the place has none."""
-    return NEGATIVE_BIOME if coral else f"{NEGATIVE_BIOME}, coral, sponges"
 
 
 NEGATIVE = (
@@ -124,17 +108,13 @@ def style_for(meta: dict[str, Any]) -> str:
     return "deep" if depth >= DEEP_M else "blue" if depth >= BLUE_M else "shallow"
 
 
-def rov_prompt(style: str, vertical: bool = True, colour: str = "", biome: str = "") -> str:
-    """The prompt for a kind of water; for shallow water, optionally in that place's colour.
-    With a `biome`, what real footage at that place shows is in view too, and only people,
-    instruments, vehicles and writing stay out."""
+def rov_prompt(style: str, vertical: bool = True, colour: str = "") -> str:
+    """The prompt for a kind of water; for shallow water, optionally in that place's colour."""
     head = (
         f"{_FRAME[vertical]} photorealistic {_KIND[style]} footage from a remotely operated "
         "vehicle (ROV) camera, like real documentary dive video."
     )
     water = _WATER[style].format(colour=f", {colour.strip().rstrip('.')}," if colour else "")
-    if biome:
-        return f"{head} {water} In view: {biome.strip().rstrip('.')}. {_OPEN_NOTHING}"
     return f"{head} {water} {_NOTHING}"
 
 

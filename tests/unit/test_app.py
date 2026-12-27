@@ -407,14 +407,15 @@ def test_a_library_made_before_migrations_is_taken_as_the_first_shape(tmp_path: 
 def test_the_teaser_uses_the_clip_made_for_the_place_and_becomes_the_video(
     library: _Library, tmp_path: Path
 ) -> None:
-    from voxmaris.tools.background_clip import remember_place  # noqa: PLC0415
+    from voxmaris.tools.background_clip import keep_for_place, remember_place  # noqa: PLC0415
 
     clips = tmp_path / "clips"
     clips.mkdir()
     (clips / "far.mp4").write_bytes(b"x")
-    (clips / "here.mp4").write_bytes(b"x")
     remember_place(clips, "far", {"place": "Elsewhere", "lat": -30.0, "lon": 150.0, "depth_m": 30})
-    remember_place(clips, "here", {"place": "Palancar", "lat": 20.31, "lon": -87.01, "depth_m": 30})
+    (tmp_path / "made.mp4").write_bytes(b"x")
+    here = {"place": "Palancar", "lat": 20.31, "lon": -87.01, "depth_m": 30}
+    keep_for_place(clips, "here", tmp_path / "made.mp4", here)
     library.backgrounds = clips
     rec_id, _ = _uploaded(library)
     library.dispatch.join()  # the teaser job runs after the page is ready

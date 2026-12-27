@@ -2,34 +2,13 @@
 # The model draws the nouns it reads. Say what fills the picture, never what must be absent and
 # never what makes the light: "the vehicle's lamps" drew a truck, "river bed" drew a river bank.
 
-default_look: ahead-zimage
-
 # {scene} is the place's own seabed, written by the agent; {light} is one of `light` below.
-looks:
-  ahead:
-    model: sana
-    steps: 20
-    guidance: 4.5
-    prompt: &ahead >-
-      Underwater photograph of the seabed, seen from one meter above, looking down and ahead.
-      {scene}. {light}. Muted color.
-  down:
-    model: sana
-    steps: 20
-    guidance: 4.5
-    prompt: &down >-
-      Underwater photograph looking steeply down at the seabed from one meter above. The seabed
-      fills the whole picture from edge to edge. {scene}. {light}. Muted color.
-  down-zimage:
-    model: zimage
-    steps: 50
-    guidance: 4.0
-    prompt: *down
-  ahead-zimage:
-    model: zimage
-    steps: 50
-    guidance: 4.0
-    prompt: *ahead
+model: zimage
+steps: 50
+guidance: 4.0
+prompt: >-
+  Underwater photograph of the seabed, seen from one meter above, looking down and ahead.
+  {scene}. {light}. Muted color.
 
 light:
   deep: Flat white light on the seabed nearby, fading to solid black at the top of the picture

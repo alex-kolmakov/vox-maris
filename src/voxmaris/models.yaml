@@ -12,16 +12,6 @@ profiles:
     request_timeout_s: 600.0
     usd_per_1k_input: 0.0005
     usd_per_1k_output: 0.0015
-  local-fallback:
-    base_url: http://localhost:1234/v1
-    model: qwen/qwen3-30b-a3b
-    context_length: 16384
-    temperature: 0.0
-    seed: 7
-    max_tokens: 8192
-    request_timeout_s: 600.0
-    usd_per_1k_input: 0.0005
-    usd_per_1k_output: 0.0015
   host:  # the same model as `local`, reached from inside a container on the Mac (Docker Desktop)
     base_url: http://host.docker.internal:1234/v1
     model: qwen/qwen3.8-27b
@@ -30,16 +20,6 @@ profiles:
     seed: 7
     max_tokens: 8192
     request_timeout_s: 600.0
-    usd_per_1k_input: 0.0005
-    usd_per_1k_output: 0.0015
-  local-stress:
-    base_url: http://localhost:1234/v1
-    model: qwen/qwen3-4b
-    context_length: 8192
-    temperature: 0.0
-    seed: 7
-    max_tokens: 8192
-    request_timeout_s: 120.0
     usd_per_1k_input: 0.0005
     usd_per_1k_output: 0.0015
   tokenfactory-vision:  # judges still pictures; hosted by Nebius Token Factory, billed per token
@@ -54,3 +34,14 @@ profiles:
     request_timeout_s: 420.0  # on a slow day it writes 15 tokens a second, and thinks for up to 6,000
     usd_per_1k_input: 0.0003
     usd_per_1k_output: 0.0012
+  local-vision:  # judges pictures on this Mac: Unsloth Studio's own address; free
+    base_url: http://127.0.0.1:8888/v1
+    model: Qwen4-35B-A3B-GGUF
+    api_key_env: UNSLOTH_API_KEY  # pragma: allowlist secret
+    context_length: 73984
+    temperature: 0.0
+    seed: 7
+    max_tokens: 8000
+    request_timeout_s: 420.0
+    usd_per_1k_input: 0.0
+    usd_per_1k_output: 0.0

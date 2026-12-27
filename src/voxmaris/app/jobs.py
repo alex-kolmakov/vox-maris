@@ -428,8 +428,8 @@ OUT_OF_MEMORY = (
 TEASER_RUN = "{}-teaser"  # the teaser's own run folder, beside the recording's
 LANDSCAPE = "video-landscape.mp4"  # the analysis's own video, kept when the teaser replaces it
 NO_BACKGROUND = (
-    "No background clip for this place or depth yet: make one with `voxmaris nebius` "
-    "(or `voxmaris backgrounds` on the Mac), then ask for the teaser again."
+    "No background clip for this place or depth yet: make one with `voxmaris produce` "
+    "(or `voxmaris teaser` on the Mac), then ask for the teaser again."
 )
 
 

@@ -47,6 +47,9 @@ is done. A job that lost its machine is submitted again and costs no try; after 
 To see the whole flow without a cloud account, run `uv run pytest tests/unit/test_production.py`: the
 agent works through a small production in which Nebius, the bucket and the models are stand-ins.
 
+For recordings of your own, `voxmaris scenes <records.jsonl> --id <name>` has the agent write what lies on each
+seabed (`biome`), and decide if coral belongs there. Read its answers before producing.
+
 ## Cost, time and goals
 
 ```sh

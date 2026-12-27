@@ -2,7 +2,7 @@
 CUDA GPU (a Nebius Serverless AI Job).
 
 usage: python batch.py <requests.json> <out_dir>
-requests.json: [{"name", "model" ("sana" or "zimage"), "prompt", "negative", "width", "height",
+requests.json: [{"name", "model" ("zimage"), "prompt", "negative", "width", "height",
                  "steps", "guidance", "seed"}, ...]
 Writes <out_dir>/<name>.png for each request, and <out_dir>/report.json with the time to load each
 model and the time each picture took. A picture already in <out_dir> is not drawn again.
@@ -19,13 +19,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import torch
-from diffusers import SanaPipeline, ZImagePipeline
+from diffusers import ZImagePipeline
 
 MODELS = {
-    "sana": (
-        "Efficient-Large-Model/Sana_1600M_1024px_diffusers",  # pragma: allowlist secret
-        "ac0da2ff55fbe434795be0dce883042e4d49e2fc",  # pragma: allowlist secret
-    ),
     "zimage": (
         "Tongyi-MAI/Z-Image",
         "04cc4abb7c5069926f75c9bfde9ef43d49423021",  # pragma: allowlist secret
@@ -35,16 +31,9 @@ MODELS = {
 
 def load(name: str):
     model, revision = MODELS[name]
-    if name == "zimage":
-        return ZImagePipeline.from_pretrained(
-            model, revision=revision, torch_dtype=torch.bfloat16
-        ).to("cuda")
-    pipe = SanaPipeline.from_pretrained(
-        model, revision=revision, variant="fp16", torch_dtype=torch.float16
-    ).to("cuda")
-    pipe.text_encoder.to(torch.bfloat16)  # in fp16 these two give black pictures
-    pipe.vae.to(torch.bfloat16)
-    return pipe
+    return ZImagePipeline.from_pretrained(model, revision=revision, torch_dtype=torch.bfloat16).to(
+        "cuda"
+    )
 
 
 @contextmanager
