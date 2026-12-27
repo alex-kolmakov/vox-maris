@@ -6,6 +6,9 @@
   static        the seabed does not move: small patches of it are followed from frame to frame.
                 Clips that look frozen measured 0.1 to 0.8 pixels a second, all others above 5.
                 A person, a hand and a fish entered three clips, and all three were frozen
+  too_fast      the seabed rushes past. Of 19 clips a person had marked, this limit rejects 8 of
+                the 9 fails and 2 of the 10 passes. It was chosen on those same clips, so expect
+                it to do worse on new ones
   light_drift   the top of the picture gets much brighter or darker during the clip
 
 Camera shake is measured too but rejects nothing: a clip that passed and two that a person
@@ -27,6 +30,7 @@ DEEP_M = 200.0
 BAR_ROWS, BAR_FLAT, BAR_STEP, BAR_BLACK = 3, 3.0, 10.0, 15.0
 DAYLIGHT = 40.0  # a dark blue fade scored 37 and passed; the faintest surface scored 46
 STATIC = 3.0  # pixels a second, in a picture 176 wide
+FAST = 25.0
 DRIFT = 60.0
 TOP = 60  # rows
 BAND = 10
@@ -126,7 +130,9 @@ def clip_checks(clip: Path) -> dict[str, Any]:
     drift = float(top.max() - top.min())
     steps = np.array([_shift(b, a) or (0.0, 0.0) for a, b in pairwise(seen)])
     jitter = np.diff(steps, axis=0)
-    faults = (["static"] if moved < STATIC else []) + (["light_drift"] if drift > DRIFT else [])
+    faults = (["static"] if moved < STATIC else ["too_fast"] if moved > FAST else []) + (
+        ["light_drift"] if drift > DRIFT else []
+    )
     return {
         "faults": faults, "moved": round(moved, 1), "light_drift": round(drift, 1),
         "shake": round(float(np.sqrt((jitter**2).sum(axis=1).mean())), 2) if len(jitter) else 0.0,

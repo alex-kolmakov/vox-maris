@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from voxmaris import pixels
@@ -52,11 +53,15 @@ def test_a_clip_that_does_not_move_is_static_and_a_brightening_one_drifts(tmp_pa
     assert pixels.clip_checks(fade)["faults"] == ["static", "light_drift"]
 
 
-def test_pale_mud_that_slides_past_is_not_static(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("pixels_a_frame", "faults"), [(0.5, []), (2, ["too_fast"])])
+def test_pale_mud_sliding_past_is_not_static_and_may_be_too_fast(
+    tmp_path: Path, pixels_a_frame: float, faults: list[str]
+) -> None:
     rng = np.random.default_rng(0)
     small = Image.fromarray(np.clip(rng.normal(120, 12, (200, 60)), 0, 255).astype(np.uint8))
     small.resize((180, 600), Image.Resampling.BICUBIC).save(tmp_path / "mud.png")
     slide = _clip(tmp_path / "a.mp4", f"movie={tmp_path / 'mud.png'}:loop=0,setpts=N/24/TB,"
-                  "trim=duration=2,crop=176:320:0:'n'")  # fmt: skip
+                  f"trim=duration=2,crop=176:320:0:'n*{pixels_a_frame}'")  # fmt: skip
     found = pixels.clip_checks(slide)
-    assert found["faults"] == [] and 20 < found["moved"] < 28
+    assert found["faults"] == faults
+    assert found["moved"] == pytest.approx(24 * pixels_a_frame, rel=0.25)
