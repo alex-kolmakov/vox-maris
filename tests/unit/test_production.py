@@ -8,13 +8,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from voxmaris import clips, nebius_run, production, stills
+from voxmaris import clips, nebius_run, pixels, production, stills
 from voxmaris.agent.producer import produce
 from voxmaris.agent.profiles import load_profile
-from voxmaris.agent.still_judge import JUDGE_VERSION
+from voxmaris.agent.still_judge import JUDGE_VERSION, Faults
 from voxmaris.contracts import SpanKind
 from voxmaris.errors import AgentStoppedError
 from voxmaris.limits import Limits
@@ -22,7 +22,7 @@ from voxmaris.nebius_run import NebiusSettings
 from voxmaris.production import Floor, NotAllowedError
 from voxmaris.stills import open_run
 from voxmaris.teaser_run import Model
-from voxmaris.trace import check_trace
+from voxmaris.trace import check_trace, read_events
 
 RECS = [{"id": i, "place": i, "depth_m": 900.0, "biome": "mud"} for i in ("a", "b", "c")]
 SCRIPTS = {i: {"h_hook": "Listen."} for i in ("a", "b", "c")}
@@ -147,6 +147,33 @@ def test_the_agent_carries_every_recording_to_a_teaser_and_swaps_the_hopeless_on
     assert cloud.uploaded == ["runs/p/teasers/a.mp4", "runs/p/teasers/c.mp4"]
     assert floor.state["recordings"]["b"]["tries"]["still"] == production.TRIES["still"]
     assert floor.state["recordings"]["a"]["still"] == "p-still-0/a-1"  # a-0 was rejected
+
+
+def test_the_judge_an_agent_itself_answers_inside_the_agents_tool(
+    tmp_path: Path, limits: Limits, cloud: Cloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both are real agents here; only the model is a stand-in."""
+    clean = {name: False for name, field in Faults.model_fields.items() if field.annotation is bool}
+
+    def both(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if info.function_tools:
+            return _steady(messages, info)
+        return ModelResponse(parts=[TextPart(json.dumps({**clean, "seen": "mud"}))])
+
+    monkeypatch.setattr(pixels, "still_faults", lambda path, depth: [])
+    monkeypatch.setattr(pixels, "clip_checks", lambda clip: {"faults": []})
+    monkeypatch.setattr(stills, "_jpeg", lambda path: b"jpeg")
+    monkeypatch.setattr(clips, "_frames", lambda clip, folder: [clip] * 97)
+    monkeypatch.setattr(stills, "ASK_AGAIN_S", ())
+    floor = _floor(tmp_path, limits, FunctionModel(both))
+    with floor.writing.tracer.span(SpanKind.RUN, "production"):
+        produce(floor, floor.writing, NotAllowedError)
+    assert floor.overview()["finished"] == ["a", "b"]
+    path = floor.writing.tracer.path
+    assert check_trace(path) == []
+    events = {e.event_id: e for e in read_events(path)}
+    judged = {e.name for e in events.values() if e.name.startswith("judge ")}
+    assert judged == {"judge a-0", "judge a-1", "judge b-0", "judge b-1"}
 
 
 def test_an_agent_that_stops_early_is_sent_back(

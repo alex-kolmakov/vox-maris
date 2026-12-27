@@ -33,7 +33,7 @@ from voxmaris import nebius_run, pixels
 from voxmaris.agent.background_prompt import biome_issues, style_for, write_biome
 from voxmaris.agent.still_judge import JUDGE_VERSION, judge_still
 from voxmaris.agent.writer import Writing
-from voxmaris.contracts import Record
+from voxmaris.contracts import Record, SpanKind
 from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, seed_for
@@ -143,7 +143,8 @@ def verdict(path: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]
         return {"judged": True, "passed": False, "faults": measured, "warnings": [],
                 "seen": "measured, not asked"}  # fmt: skip
     try:
-        found = judge_still(_jpeg(path), "image/jpeg", brief_for(rec), writing)
+        with writing.tracer.span(SpanKind.STEP, f"judge {path.stem}"):
+            found = judge_still(_jpeg(path), "image/jpeg", brief_for(rec), writing)
     except (AgentStoppedError, BudgetRefusedError) as exc:
         return {"judged": False, "passed": False, "faults": ["not judged"], "seen": str(exc)}
     return {"judged": True, "passed": not found.names(), "faults": found.names(),

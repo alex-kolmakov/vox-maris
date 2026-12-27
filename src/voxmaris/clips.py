@@ -24,6 +24,7 @@ from typing import Any
 from voxmaris import nebius_run, pixels
 from voxmaris.agent.still_judge import JUDGE_VERSION, judge_frames, judge_still
 from voxmaris.agent.writer import Writing
+from voxmaris.contracts import SpanKind
 from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, seed_for
@@ -105,7 +106,8 @@ def check(clip: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]:
     if measured["faults"]:
         return {**row, "judged": True, "passed": False, "faults": measured["faults"], "frames": {}}
     try:
-        found = judge_clip(clip, brief_for(rec), writing)
+        with writing.tracer.span(SpanKind.STEP, f"judge {clip.stem}"):
+            found = judge_clip(clip, brief_for(rec), writing)
     except (AgentStoppedError, BudgetRefusedError) as exc:
         return {**row, "judged": False, "passed": False, "faults": ["not judged"],
                 "frames": {}, "seen": str(exc)}  # fmt: skip

@@ -3,6 +3,7 @@ what came back, and decides again. It can only do what the floor (production.py)
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, Literal, Protocol
@@ -42,44 +43,46 @@ def produce(floor: Floor, writing: Writing, refused: type[Exception]) -> Report:
         _guarded(writing), output_type=Report, instructions=words["instructions"], retries=5
     )
 
-    def step(name: str, act: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    async def step(name: str, act: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         with writing.tracer.span(SpanKind.STEP, name):
             try:
-                return act()
+                # in a thread of its own: the judge is an agent too, and pydantic_ai lets no
+                # agent start inside a synchronous tool
+                return await asyncio.to_thread(act)
             except refused as exc:  # an answer the agent can act on, not a failure
                 return {"refused": str(exc)}
 
     @agent.tool_plain(sequential=True)
-    def overview() -> dict[str, Any]:
+    async def overview() -> dict[str, Any]:
         """What every recording has and needs, the open job, and the spares."""
-        return step("overview", floor.overview)
+        return await step("overview", floor.overview)
 
     @agent.tool_plain(sequential=True)
-    def submit_job(
+    async def submit_job(
         stage: Literal["still", "clip", "speech"], recordings: list[str]
     ) -> dict[str, Any]:
         """Start one GPU job for a stage and these recordings. Returns the job's id at once."""
-        return step("submit_job", lambda: floor.submit(stage, recordings))
+        return await step("submit_job", lambda: floor.submit(stage, recordings))
 
     @agent.tool_plain(sequential=True)
-    def wait_for_job() -> dict[str, Any]:
+    async def wait_for_job() -> dict[str, Any]:
         """Watch the open job until it ends; returns how it ended."""
-        return step("wait_for_job", floor.wait)
+        return await step("wait_for_job", floor.wait)
 
     @agent.tool_plain(sequential=True)
-    def collect_job() -> dict[str, Any]:
+    async def collect_job() -> dict[str, Any]:
         """Fetch what the ended job made and check it."""
-        return step("collect_job", floor.collect)
+        return await step("collect_job", floor.collect)
 
     @agent.tool_plain(sequential=True)
-    def swap_recording(recording: str, spare: str, reason: str) -> dict[str, Any]:
+    async def swap_recording(recording: str, spare: str, reason: str) -> dict[str, Any]:
         """Replace a recording that has no tries left with a spare."""
-        return step("swap_recording", lambda: floor.swap(recording, spare, reason))
+        return await step("swap_recording", lambda: floor.swap(recording, spare, reason))
 
     @agent.tool_plain(sequential=True)
-    def assemble_teasers(recordings: list[str]) -> dict[str, Any]:
+    async def assemble_teasers(recordings: list[str]) -> dict[str, Any]:
         """Build, check and publish teasers for recordings that need only that."""
-        return step("assemble_teasers", lambda: floor.assemble(recordings))
+        return await step("assemble_teasers", lambda: floor.assemble(recordings))
 
     @agent.output_validator
     def done(report: Report) -> Report:
