@@ -2,7 +2,7 @@
 # The model draws the nouns it reads. Say what fills the picture, never what must be absent and
 # never what makes the light: "the vehicle's lamps" drew a truck, "river bed" drew a river bank.
 
-default_look: ahead
+default_look: ahead-zimage
 
 # {scene} is the place's own seabed, written by the agent; {light} is one of `light` below.
 looks:

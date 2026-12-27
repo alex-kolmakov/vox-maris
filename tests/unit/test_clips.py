@@ -107,6 +107,11 @@ def _judged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: set[int]) -> d
         clips, "judge_still",
         lambda image, *_: _found("equipment_or_people") if every[image] in bad else _found(),
     )  # fmt: skip
+    monkeypatch.setattr(
+        clips, "judge_frames",
+        lambda images, *_: _found("equipment_or_people")
+        if any(every[i] in bad for i in images) else _found(),
+    )  # fmt: skip
     return clips.judge_clip(clip, {}, None)  # type: ignore[arg-type]
 
 
@@ -116,7 +121,7 @@ def test_an_intruder_only_in_the_last_two_frames_is_caught(
     assert _judged(tmp_path, monkeypatch, {94, 95})["faults"] == ["equipment_or_people"]
 
 
-def test_a_fault_no_neighbouring_frame_shows_is_the_judges_mistake(
+def test_a_fault_only_one_frame_shows_is_the_judges_mistake(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     found = _judged(tmp_path, monkeypatch, {40})

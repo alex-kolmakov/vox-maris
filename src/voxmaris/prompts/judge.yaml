@@ -10,6 +10,13 @@ instructions: |
   Judge only what you can see. The expected scene is a guide to the habitat: a missing species or
   a different count is not a fault.
 
+# Added when several frames of one clip are shown together.
+frames: >-
+  These pictures are frames of one clip, in order. The camera moves slowly over the seabed, so
+  things may shift and grow, but nothing may enter. Compare each frame with the first and look at
+  the edges for anything new. In "seen", say what is new in the later frames. A fault in any one
+  frame counts.
+
 surface:
   allowed: may be visible
   not_allowed: must not be visible, and no sun rays; dim even light in the water is fine

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from voxmaris import nebius_run, pixels
-from voxmaris.agent.still_judge import JUDGE_VERSION, judge_still
+from voxmaris.agent.still_judge import JUDGE_VERSION, judge_frames, judge_still
 from voxmaris.agent.writer import Writing
 from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
@@ -35,7 +35,8 @@ from voxmaris.tools.background_clip import FPS, GUIDANCE
 JOB_TIMEOUT = "60m"
 EVERY = 8  # frames between looks, over the whole clip
 LATE, EVERY_LATE = 24, 2  # and in the last second
-CONFIRM = 2  # a fault seen in one frame only counts if a neighbouring frame shows it too
+TOGETHER = 6  # frames in one question, after the clip's first frame
+CONFIRM = 2  # frames that must show a fault when looked at alone
 CLIP_FAULTS = frozenset(
     {"equipment_or_people", "animal", "above_water", "wrong_light", "writing", "dark_edge_object"}
 )  # the still was already checked for the rest
@@ -73,28 +74,26 @@ def _frames(clip: Path, folder: Path) -> list[Path]:
 
 
 def judge_clip(clip: Path, brief: dict[str, str], writing: Writing) -> dict[str, Any]:
-    """The faults that at least CONFIRM frames show. Raises AgentStoppedError if a frame could
-    not be judged."""
+    """The faults in a clip. The judge first sees several frames at once; where it finds a fault
+    it looks at each of those frames alone, and CONFIRM of them must show it. Raises
+    AgentStoppedError if it does not answer."""
     seen: dict[str, set[int]] = {}
-    done: set[int] = set()
     with tempfile.TemporaryDirectory() as folder:
-        every = _frames(clip, Path(folder))
-
-        def look(at: int) -> None:
-            if at in done or not 0 <= at < len(every):
-                return
-            done.add(at)
-            for fault in judge_still(every[at].read_bytes(), "image/jpeg", brief, writing).names():
-                if fault in CLIP_FAULTS:
-                    seen.setdefault(fault, set()).add(at)
-
-        for at in looks(len(every)):
-            look(at)
-        for at in [at for hits in seen.values() if len(hits) < CONFIRM for at in hits]:
-            for near in (at - 2, at - 1, at + 1, at + 2):
-                look(near)
+        every = [path.read_bytes() for path in _frames(clip, Path(folder))]
+    chosen = looks(len(every))[1:]
+    flagged: list[int] = []
+    for start in range(0, len(chosen), TOGETHER):
+        part = chosen[start : start + TOGETHER]
+        found = judge_frames([every[0], *(every[at] for at in part)], brief, writing)
+        if CLIP_FAULTS.intersection(found.names()):
+            flagged += part
+    for at in flagged:
+        for fault in judge_still(every[at], "image/jpeg", brief, writing).names():
+            if fault in CLIP_FAULTS:
+                seen.setdefault(fault, set()).add(at)
     faults = sorted(fault for fault, hits in seen.items() if len(hits) >= CONFIRM)
-    return {"faults": faults, "frames": {f: sorted(hits) for f, hits in seen.items()}}
+    return {"faults": faults, "flagged": flagged,
+            "frames": {f: sorted(hits) for f, hits in seen.items()}}  # fmt: skip
 
 
 def check(clip: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]:

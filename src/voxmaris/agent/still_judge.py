@@ -55,18 +55,30 @@ class Faults(BaseModel):
         return [name for name in sorted(WARNINGS) if getattr(self, name)]
 
 
+def judge_frames(images: list[bytes], brief: dict[str, str], writing: Writing) -> Faults:
+    """One look at several JPEG frames of a clip, in order: a fault in any of them counts."""
+    return _judge(images, "image/jpeg", brief, writing, " ".join(PROMPTS["frames"].split()))
+
+
 def judge_still(image: bytes, media_type: str, brief: dict[str, str], writing: Writing) -> Faults:
     """One model call, and a second if the first gives no usable answer. Raises AgentStoppedError
     when neither does."""
+    return _judge([image], media_type, brief, writing)
+
+
+def _judge(
+    images: list[bytes], media_type: str, brief: dict[str, str], writing: Writing, about: str = ""
+) -> Faults:
     try:
-        return _ask(image, media_type, brief, writing, writing.profile.temperature)
+        return _ask(images, media_type, brief, writing, writing.profile.temperature, about)
     except AgentStoppedError:
-        return _ask(image, media_type, brief, writing, RETRY_TEMPERATURE)
+        return _ask(images, media_type, brief, writing, RETRY_TEMPERATURE, about)
 
 
 def _ask(
-    image: bytes, media_type: str, brief: dict[str, str], writing: Writing, temperature: float
-) -> Faults:
+    images: list[bytes], media_type: str, brief: dict[str, str], writing: Writing,
+    temperature: float, about: str,
+) -> Faults:  # fmt: skip
     agent: Agent[None, Any] = Agent(
         _guarded(writing), output_type=NativeOutput(Faults), instructions=PROMPTS["instructions"]
     )
@@ -74,12 +86,12 @@ def _ask(
         f"Expected scene: {brief['scene']}\n"
         f"Expected light: {brief['light']}\n"
         f"Water surface and sunlight: {brief['surface']}\n"
-        f"Coral and sponges: {brief['coral']}"
+        f"Coral and sponges: {brief['coral']}\n{about}"
     )
     profile = writing.profile
     try:
         found: Faults = agent.run_sync(
-            [prompt, BinaryContent(data=image, media_type=media_type)],
+            [prompt, *(BinaryContent(data=image, media_type=media_type) for image in images)],
             model_settings=ModelSettings(
                 temperature=temperature,
                 max_tokens=profile.max_tokens,
