@@ -11,6 +11,9 @@ Upload a hydrophone recording and Vox Maris finds the sounds in it, names the on
 for, and gives you a listening page where people say what each sound is. It can also make a short
 vertical teaser video about the recording.
 
+**Reviewing the capstone (Standard track)?** Start at [capstone/README.md](capstone/README.md): the
+problem, the run, and where the evidence for each criterion is.
+
 ![The library](docs/images/library.jpg)
 
 ## What you get
@@ -73,8 +76,8 @@ make test          # tests only
 make setup-media   # the separate environment for narration and the whale models
 ```
 
-Python 3.12. The command line does everything the app does: `voxmaris run`, `voxmaris teaser`,
-`voxmaris backgrounds`, `voxmaris nebius` (`--help` on each). How the code is organised is in
+Python 3.12. The command line does everything the app does and more: `voxmaris run`, `voxmaris teaser`,
+`voxmaris produce` (teasers in bulk, see [docs/production.md](docs/production.md)), `voxmaris report` (`--help` on each). How the code is organised is in
 [docs/architecture.md](docs/architecture.md).
 
 ## Data and credits
