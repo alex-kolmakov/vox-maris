@@ -30,7 +30,7 @@ def _run(tmp_path: Path) -> Path:
     (folder / "still-1").mkdir(parents=True)
     (folder / "production.json").write_text(json.dumps(state))
     made = {"a-0": {"generate_s": 30.0}, "a-1": {"generate_s": 30.0}, "b-0": {"generate_s": 60.0}}
-    report = {"stills": made, "gpu": "H100", "load_s": 60.0}
+    report = {"stills": made, "gpu": "H100", "total_s": 180.0}
     (folder / "still-1/report.json").write_text(json.dumps(report))
     states = [{"at": 0.0, "state": "QUEUED"}, {"at": 100.0, "state": "RUNNING"},
               {"at": 400.0, "state": "COMPLETED"}]  # fmt: skip

@@ -75,8 +75,8 @@ def _job(folder: Path, job: dict[str, Any], cost: float) -> tuple[dict[str, Any]
     }  # fmt: skip
     line = {
         "name": job["name"], "job_id": job["job_id"], "gpu": report["gpu"], "usd": cost,
-        "waited_s": ran - states[0]["at"], "load_s": report["load_s"], "worked_s": total,
-        "ran_s": states[-1]["at"] - ran, "files": len(report[LISTS[job["stage"]]]),
+        "waited_s": ran - states[0]["at"], "other_s": report["total_s"] - total, "worked_s": total,
+        "files": len(report[LISTS[job["stage"]]]),
     }  # fmt: skip
     return line, parts
 
@@ -205,7 +205,7 @@ def dashboard(found: dict[str, Any]) -> str:
     legend = "".join(f"<span><i class={k}></i>{v}</span>" for k, v in KINDS.items())
     jobs = "".join(
         f"<tr><td>{e(j['name'])}<td>{e(j['job_id'])}<td>{j['files']}<td>{j['waited_s'] / 60:.1f}"
-        f"<td>{j['load_s'] / 60:.1f}<td>{j['worked_s'] / 60:.1f}<td>${j['usd']:.3f}"
+        f"<td>{j['other_s'] / 60:.1f}<td>{j['worked_s'] / 60:.1f}<td>${j['usd']:.3f}"
         for j in found["jobs"]
     )
     traces = "".join(
@@ -275,8 +275,8 @@ border-radius:6px;font-size:13px;pointer-events:none;max-width:260px}
 @@COST@@</section>
 <section><h2>Time worked on each recording</h2><p>Waiting for a machine and loading models is in the
 jobs table.</p><div class=legend>@@LEGEND@@</div>@@TIME@@</section>
-<section><h2>GPU jobs</h2><table><tr><th>Job<th>Nebius id<th>Files<th>Waited, min<th>Loaded, min
-<th>Worked, min<th>Cost</tr>@@JOBS@@</table></section>
+<section><h2>GPU jobs</h2><table><tr><th>Job<th>Nebius id<th>Files<th>Waited, min
+<th>Loading and saving, min<th>Worked, min<th>Cost</tr>@@JOBS@@</table></section>
 <section><h2>Trace of each recording</h2><p>Open one to see every step, its time and its cost.</p>
 @@TRACES@@</section></main><div id=tip role=status></div><script>
 const tip=document.getElementById('tip');
