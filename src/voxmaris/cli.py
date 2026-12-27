@@ -129,11 +129,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _nebius_settings(repo: Path, usd_per_hour: float) -> NebiusSettings:
+    """Where jobs run and files go; .env.example lists the variables."""
+    env, profile = os.environ, os.environ.get("VOXMARIS_NEBIUS_PROFILE", "vox-maris")
     return NebiusSettings(
-        profile="vox-maris", bucket_id="storagebucket-e006844777601014192928",
-        bucket_name="voxmaris", endpoint="https://storage.eu-north1.nebius.cloud",
-        key_file=repo / "nebius-cloud.txt", subnet="vpcsubnet-e00jxkar8pgr5r8nte",
-        usd_per_hour=usd_per_hour, before_submit=Spend(data_root(), "vox-maris").check,
+        profile=profile,
+        bucket_id=env.get("VOXMARIS_BUCKET_ID", "storagebucket-e006844777601014192928"),
+        bucket_name=env.get("VOXMARIS_BUCKET", "voxmaris"),
+        endpoint=env.get("VOXMARIS_S3_ENDPOINT", "https://storage.eu-north1.nebius.cloud"),
+        key_file=Path(env.get("VOXMARIS_S3_KEY_FILE", str(repo / "nebius-cloud.txt"))),
+        subnet=env.get("VOXMARIS_SUBNET", "vpcsubnet-e00jxkar8pgr5r8nte"),
+        usd_per_hour=usd_per_hour, before_submit=Spend(data_root(), profile).check,
     )  # fmt: skip
 
 
@@ -269,7 +274,12 @@ def _produce(args: argparse.Namespace) -> int:
 
 def _report(args: argparse.Namespace) -> int:
     """Numbers, traces and the dashboard of a production. Exits 1 if it missed its goals."""
-    costs = {i: job["usd"] for i, job in Spend(data_root(), "vox-maris").jobs().items()}
+    costs = {
+        i: job["usd"]
+        for i, job in Spend(data_root(), os.environ.get("VOXMARIS_NEBIUS_PROFILE", "vox-maris"))
+        .jobs()
+        .items()
+    }
     found = write_report(args.runs_dir / args.id, costs)
     shown = {k: found[k] for k in ("metrics", "slo", "slo_met")}
     sys.stdout.write(json.dumps(shown, indent=2) + "\n")
@@ -279,7 +289,9 @@ def _report(args: argparse.Namespace) -> int:
 def _spend(args: argparse.Namespace) -> int:
     """What is spent and left; exits 1 if a job of --minutes could cross a ceiling."""
     try:
-        found = Spend(data_root(), "vox-maris").check(args.minutes)
+        found = Spend(data_root(), os.environ.get("VOXMARIS_NEBIUS_PROFILE", "vox-maris")).check(
+            args.minutes
+        )
     except BudgetRefusedError as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
