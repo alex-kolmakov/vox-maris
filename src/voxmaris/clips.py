@@ -91,6 +91,8 @@ def judge_clip(clip: Path, brief: dict[str, str], writing: Writing) -> dict[str,
         for fault in judge_still(every[at], "image/jpeg", brief, writing).names():
             if fault in CLIP_FAULTS:
                 seen.setdefault(fault, set()).add(at)
+        if any(len(hits) >= CONFIRM for hits in seen.values()):
+            break  # one confirmed fault is enough to make the clip again
     faults = sorted(fault for fault, hits in seen.items() if len(hits) >= CONFIRM)
     return {"faults": faults, "flagged": flagged,
             "frames": {f: sorted(hits) for f, hits in seen.items()}}  # fmt: skip
