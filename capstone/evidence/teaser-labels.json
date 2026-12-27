@@ -1,0 +1,22 @@
+{
+ "labels": {
+  "adeon-sav": "FAIL",
+  "aeon1-nec": "FAIL",
+  "sanctsound-sb01": "PASS",
+  "sanctsound-oc02": "PASS",
+  "onms-pm01": "FAIL",
+  "onms-as01": "FAIL",
+  "onms-fgb01": "FAIL",
+  "sanctsound-oc01": "PASS",
+  "nerrs-hudson-ss05": "PASS",
+  "monterey-mars": "PASS"
+ },
+ "notes": {
+  "adeon-sav": "Too shaky",
+  "aeon1-nec": "Fast and shaky",
+  "onms-pm01": "Fast and shaky ",
+  "onms-as01": "Fast and shaky",
+  "onms-fgb01": "Same fast and shaky",
+  "sanctsound-oc01": "But still fast"
+ }
+}

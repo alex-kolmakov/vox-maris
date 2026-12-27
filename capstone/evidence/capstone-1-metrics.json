@@ -1,0 +1,1060 @@
+{
+ "run": "capstone-1",
+ "metrics": {
+  "asked": 10,
+  "published": 10,
+  "published_share": 1.0,
+  "p95_minutes": 57.094011360994976,
+  "median_minutes": 33.17825432403882,
+  "usd_per_teaser": 0.17655687,
+  "usd": 1.7655687,
+  "gpu_usd": 1.2315,
+  "judge_usd": 0.49129709999999993,
+  "agent_usd": 0.04277160000000002,
+  "agent_decisions": 44,
+  "hours": 3.9438055555025735,
+  "sessions": 5,
+  "rejected": 7
+ },
+ "slo": {
+  "published_share": 0.9,
+  "p95_minutes": 20,
+  "usd_per_teaser": 0.4
+ },
+ "slo_met": {
+  "published_share": true,
+  "p95_minutes": false,
+  "usd_per_teaser": true
+ },
+ "jobs": [
+  {
+   "name": "still-0",
+   "job_id": "aijob-e00bt5qaf1wd9cvhcs",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.1754,
+   "waited_s": 180.94364190101624,
+   "other_s": 179.32999999999998,
+   "worked_s": 290.07,
+   "files": 20
+  },
+  {
+   "name": "clip-1",
+   "job_id": "aijob-e00hs3gp8e5v977yp3",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.429,
+   "waited_s": 180.77300381660461,
+   "other_s": 294.5,
+   "worked_s": 1096.3,
+   "files": 10
+  },
+  {
+   "name": "clip-2",
+   "job_id": "aijob-e00ztp1ms93dbxkqbs",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.2503,
+   "waited_s": 180.80557894706726,
+   "other_s": 292.59999999999997,
+   "worked_s": 442.2,
+   "files": 4
+  },
+  {
+   "name": "speech-3",
+   "job_id": "aijob-e00s345qjq3ww4kjnk",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.0589,
+   "waited_s": 180.85690331459045,
+   "other_s": 28.379999999999995,
+   "worked_s": 14.92,
+   "files": 57
+  },
+  {
+   "name": "still-4",
+   "job_id": "aijob-e00j50mpb8yehzz0aa",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.1041,
+   "waited_s": 180.85201001167297,
+   "other_s": 178.23,
+   "worked_s": 31.37,
+   "files": 2
+  },
+  {
+   "name": "clip-5",
+   "job_id": "aijob-e00y3n1m8vskfvtmxs",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.1594,
+   "waited_s": 180.92833805084229,
+   "other_s": 292.1,
+   "worked_s": 111.1,
+   "files": 1
+  },
+  {
+   "name": "speech-6",
+   "job_id": "aijob-e00r665sfnw0sw32jj",
+   "gpu": "NVIDIA H100 80GB HBM3",
+   "usd": 0.0544,
+   "waited_s": 180.9608199596405,
+   "other_s": 27.2,
+   "worked_s": 4.5,
+   "files": 7
+  }
+ ],
+ "teasers": [
+  {
+   "id": "fram-f5-17",
+   "place": "Fram Strait, Arctic ice edge",
+   "published": false,
+   "why_not": "Teaser assembly for fram-f5-17 failed the duration check (duration_ok) with no tries left, so it is replaced by a spare.",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [
+    {
+     "stage": "teaser",
+     "name": "video.mp4",
+     "faults": [
+      "duration_ok",
+      "passed"
+     ]
+    }
+   ],
+   "minutes": 9.120226781686148,
+   "usd": 0.09430555427208122,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 31.86,
+     "usd": 0.019265156686317095
+    },
+    {
+     "kind": "judge",
+     "name": "judge fram-f5-17-0",
+     "start": 1798359916.290624,
+     "seconds": 27.904425144195557,
+     "usd": 0.0015548999999999997
+    },
+    {
+     "kind": "judge",
+     "name": "judge fram-f5-17-1",
+     "start": 1798359944.220247,
+     "seconds": 77.22676396369934,
+     "usd": 0.0018501
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 110.7,
+     "usd": 0.04331870838274195
+    },
+    {
+     "kind": "judge",
+     "name": "judge fram-f5-17-0",
+     "start": 1798363282.8096151,
+     "seconds": 244.1124176979065,
+     "usd": 0.008597999999999998
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 4.01,
+     "usd": 0.015830361930294905
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370055.3,
+     "seconds": 51.40000009536743,
+     "usd": 0.0
+    }
+   ],
+   "video": ""
+  },
+  {
+   "id": "adeon-sav",
+   "place": "Blake Plateau off Georgia",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [],
+   "minutes": 46.90148015705744,
+   "usd": 0.1331234402044911,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.58,
+     "usd": 0.01728180094459958
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-0",
+     "start": 1798360021.471628,
+     "seconds": 89.77901601791382,
+     "usd": 0.0020058
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-1",
+     "start": 1798360111.2788732,
+     "seconds": 233.02053785324097,
+     "usd": 0.0022134
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.6,
+     "usd": 0.042888260512633405
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-0",
+     "start": 1798363282.824723,
+     "seconds": 616.5066468715668,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-0",
+     "start": 1798365154.543447,
+     "seconds": 616.5450899600983,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-0",
+     "start": 1798366510.6600692,
+     "seconds": 347.4815306663513,
+     "usd": 0.0336912
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-0",
+     "start": 1798366859.7171898,
+     "seconds": 497.3001673221588,
+     "usd": 0.004451999999999999
+    },
+    {
+     "kind": "judge",
+     "name": "judge adeon-sav-0",
+     "start": 1798367377.402153,
+     "seconds": 187.92582082748413,
+     "usd": 0.021768
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.25,
+     "usd": 0.004934651474530831
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370106.7,
+     "seconds": 86.09999990463257,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/adeon-sav.mp4"
+  },
+  {
+   "id": "aeon1-nec",
+   "place": "Northeast Channel, Gulf of Maine",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 2,
+    "speech": 1
+   },
+   "rejected": [
+    {
+     "stage": "clip",
+     "name": "aeon1-nec-0",
+     "faults": [
+      "animal"
+     ]
+    }
+   ],
+   "minutes": 61.61715029064814,
+   "usd": 0.27011098485953694,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.66,
+     "usd": 0.017330175474885374
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-1",
+     "start": 1798360429.951079,
+     "seconds": 117.41932702064514,
+     "usd": 0.0029075999999999998
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-0",
+     "start": 1798361075.38231,
+     "seconds": 615.8373379707336,
+     "usd": 0.0
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.6,
+     "usd": 0.042888260512633405
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-0",
+     "start": 1798363282.836448,
+     "seconds": 616.5295209884644,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-0",
+     "start": 1798365154.5507278,
+     "seconds": 616.7536811828613,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-0",
+     "start": 1798366510.636241,
+     "seconds": 251.93868112564087,
+     "usd": 0.041474399999999995
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00ztp1ms93dbxkqbs)",
+     "start": 1798367759.5417018,
+     "seconds": 111.7,
+     "usd": 0.06322593848937133
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-1",
+     "start": 1798368487.513806,
+     "seconds": 542.3484230041504,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge aeon1-nec-1",
+     "start": 1798369201.6549609,
+     "seconds": 589.1620461940765,
+     "usd": 0.09334319999999999
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.2799999999999998,
+     "usd": 0.00505308310991957
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370192.8,
+     "seconds": 95.79999995231628,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/aeon1-nec.mp4"
+  },
+  {
+   "id": "sanctsound-sb01",
+   "place": "Stellwagen Bank, Massachusetts Bay",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [],
+   "minutes": 26.381048462231952,
+   "usd": 0.08034466372669904,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.91,
+     "usd": 0.017481345882028477
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-sb01-1",
+     "start": 1798360429.950906,
+     "seconds": 57.51915407180786,
+     "usd": 0.0016661999999999998
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-sb01-0",
+     "start": 1798360429.9513652,
+     "seconds": 41.544421672821045,
+     "usd": 0.0011909999999999998
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.3,
+     "usd": 0.04277086563896743
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-sb01-0",
+     "start": 1798363282.796502,
+     "seconds": 1270.7593319416046,
+     "usd": 0.008885999999999998
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.13,
+     "usd": 0.004460924932975871
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370288.6,
+     "seconds": 73.70000004768372,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/sanctsound-sb01.mp4"
+  },
+  {
+   "id": "sanctsound-oc02",
+   "place": "Olympic Coast shelf edge, Washington",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [],
+   "minutes": 38.356631969292955,
+   "usd": 0.0895154735903414,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 29.02,
+     "usd": 0.01754786086117144
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc02-0",
+     "start": 1798360471.522625,
+     "seconds": 135.3471429347992,
+     "usd": 0.001968
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc02-1",
+     "start": 1798361075.381203,
+     "seconds": 615.6829628944397,
+     "usd": 0.0
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.5,
+     "usd": 0.04284912888807808
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc02-0",
+     "start": 1798363527.26652,
+     "seconds": 616.1928341388702,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc02-0",
+     "start": 1798365154.5212538,
+     "seconds": 616.3456552028656,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc02-0",
+     "start": 1798366510.644521,
+     "seconds": 86.44932293891907,
+     "usd": 0.0186828
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.16,
+     "usd": 0.004579356568364611
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370362.3,
+     "seconds": 91.70000004768372,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/sanctsound-oc02.mp4"
+  },
+  {
+   "id": "onms-pm01",
+   "place": "Papahanaumokuakea, Northwestern Hawaiian Islands",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [
+    {
+     "stage": "still",
+     "name": "onms-pm01-0",
+     "faults": [
+      "coral"
+     ]
+    }
+   ],
+   "minutes": 27.999876678784688,
+   "usd": 0.11334403763618,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.54,
+     "usd": 0.017257613679456683
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-pm01-0",
+     "start": 1798360547.397061,
+     "seconds": 13.185653686523438,
+     "usd": 0.0019695
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-pm01-1",
+     "start": 1798360560.609195,
+     "seconds": 24.349355936050415,
+     "usd": 0.0036818999999999997
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.8,
+     "usd": 0.04296652376174405
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-pm01-0",
+     "start": 1798363900.003774,
+     "seconds": 616.4162209033966,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-pm01-0",
+     "start": 1798365154.561167,
+     "seconds": 616.4322500228882,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-pm01-0",
+     "start": 1798366510.62587,
+     "seconds": 164.90912008285522,
+     "usd": 0.037816499999999996
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.46,
+     "usd": 0.005763672922252011
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370454.0,
+     "seconds": 104.90000009536743,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/onms-pm01.mp4"
+  },
+  {
+   "id": "onms-as01",
+   "place": "American Samoa coral reef",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 2,
+    "speech": 1
+   },
+   "rejected": [
+    {
+     "stage": "clip",
+     "name": "onms-as01-0",
+     "faults": [
+      "animal"
+     ]
+    }
+   ],
+   "minutes": 51.565730446974435,
+   "usd": 0.18581574214952518,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.700000000000003,
+     "usd": 0.017354362740028273
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-as01-0",
+     "start": 1798360584.985665,
+     "seconds": 5.806370973587036,
+     "usd": 0.0011786999999999998
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-as01-1",
+     "start": 1798360590.819686,
+     "seconds": 13.989387035369873,
+     "usd": 0.0021279
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.6,
+     "usd": 0.042888260512633405
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-as01-0",
+     "start": 1798363900.019556,
+     "seconds": 1074.4925389289856,
+     "usd": 0.0030309
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-as01-0",
+     "start": 1798365771.9530292,
+     "seconds": 657.8220989704132,
+     "usd": 0.024733499999999995
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00ztp1ms93dbxkqbs)",
+     "start": 1798367759.5417018,
+     "seconds": 110.5,
+     "usd": 0.06254669832654908
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-as01-1",
+     "start": 1798368487.5246751,
+     "seconds": 692.2285838127136,
+     "usd": 0.0061458
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-as01-1",
+     "start": 1798369201.633195,
+     "seconds": 297.90484714508057,
+     "usd": 0.0175788
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.1,
+     "usd": 0.004342493297587131
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370558.9,
+     "seconds": 101.79999995231628,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/onms-as01.mp4"
+  },
+  {
+   "id": "onms-fgb01",
+   "place": "Flower Garden Banks, Gulf of Mexico",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [],
+   "minutes": 21.37223080476125,
+   "usd": 0.10100148832808813,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.54,
+     "usd": 0.017257613679456683
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-fgb01-0",
+     "start": 1798360604.835655,
+     "seconds": 8.279518842697144,
+     "usd": 0.0012884999999999997
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-fgb01-1",
+     "start": 1798360606.896399,
+     "seconds": 20.350786924362183,
+     "usd": 0.0028760999999999995
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.6,
+     "usd": 0.042888260512633405
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-fgb01-0",
+     "start": 1798364143.830374,
+     "seconds": 616.5565710067749,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-fgb01-0",
+     "start": 1798365772.120853,
+     "seconds": 244.9447958469391,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge onms-fgb01-0",
+     "start": 1798366597.4710221,
+     "seconds": 150.05217576026917,
+     "usd": 0.027236399999999994
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.41,
+     "usd": 0.005566286863270777
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370660.7,
+     "seconds": 102.59999990463257,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/onms-fgb01.mp4"
+  },
+  {
+   "id": "sanctsound-oc01",
+   "place": "Olympic Coast rocky shore, Washington",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 2,
+    "speech": 1
+   },
+   "rejected": [
+    {
+     "stage": "still",
+     "name": "sanctsound-oc01-0",
+     "faults": [
+      "wrong_view"
+     ]
+    },
+    {
+     "stage": "clip",
+     "name": "sanctsound-oc01-0",
+     "faults": [
+      "animal"
+     ]
+    }
+   ],
+   "minutes": 42.33696289221446,
+   "usd": 0.17951811291441305,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.64,
+     "usd": 0.017318081842313926
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc01-0",
+     "start": 1798360613.140627,
+     "seconds": 47.386698961257935,
+     "usd": 0.0018221999999999997
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc01-1",
+     "start": 1798360627.271701,
+     "seconds": 6.118025779724121,
+     "usd": 0.0011057999999999999
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.3,
+     "usd": 0.04277086563896743
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc01-0",
+     "start": 1798364516.734105,
+     "seconds": 615.76624584198,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc01-0",
+     "start": 1798365772.134336,
+     "seconds": 676.4820539951324,
+     "usd": 0.027143399999999998
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00ztp1ms93dbxkqbs)",
+     "start": 1798367759.5417018,
+     "seconds": 110.0,
+     "usd": 0.06226368159203981
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc01-1",
+     "start": 1798368487.4819572,
+     "seconds": 541.3045527935028,
+     "usd": 0.0
+    },
+    {
+     "kind": "judge",
+     "name": "judge sanctsound-oc01-1",
+     "start": 1798369201.576214,
+     "seconds": 310.6601960659027,
+     "usd": 0.018626399999999994
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 1.16,
+     "usd": 0.004579356568364611
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370763.3,
+     "seconds": 93.40000009536743,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/sanctsound-oc01.mp4"
+  },
+  {
+   "id": "nerrs-hudson-ss05",
+   "place": "Hudson River estuary, New York",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 2,
+    "speech": 1
+   },
+   "rejected": [
+    {
+     "stage": "clip",
+     "name": "nerrs-hudson-ss05-0",
+     "faults": [
+      "static"
+     ]
+    }
+   ],
+   "minutes": 18.09925921169917,
+   "usd": 0.15433127504591668,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00bt5qaf1wd9cvhcs)",
+     "start": 1798359000.323412,
+     "seconds": 28.62,
+     "usd": 0.017305988209742478
+    },
+    {
+     "kind": "judge",
+     "name": "judge nerrs-hudson-ss05-0",
+     "start": 1798360633.415102,
+     "seconds": 7.2460551261901855,
+     "usd": 0.0011376
+    },
+    {
+     "kind": "judge",
+     "name": "judge nerrs-hudson-ss05-1",
+     "start": 1798360640.684751,
+     "seconds": 27.44319176673889,
+     "usd": 0.0037788
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00hs3gp8e5v977yp3)",
+     "start": 1798361889.9067378,
+     "seconds": 109.3,
+     "usd": 0.04277086563896743
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00ztp1ms93dbxkqbs)",
+     "start": 1798367759.5417018,
+     "seconds": 110.0,
+     "usd": 0.06226368159203981
+    },
+    {
+     "kind": "judge",
+     "name": "judge nerrs-hudson-ss05-1",
+     "start": 1798368487.424507,
+     "seconds": 479.7415690422058,
+     "usd": 0.0031865999999999995
+    },
+    {
+     "kind": "judge",
+     "name": "judge nerrs-hudson-ss05-1",
+     "start": 1798369201.5964842,
+     "seconds": 259.74473690986633,
+     "usd": 0.016209599999999998
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00s345qjq3ww4kjnk)",
+     "start": 1798369982.9258392,
+     "seconds": 0.9600000000000001,
+     "usd": 0.0037898123324396787
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798370856.7,
+     "seconds": 62.89999985694885,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/nerrs-hudson-ss05.mp4"
+  },
+  {
+   "id": "monterey-mars",
+   "place": "Smooth Ridge, Monterey Bay, California",
+   "published": true,
+   "why_not": "",
+   "tries": {
+    "still": 1,
+    "clip": 1,
+    "speech": 1
+   },
+   "rejected": [],
+   "minutes": 15.417473514397939,
+   "usd": 0.3641579272727272,
+   "steps": [
+    {
+     "kind": "gpu",
+     "name": "still (aijob-e00j50mpb8yehzz0aa)",
+     "start": 1798371113.829258,
+     "seconds": 31.37,
+     "usd": 0.1041
+    },
+    {
+     "kind": "judge",
+     "name": "judge monterey-mars-0",
+     "start": 1798371357.190015,
+     "seconds": 7.879699945449829,
+     "usd": 0.0021411
+    },
+    {
+     "kind": "judge",
+     "name": "judge monterey-mars-1",
+     "start": 1798371357.1901572,
+     "seconds": 6.446039915084839,
+     "usd": 0.0018350999999999999
+    },
+    {
+     "kind": "gpu",
+     "name": "clip (aijob-e00y3n1m8vskfvtmxs)",
+     "start": 1798371559.141973,
+     "seconds": 111.1,
+     "usd": 0.1594
+    },
+    {
+     "kind": "judge",
+     "name": "judge monterey-mars-0",
+     "start": 1798371984.826981,
+     "seconds": 677.3526711463928,
+     "usd": 0.0383934
+    },
+    {
+     "kind": "gpu",
+     "name": "speech (aijob-e00r665sfnw0sw32jj)",
+     "start": 1798372854.358069,
+     "seconds": 4.5,
+     "usd": 0.0544
+    },
+    {
+     "kind": "assemble",
+     "name": "assemble",
+     "start": 1798372917.2,
+     "seconds": 86.39999985694885,
+     "usd": 0.0
+    }
+   ],
+   "video": "s3://voxmaris/runs/capstone-1/teasers/monterey-mars.mp4"
+  }
+ ]
+}
