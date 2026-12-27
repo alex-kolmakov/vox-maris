@@ -13,7 +13,7 @@ from typing import Any
 from voxmaris.agent.producer import produce
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.contracts import Record, RunStatus, SpanKind
-from voxmaris.errors import AgentStoppedError, BudgetRefusedError
+from voxmaris.errors import AgentStoppedError, BudgetRefusedError, PermanentError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings
 from voxmaris.paths import backgrounds_dir, data_root, models_dir, runs_dir
@@ -25,10 +25,11 @@ from voxmaris.provenance import (
     lm_model_fingerprint,
     require_committed,
 )
+from voxmaris.recordings import fetch
 from voxmaris.spend import Spend
 from voxmaris.stills import open_run, write_scenes
 from voxmaris.teaser import read_meta
-from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser
+from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser, spoken_lines
 from voxmaris.tools.background_clip import STEPS, keep_for_place
 from voxmaris.tools.render_video import VIDEO_NAME
 from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
@@ -95,6 +96,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="folder holding Ming-3.0-tts and Ming-3.0-tts-0.5b; default $VOXMARIS_DATA/models",
     )
     _media_commands(commands)
+    prep = commands.add_parser(
+        "prepare", help="download and analyse every recording of a records file; needs no GPU"
+    )
+    prep.add_argument("records", type=Path, help="JSON lines: id, place, originals, ...")
+    prep.add_argument("--only", nargs="*", default=[], help="only these record ids")
+    prep.add_argument("--runs-dir", type=Path, default=runs_dir())
     scenes = commands.add_parser(
         "scenes", help="the agent writes each scene, and if coral belongs, into the records"
     )
@@ -123,18 +130,50 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _nebius_profile() -> str:
+    return os.environ.get("VOXMARIS_NEBIUS_PROFILE") or "vox-maris"
+
+
 def _nebius_settings(repo: Path) -> NebiusSettings:
     """Where jobs run and files go; .env.example lists the variables."""
-    env, profile = os.environ, os.environ.get("VOXMARIS_NEBIUS_PROFILE", "vox-maris")
+    env, profile = os.environ, _nebius_profile()
     return NebiusSettings(
         profile=profile,
-        bucket_id=env.get("VOXMARIS_BUCKET_ID", "storagebucket-e006844777601014192928"),
-        bucket_name=env.get("VOXMARIS_BUCKET", "voxmaris"),
-        endpoint=env.get("VOXMARIS_S3_ENDPOINT", "https://storage.eu-north1.nebius.cloud"),
-        key_file=Path(env.get("VOXMARIS_S3_KEY_FILE", str(repo / "nebius-cloud.txt"))),
-        subnet=env.get("VOXMARIS_SUBNET", "vpcsubnet-e00jxkar8pgr5r8nte"),
+        bucket_id=env["VOXMARIS_BUCKET_ID"],
+        bucket_name=env["VOXMARIS_BUCKET"],
+        endpoint=env.get("VOXMARIS_S3_ENDPOINT") or "https://storage.eu-north1.nebius.cloud",
+        key_file=Path(env.get("VOXMARIS_S3_KEY_FILE") or repo / "nebius-cloud.txt"),
+        subnet=env["VOXMARIS_SUBNET"],
         before_submit=Spend(data_root(), profile).check,
     )  # fmt: skip
+
+
+def _prepare(args: argparse.Namespace) -> int:
+    """Each recording's audio and its analysis. Exits 1 if any could not be made."""
+    records = [json.loads(x) for x in args.records.read_text().splitlines() if x.strip()]
+    folder, done = data_root() / "recordings" / "prepared", {}
+    for rec in records:
+        i = rec["id"]
+        if args.only and i not in args.only:
+            continue
+        try:
+            sys.stderr.write(f"{i}: downloading and analysing\n")
+            audio = fetch(rec, folder)
+        except (PermanentError, OSError) as exc:
+            done[i] = str(exc)
+            continue
+        meta = folder / f"{i}.json"
+        meta.write_text(json.dumps(read_meta(rec)))
+        failed = main(["run", str(audio), "--id", i, "--runs-dir", str(args.runs_dir),
+                       "--plan-only", "--meta", str(meta), "--title", rec["place"]])  # fmt: skip
+        if failed:
+            done[i] = "the analysis failed"
+        elif rec.get("script") and set(rec["script"]) != spoken_lines(args.runs_dir / i):
+            done[i] = "the saved script does not fit this analysis; are the whale models there?"
+        else:
+            done[i] = "ready"
+    sys.stdout.write(json.dumps(done, indent=2) + "\n")
+    return 0 if all(said == "ready" for said in done.values()) else 1
 
 
 def _scenes(args: argparse.Namespace) -> int:
@@ -152,6 +191,13 @@ def _scenes(args: argparse.Namespace) -> int:
     return 0
 
 
+def _teaser_script(runs: Path, recording: str) -> dict[str, str]:
+    """The script of the recording's own teaser, for a record that does not bring one."""
+    path = runs / f"{recording}-teaser/artifacts/script.json"
+    found: dict[str, str] = json.loads(path.read_text())
+    return found
+
+
 def _produce(args: argparse.Namespace) -> int:
     """Run the whole production with the agent; the same command again carries on."""
     commit = _committed(args)
@@ -165,11 +211,19 @@ def _produce(args: argparse.Namespace) -> int:
     if unknown := set(args.spares) - known:
         sys.stderr.write(f"no such records: {sorted(unknown)}\n")
         return 2
+    needed = ("VOXMARIS_BUCKET_ID", "VOXMARIS_BUCKET", "VOXMARIS_SUBNET")
+    if missing := [name for name in needed if not os.environ.get(name)]:
+        sys.stderr.write(f"not set: {', '.join(missing)}; see .env.example\n")
+        return 2
     limits, repo = Limits.load(args.limits), WORKERS.parent
     store, writing = open_run(args.runs_dir, args.id, model, limits)
+    scripts = {r["id"]: r.get("script") or _teaser_script(args.runs_dir, r["id"]) for r in records}
 
     def script(i: str) -> Path:
-        return Path(args.runs_dir) / f"{i}-teaser/artifacts/script.json"
+        kept = store.root / "scripts" / f"{i}.json"
+        kept.parent.mkdir(exist_ok=True)
+        kept.write_text(json.dumps(scripts[i]))
+        return kept
 
     def assemble(rec: dict[str, Any], clip: Path, spoken: Path) -> tuple[dict[str, Any], Path]:
         settings = TeaserSettings(
@@ -191,7 +245,7 @@ def _produce(args: argparse.Namespace) -> int:
 
     floor = Floor(
         folder=store.root, run_id=args.id, repo=repo, settings=_nebius_settings(repo),
-        writing=writing, scripts={i: json.loads(script(i).read_text()) for i in known},
+        writing=writing, scripts=scripts,
         make_teaser=assemble, regenerations=limits.voice_regenerations,
     )  # fmt: skip
     floor.open(
@@ -217,12 +271,7 @@ def _produce(args: argparse.Namespace) -> int:
 
 def _report(args: argparse.Namespace) -> int:
     """Numbers, traces and the dashboard of a production. Exits 1 if it missed its goals."""
-    costs = {
-        i: job["usd"]
-        for i, job in Spend(data_root(), os.environ.get("VOXMARIS_NEBIUS_PROFILE", "vox-maris"))
-        .jobs()
-        .items()
-    }
+    costs = {i: job["usd"] for i, job in Spend(data_root(), _nebius_profile()).jobs().items()}
     found = write_report(args.runs_dir / args.id, costs)
     shown = {k: found[k] for k in ("metrics", "slo", "slo_met")}
     sys.stdout.write(json.dumps(shown, indent=2) + "\n")
@@ -232,9 +281,7 @@ def _report(args: argparse.Namespace) -> int:
 def _spend(args: argparse.Namespace) -> int:
     """What is spent and left; exits 1 if a job of --minutes could cross a ceiling."""
     try:
-        found = Spend(data_root(), os.environ.get("VOXMARIS_NEBIUS_PROFILE", "vox-maris")).check(
-            args.minutes
-        )
+        found = Spend(data_root(), _nebius_profile()).check(args.minutes)
     except BudgetRefusedError as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
@@ -336,8 +383,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     args = build_parser().parse_args(argv)
     makers = {
-        "teaser": _teaser, "scenes": _scenes, "produce": _produce, "report": _report,
-        "spend": _spend,
+        "teaser": _teaser, "prepare": _prepare, "scenes": _scenes, "produce": _produce,
+        "report": _report, "spend": _spend,
     }  # fmt: skip
     if args.command in makers:
         return makers[args.command](args)
@@ -356,6 +403,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sys.stderr.write(f"{exc}\n")
                 return 2
             commit = ""
+        if not (models_dir() / "kagglehub/google").is_dir():
+            sys.stderr.write("no whale models: no whale will be named (`make whale-models`)\n")
         meta = read_meta(json.loads(args.meta.read_text())) if args.meta else {}
         settings = {
             "voice": args.voice,

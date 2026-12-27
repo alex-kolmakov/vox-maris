@@ -29,6 +29,7 @@ from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import seed_for
 from voxmaris.prompts import fill, fingerprint, load
+from voxmaris.spend import HOSTED
 from voxmaris.store import RunStore
 from voxmaris.teaser_run import Model
 from voxmaris.trace import Tracer
@@ -172,6 +173,7 @@ def open_run(
 ) -> tuple[RunStore, Writing]:
     store = RunStore(runs_root, run_id)
     store.save_record(Record(id=run_id, source_path=str(runs_root)))
+    (store.root / HOSTED).write_text(model.profile.model)
     tracer = Tracer(store.events_path, run_id=run_id, record_id=run_id)
     limits = limits.model_copy(
         update={

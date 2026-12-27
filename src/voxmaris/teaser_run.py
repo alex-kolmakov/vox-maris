@@ -270,6 +270,15 @@ def _given_narration(folder: Path, script: dict[str, str], art: Path) -> Narrate
     })  # fmt: skip
 
 
+def spoken_lines(finished: Path, shape: str = "vertical") -> set[str]:
+    """The lines a script for this analysis must have."""
+    art = finished / "artifacts"
+    clear = json.loads((art / "sounds.json").read_text())["clear"]
+    source = json.loads((finished / "record.json").read_text())["source_path"]
+    plan = cold_open(json.loads((art / "plan.json").read_text()), clear, _reader(source), shape)
+    return {s["id"] for s in plan["segments"] if s["words"]}
+
+
 def make_teaser(
     finished: Path, runs_root: Path, out_id: str, settings: TeaserSettings,
     model: Model | None, limits: Limits, manifest: dict[str, Any],

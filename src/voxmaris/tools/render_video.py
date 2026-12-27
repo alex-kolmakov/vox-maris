@@ -880,7 +880,9 @@ class Studio:
                 figure.text(x, y - 0.04, row["detail"], fontsize=20, color=detail_colour, ha=align)
 
     def _found_text(self) -> str:
-        return f"{'at least ' if self.plan.get('capped') else ''}{self.plan['found']:,} sounds"
+        found = self.plan["found"]
+        plural = "" if found == 1 else "s"
+        return f"{'at least ' if self.plan.get('capped') else ''}{found:,} sound{plural}"
 
     def _found(self, item: dict[str, Any]) -> float:
         def draw(figure: Figure) -> Axes:

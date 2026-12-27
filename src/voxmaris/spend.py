@@ -23,7 +23,8 @@ from voxmaris.errors import BudgetRefusedError
 SPOT_H100 = "sku-e00ljkedv5qtbwhikuoct"  # preemptible H100, eu-north1
 OLDEST_PRICE = 2.99  # the 30-day high, for a job older than the published prices
 CANCELLED_HOURS = 0.667  # a cancelled job has no finish time; a high guess
-HOSTED_RUNS = ("stills-*", "scenes-*", "clips-*", "capstone-*")  # local models cost nothing
+HOSTED = "hosted-model.txt"  # in every run whose model calls count against the ceiling
+HOSTED_RUNS = ("stills-*", "scenes-*", "clips-*", "capstone-*")  # runs from before that file
 Call = Callable[[list[str]], dict[str, Any]]
 
 
@@ -95,8 +96,9 @@ class Spend:
     def models(self) -> float:
         """Dollars of hosted model calls in every run so far."""
         total = float(self._limits().get("token_factory_before", 0.0))
-        for pattern in HOSTED_RUNS:
-            for journal in (self.data / "runs").glob(f"{pattern}/budget.jsonl"):
+        for journal in (self.data / "runs").glob("*/budget.jsonl"):
+            run = journal.parent
+            if (run / HOSTED).is_file() or any(run.match(old) for old in HOSTED_RUNS):
                 rows = [json.loads(line) for line in journal.read_text().splitlines()]
                 total += sum(r["amount"] for r in rows
                              if r["op"] == "commit" and r["resource"] == "llm_usd")  # fmt: skip

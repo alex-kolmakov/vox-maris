@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from voxmaris.errors import BudgetRefusedError
-from voxmaris.spend import SPOT_H100, Spend
+from voxmaris.spend import HOSTED, SPOT_H100, Spend
 
 NOW = datetime.now(UTC)
 
@@ -50,6 +50,16 @@ def test_finished_and_running_jobs_and_model_calls_are_counted(tmp_path: Path) -
     assert found["gpu"] == pytest.approx(3.0, abs=0.02) and found["token_factory"] == 0.5
     assert found["left"] == pytest.approx(10.5, abs=0.02)
     assert set(json.loads((tmp_path / "spend.json").read_text())) == {"a"}  # b is not over yet
+
+
+def test_a_hosted_run_is_counted_whatever_it_is_called(tmp_path: Path) -> None:
+    spend = _spend(tmp_path)
+    row = json.dumps({"op": "commit", "resource": "llm_usd", "amount": 0.25}) + "\n"
+    for name in ("my-run", "on-this-computer"):
+        (tmp_path / "runs" / name).mkdir()
+        (tmp_path / "runs" / name / "budget.jsonl").write_text(row)
+    (tmp_path / "runs" / "my-run" / HOSTED).write_text("a model")
+    assert spend.models() == 0.75
 
 
 def test_a_job_that_could_cross_a_ceiling_is_refused(tmp_path: Path) -> None:

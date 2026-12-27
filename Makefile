@@ -1,4 +1,4 @@
-.PHONY: setup setup-media setup-ming check test gate eval-sources app worker migration lock-media-linux up down logs bucket-keys
+.PHONY: setup setup-media whale-models setup-ming check test gate eval-sources app worker migration lock-media-linux up down logs bucket-keys
 
 setup:
 	uv sync --all-extras
@@ -25,9 +25,13 @@ down:
 logs:
 	docker compose logs -f --tail=100 web fetch render analyse
 
+# Adds what is missing, so a .env copied from .env.example for GPU jobs works too.
+.PHONY: .env
 .env:
-	printf 'VOXMARIS_DATA=%s\nHF_CACHE=%s\nVOXMARIS_PUBLISH=%s\n' "$(abspath ../vox-maris-data)" "$(HOME)/.cache/huggingface" "$(PUBLISH)" > .env
-	@echo "wrote .env (data folder, model cache, publish address $(PUBLISH))"
+	@touch .env
+	@grep -q '^VOXMARIS_DATA=' .env || echo "VOXMARIS_DATA=$(abspath ../vox-maris-data)" >> .env
+	@grep -q '^HF_CACHE=' .env || echo "HF_CACHE=$(HOME)/.cache/huggingface" >> .env
+	@grep -q '^VOXMARIS_PUBLISH=' .env || echo "VOXMARIS_PUBLISH=$(PUBLISH)" >> .env
 
 # The bucket's keys, made at random once and kept only in .env (which git ignores).
 bucket-keys: .env
@@ -75,8 +79,24 @@ lock-media-linux:
 		--index-strategy unsafe-best-match --no-annotate -o workers/requirements-linux.lock
 
 setup-media:
-	uv venv workers/.venv --python 3.12
+	uv venv --allow-existing workers/.venv --python 3.12
+ifeq ($(shell uname -s),Darwin)
 	uv pip sync --python workers/.venv/bin/python workers/requirements.lock
+else
+	uv pip sync --python workers/.venv/bin/python workers/requirements-linux.lock \
+		--index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+endif
+
+# Google's humpback and multispecies whale models (from Kaggle, no account needed),
+# where workers/whales.py looks for them. Without them no whale is ever named.
+DATA = $(or $(VOXMARIS_DATA),$(abspath ../vox-maris-data))
+WHALES = humpback-whale/tensorFlow2/humpback-whale/1 multispecies-whale/tensorFlow2/default/2
+whale-models:
+	@set -e; for model in $(WHALES); do \
+		into="$(DATA)/models/kagglehub/google/$$model"; \
+		test -f "$$into/saved_model.pb" && continue; mkdir -p "$$into"; \
+		curl -sSfL "https://www.kaggle.com/api/v1/models/google/$$model/download" | tar -xz -C "$$into"; \
+		echo "$$into"; done
 
 # Narration uses Kokoro (the default voice, bf_emma), which the workers environment has. A Ming
 # voice (US_Emma, ...) is optional: it runs in the Ming-3.0-tts environment. Point MING_PYTHON at
