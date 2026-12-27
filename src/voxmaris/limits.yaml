@@ -31,7 +31,7 @@ gpu_usd: 2.0
 # Judging a whole batch of pictures or clips: hundreds of small calls to a hosted model that is
 # sometimes overloaded, so one recording's limits above are too low
 judge_usd: 2.0
-judge_retries: 200
+judge_retries: 500
 
 # Agent loops
 agent_turns: 8
