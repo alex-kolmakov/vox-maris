@@ -104,17 +104,25 @@ def plan(
     return rows
 
 
+SHARED = {"speech": ("narrate.py",)}  # files in workers/ that a worker imports
+
+
 def _job_args(
     run_id: str, folder: Path, repo: Path, settings: NebiusSettings, worker: str = "wan"
 ) -> list[str]:
     """The job that runs workers/<worker>/batch.py on this run's requests."""
+    shared = [
+        arg
+        for name in SHARED.get(worker, ())
+        for arg in ("--inject-file", f"{repo / 'workers' / name}:/app/vox/{name}")
+    ]
     return [
         "nebius", "ai", "job", "create", "--profile", settings.profile,
         "--name", f"voxmaris-{run_id}"[:60], "--image", settings.image,
         "--container-command", "bash", "--args", "/app/vox/nebius_job.sh",
         "--inject-file", f"{repo / 'workers' / worker / 'nebius_job.sh'}:/app/vox/nebius_job.sh",
         "--inject-file", f"{repo / 'workers' / worker / 'batch.py'}:/app/vox/batch.py",
-        "--inject-file", f"{folder / 'requests.json'}:/app/vox/requests.json",
+        "--inject-file", f"{folder / 'requests.json'}:/app/vox/requests.json", *shared,
         "--env", f"RUN_PREFIX=runs/{run_id}",
         "--volume", f"{settings.bucket_id}:/data:rw",
         "--platform", settings.platform, "--preset", settings.preset,

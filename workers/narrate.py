@@ -18,9 +18,7 @@ from math import gcd
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 import torch
-from scipy.signal import resample_poly
 
 WHISPER = "mlx-community/whisper-large-v3-turbo"  # on Apple silicon, through mlx-whisper
 WHISPER_ELSEWHERE = "large-v3-turbo"  # the same model through faster-whisper, on CPU (Linux)
@@ -50,6 +48,9 @@ class Listener:
 
 def whisper_samples(path):
     """A narrated segment as Whisper takes it: mono float32 samples at 16 kHz."""
+    import soundfile as sf  # noqa: PLC0415  (the Nebius image, which imports this file, has neither)
+    from scipy.signal import resample_poly  # noqa: PLC0415
+
     audio, rate = sf.read(path, dtype="float32", always_2d=True)
     mono = audio.mean(axis=1)
     step = gcd(WHISPER_RATE, rate)
@@ -164,14 +165,14 @@ def median_pitch(audio, rate):
 
 
 class Kokoro:
-    def __init__(self, voice, speed=KOKORO_SPEED):
+    def __init__(self, voice, speed=KOKORO_SPEED, pipeline=None, voice_file=None):
         from kokoro import KPipeline  # noqa: PLC0415  (only the Kokoro environment has it)
 
-        self.voice = voice
+        self.voice = voice_file or voice
         self.speed = speed
         self.rate = KOKORO_RATE
         self.target = None  # one consistent voice already
-        self.pipeline = KPipeline(lang_code=voice[0])
+        self.pipeline = pipeline or KPipeline(lang_code=voice[0])
 
     def say(self, sentence, attempt):
         speed = self.speed - KOKORO_SLOWER_EACH_TRY * attempt
@@ -226,6 +227,8 @@ def speak(engine, text, attempt):
 
 
 def main():
+    import soundfile as sf  # noqa: PLC0415
+
     request = json.loads(Path(sys.argv[1]).read_text())
     out = Path(request["out_dir"])
     voice = request["voice"]

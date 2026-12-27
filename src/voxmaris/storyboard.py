@@ -288,7 +288,10 @@ def _wording_issues(sid: str, text: str, words: list[str], allowed: frozenset[st
 
 
 def _hedge_issues(sid: str, words: list[str], text: str) -> list[str]:
-    if not HEDGED_WORDS.intersection(words):
+    named = HEDGED_WORDS.intersection(words)
+    if not {"whale", "whales"}.intersection(words):
+        named -= {"blue"}  # blue water is not a blue whale
+    if not named:
         return []
     lowered = f"{text.lower()} "
     return (

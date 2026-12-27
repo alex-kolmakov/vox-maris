@@ -124,3 +124,13 @@ def test_lines_may_not_claim_what_nobody_knows() -> None:
     issues = storyboard.script_issues({"x_line": "Nobody knows what made this sound."}, plan)
     assert any("you cannot know what other people know" in issue for issue in issues)
     assert not storyboard.script_issues({"x_line": "This tool could not name it."}, plan)
+
+
+def test_blue_water_is_not_a_blue_whale() -> None:
+    from voxmaris.storyboard import _hedge_issues  # noqa: PLC0415
+
+    def issues(text: str) -> list[str]:
+        return _hedge_issues("h", text.lower().split(), text)
+
+    assert not issues("Dim blue water where sunlight fades")
+    assert issues("A blue whale is calling") and not issues("Possibly a blue whale")

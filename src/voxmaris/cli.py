@@ -25,6 +25,7 @@ from voxmaris.provenance import (
     lm_model_fingerprint,
     require_committed,
 )
+from voxmaris.speech import run as run_speech
 from voxmaris.spend import Spend
 from voxmaris.stills import agreement, write_scenes
 from voxmaris.stills import run as run_stills
@@ -97,6 +98,15 @@ def build_parser() -> argparse.ArgumentParser:
     _media_commands(commands)
     _stills_command(commands)
     _clips_command(commands)
+    speech = commands.add_parser(
+        "speech", help="narrate every recording's script in one Nebius job"
+    )
+    speech.add_argument("records", type=Path, help="JSON lines with an id")
+    speech.add_argument("--id", required=True, help="the run's id; also its folder in the bucket")
+    speech.add_argument("--only", nargs="*", default=[], help="only these record ids")
+    speech.add_argument("--runs-dir", type=Path, default=runs_dir())
+    speech.add_argument("--go", action="store_true", help="start the job (billed)")
+    speech.add_argument("--allow-dirty", action="store_true")
     spend = commands.add_parser("spend", help="what Nebius has cost, against the ceilings")
     spend.add_argument("--minutes", type=float, default=0.0, help="a planned job's length")
     return parser
@@ -160,6 +170,25 @@ def _clips(args: argparse.Namespace) -> int:
     result = run_clips(
         records, args.runs_dir, args.id, repo, _nebius_settings(repo, 0.0), model,
         Limits.load(args.limits), redraws=args.redraws, go=args.go,
+    )  # fmt: skip
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
+    return 0
+
+
+def _speech(args: argparse.Namespace) -> int:
+    """Speak every recording's script in one job; the scripts are those of finished teasers."""
+    if _committed(args) is None:
+        return 2
+    ids = [json.loads(x)["id"] for x in args.records.read_text().splitlines() if x.strip()]
+    scripts = {
+        i: json.loads((args.runs_dir / f"{i}-teaser/artifacts/script.json").read_text())
+        for i in ids
+        if not args.only or i in args.only
+    }
+    limits, repo = Limits.load(None), WORKERS.parent
+    result = run_speech(
+        scripts, args.runs_dir / args.id, args.id, repo, _nebius_settings(repo, 0.0),
+        regenerations=limits.voice_regenerations, go=args.go,
     )  # fmt: skip
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
     return 0
@@ -383,7 +412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     makers = {
         "teaser": _teaser, "backgrounds": _backgrounds, "clips": _clips, "stills": _stills,
-        "nebius": _nebius, "spend": _spend,
+        "nebius": _nebius, "spend": _spend, "speech": _speech,
     }  # fmt: skip
     if args.command in makers:
         return makers[args.command](args)
