@@ -1,0 +1,4 @@
+# What a production run has to reach. Written on 2026-12-27, before the first run had made a teaser.
+published_share: 0.9  # of the recordings asked for; a spare may stand in for one that failed
+p95_minutes: 20  # work on one teaser, tries included; waiting for a machine is shown separately
+usd_per_teaser: 0.40  # everything spent, rejected tries included, per published teaser

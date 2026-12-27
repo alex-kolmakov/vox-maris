@@ -261,7 +261,9 @@ class Floor:
         rows = self.state["recordings"]
         recs = [rows[i]["rec"] for i in job["recordings"]]
         pictures = {r["name"]: folder / f"{r['name']}.png" for r in requests}
-        verdicts = stills.judge_all(pictures, recs, folder / "verdicts.json", self.writing)
+        verdicts = stills.judge_all(
+            pictures, recs, folder / "verdicts.json", self.writing, one_is_enough=True
+        )
         unchecked = []
         for i in job["recordings"]:
             mine = {n: v for n, v in verdicts.items() if n.rsplit("-", 1)[0] == i}

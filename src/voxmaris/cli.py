@@ -20,6 +20,7 @@ from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, run
 from voxmaris.paths import backgrounds_dir, data_root, models_dir, runs_dir
 from voxmaris.production import Floor, NotAllowedError
+from voxmaris.production_report import write as write_report
 from voxmaris.prompts import load as load_prompts
 from voxmaris.provenance import (
     DirtyRepositoryError,
@@ -119,6 +120,9 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("--limits", type=Path, default=None)
     made.add_argument("--go", action="store_true", help="start (jobs are billed)")
     made.add_argument("--allow-dirty", action="store_true")
+    report = commands.add_parser("report", help="cost, time, traces and goals of a production")
+    report.add_argument("--id", required=True, help="the production's run id")
+    report.add_argument("--runs-dir", type=Path, default=runs_dir())
     spend = commands.add_parser("spend", help="what Nebius has cost, against the ceilings")
     spend.add_argument("--minutes", type=float, default=0.0, help="a planned job's length")
     return parser
@@ -261,6 +265,15 @@ def _produce(args: argparse.Namespace) -> int:
     (store.root / "report.json").write_text(json.dumps(result, indent=1))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
     return 0 if not result["needs"] else 1
+
+
+def _report(args: argparse.Namespace) -> int:
+    """Numbers, traces and the dashboard of a production. Exits 1 if it missed its goals."""
+    costs = {i: job["usd"] for i, job in Spend(data_root(), "vox-maris").jobs().items()}
+    found = write_report(args.runs_dir / args.id, costs)
+    shown = {k: found[k] for k in ("metrics", "slo", "slo_met")}
+    sys.stdout.write(json.dumps(shown, indent=2) + "\n")
+    return 0 if all(found["slo_met"].values()) else 1
 
 
 def _spend(args: argparse.Namespace) -> int:
@@ -483,6 +496,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "teaser": _teaser, "backgrounds": _backgrounds, "clips": _clips, "stills": _stills,
         "nebius": _nebius, "spend": _spend, "speech": _speech,
         "produce": _produce,
+        "report": _report,
     }  # fmt: skip
     if args.command in makers:
         return makers[args.command](args)

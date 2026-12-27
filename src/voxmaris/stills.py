@@ -164,9 +164,10 @@ def side_by_side[T](ask: Callable[[str], T], names: Iterable[str]) -> Iterator[t
 
 def judge_all(
     pictures: dict[str, Path], recordings: list[dict[str, Any]], verdicts_path: Path,
-    writing: Writing,
+    writing: Writing, *, one_is_enough: bool = False,
 ) -> dict[str, dict[str, Any]]:  # fmt: skip
-    """A verdict for each picture, asked for again after a pause when the judge did not answer."""
+    """A verdict for each picture, asked for again after a pause when the judge did not answer. With
+    `one_is_enough` it is not asked again about a recording that already has an accepted one."""
     by_id = {rec["id"]: rec for rec in recordings}
     judge = {"judge": JUDGE_VERSION, "model": writing.profile.model}
     kept = json.loads(verdicts_path.read_text()) if verdicts_path.is_file() else {}
@@ -177,6 +178,9 @@ def judge_all(
 
     for wait in (0.0, *ASK_AGAIN_S):
         missing = [name for name in pictures if not current(name)]
+        if one_is_enough and wait:
+            settled = {n.rsplit("-", 1)[0] for n in pictures if current(n) and kept[n]["passed"]}
+            missing = [name for name in missing if name.rsplit("-", 1)[0] not in settled]
         if not missing:
             break
         time.sleep(wait)

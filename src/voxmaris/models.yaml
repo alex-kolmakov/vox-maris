@@ -50,7 +50,7 @@ profiles:
     context_length: 1048576
     temperature: 0.0
     seed: 7
-    max_tokens: 12000  # it thinks before answering
+    max_tokens: 8000  # it thinks first; the longest good answer took 6,300, and runaways never end
     request_timeout_s: 75.0  # the slowest answer took 68 s; some requests never get one
     usd_per_1k_input: 0.0003
     usd_per_1k_output: 0.0012
