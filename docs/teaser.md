@@ -1,10 +1,13 @@
 # The teaser
 
-A teaser is a 40–50 second vertical video (1080×1920) made from a finished analysis:
+A teaser is a vertical video of 35–55 seconds (1080×1920) made from a finished analysis:
 
 ```sh
-voxmaris teaser runs/<id> --format=vertical --background=<clip.mp4> --agent=<profile> --page-url=<link>
+voxmaris teaser <data folder>/runs/<id> --id <id>-teaser --format vertical --background <clip.mp4> --agent <profile> --page-url <link>
 ```
+
+`--agent none` uses the template script. Without `--background` it makes a clip on this computer with Wan 2.2, which
+needs its own environment (`workers/wan/requirements.lock`) and takes long.
 
 In the app this runs as the teaser job after analysis, when the recording asks for one.
 

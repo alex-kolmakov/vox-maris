@@ -270,13 +270,17 @@ def _given_narration(folder: Path, script: dict[str, str], art: Path) -> Narrate
     })  # fmt: skip
 
 
-def spoken_lines(finished: Path, shape: str = "vertical") -> set[str]:
-    """The lines a script for this analysis must have."""
+def misfits(script: dict[str, str], finished: Path, shape: str = "vertical") -> list[str]:
+    """What a saved script says that this analysis does not support. Empty means it fits."""
     art = finished / "artifacts"
     clear = json.loads((art / "sounds.json").read_text())["clear"]
     source = json.loads((finished / "record.json").read_text())["source_path"]
     plan = cold_open(json.loads((art / "plan.json").read_text()), clear, _reader(source), shape)
-    return {s["id"] for s in plan["segments"] if s["words"]}
+    wanted = {s["id"] for s in plan["segments"] if s["words"]}
+    if set(script) != wanted:
+        return [f"it has the lines {sorted(script)}, the analysis needs {sorted(wanted)}"]
+    facts = build_teaser_facts(plan)
+    return script_issues(script, plan, frozenset(facts["allowed_source_words"]))
 
 
 def make_teaser(

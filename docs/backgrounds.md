@@ -8,7 +8,7 @@ that matches the recording's depth and place.
 | Command | Where it runs | Use |
 |---|---|---|
 | `voxmaris produce` | Nebius GPU jobs | many recordings: a checked still, a clip that starts from it, and the teaser (see [production.md](production.md)) |
-| `voxmaris teaser` | this machine (Apple silicon) | one recording: a clip of open water for its depth, unless `--background` names one |
+| `voxmaris teaser` | this machine (Apple silicon) | one recording: a clip of open water for its depth, unless `--background` names one. Needs an environment from `workers/wan/requirements.lock`, given with `--wan-python` |
 
 ## How a teaser in the app finds its clip
 

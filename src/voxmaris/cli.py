@@ -29,7 +29,7 @@ from voxmaris.recordings import fetch
 from voxmaris.spend import Spend
 from voxmaris.stills import open_run, write_scenes
 from voxmaris.teaser import read_meta
-from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser, spoken_lines
+from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser, misfits
 from voxmaris.tools.background_clip import STEPS, keep_for_place
 from voxmaris.tools.render_video import VIDEO_NAME
 from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
@@ -168,8 +168,12 @@ def _prepare(args: argparse.Namespace) -> int:
                        "--plan-only", "--meta", str(meta), "--title", rec["place"]])  # fmt: skip
         if failed:
             done[i] = "the analysis failed"
-        elif rec.get("script") and set(rec["script"]) != spoken_lines(args.runs_dir / i):
-            done[i] = "the saved script does not fit this analysis; are the whale models there?"
+            continue
+        found = json.loads((args.runs_dir / i / "artifacts/plan.json").read_text())["found"]
+        if abs(found - rec.get("found", found)) > 0.01 * found:  # rounding differs by machine
+            done[i] = f"the analysis found {found} sounds, the record says {rec['found']}"
+        elif wrong := misfits(rec["script"], args.runs_dir / i) if rec.get("script") else []:
+            done[i] = f"the script does not fit (are the whale models there?): {wrong}"
         else:
             done[i] = "ready"
     sys.stdout.write(json.dumps(done, indent=2) + "\n")

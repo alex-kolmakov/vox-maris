@@ -14,7 +14,8 @@ project makes them in bulk: **a list of recordings in, one checked teaser for ea
 
 ## The run to look at
 
-`capstone-1`, 27 December 2026: ten recordings and two spares in, ten teasers in the bucket.
+`capstone-1`, 27 December 2026: ten recordings and two spares in, ten teasers in the bucket. One spare, Monterey,
+took the place of Fram Strait, whose teaser came out too short.
 
 | Goal, written before the run had made a teaser ([slo.yaml](../src/voxmaris/slo.yaml)) | Result | |
 |---|---|---|
@@ -24,6 +25,14 @@ project makes them in bulk: **a list of recordings in, one checked teaser for ea
 
 The author then marked each finished teaser once. **The automatic checks had passed 10 of 10; the author passed 5.** All five
 fails were for clips that moved too fast and shook, which no check looked for at the time.
+
+Counting only the five the author passed, a teaser cost $0.35.
+
+**Two differences from what this repository makes today.** Monterey was analysed by an experimental version of the sound finder that
+was never merged. Its teaser says "more than nine thousand five hundred" sounds; the submitted code finds
+7,868, and [records.jsonl](records.jsonl) has a new script that says so. Clips now play at their own frame rate and are
+longer, so a rebuilt teaser doesn't match the published one frame by frame. The second spare, from the Weddell Sea, was
+never used and is no longer in the records: its archive offers no direct link to the files.
 
 ## The checks against a person
 
@@ -43,7 +52,7 @@ fails were for clips that moved too fast and shook, which no check looked for at
 | Criterion | Evidence |
 |---|---|
 | Problem | above |
-| End to end on Nebius | [records.jsonl](records.jsonl) in; job ids, tries and bucket addresses in [capstone-1-production.json](evidence/capstone-1-production.json) |
+| End to end on Nebius | [records.jsonl](records.jsonl) in; pictures, narration and clips made in seven GPU jobs, analysis and assembly on a laptop; job ids, tries and bucket addresses in [capstone-1-production.json](evidence/capstone-1-production.json) |
 | Agent | [producer.py](../src/voxmaris/agent/producer.py): six tools. It submits jobs, gets ids back and decides again; its state is kept by [production.py](../src/voxmaris/production.py) |
 | Image | Z-Image, [workers/stills](../workers/stills) |
 | Audio | Kokoro, checked by Whisper, [workers/speech](../workers/speech) |
@@ -51,11 +60,13 @@ fails were for clips that moved too fast and shook, which no check looked for at
 | Cost | per teaser and per step, rejected tries included: [capstone-1-metrics.json](evidence/capstone-1-metrics.json), and how it is divided: [production_report.py](../src/voxmaris/production_report.py) |
 | Reliability | the run was killed while job `aijob-e00bt5qaf1wd9cvhcs` was running and carried on with the same job: one "submitted" and several "job ended" entries for it in the log of [capstone-1-production.json](evidence/capstone-1-production.json). Tests: [test_production.py](../tests/unit/test_production.py) |
 | Observability | [dashboard](evidence/capstone-1-dashboard.html) (download and open it) with a trace per recording; every step and model call in [capstone-1-events.jsonl](evidence/capstone-1-events.jsonl) |
-| Reproducibility | [docs/production.md](../docs/production.md): setup, model API, bucket, what is pinned; [.env.example](../.env.example) |
+| Reproducibility | [from a link to a video](../README.md#from-a-link-to-a-video) without any account; [docs/production.md](../docs/production.md): the whole run, with setup, model API, bucket and what is pinned; [.env.example](../.env.example) |
 | Quality against people | above, and the marks for `capstone-1`: [teaser-labels.json](evidence/teaser-labels.json) |
 | Sharing | to come |
 
 ## Without a cloud account
+
+To get a real video from a public recording, see [the README](../README.md#from-a-link-to-a-video). To see the agent work:
 
 ```sh
 make setup

@@ -50,6 +50,7 @@ contracts
 - `contracts`: typed records that cross layers.
 - `detection`, `sections`, `sources`: finding sounds, splitting a recording into sections, and the
   registry of what may be named.
+- `recordings`: a record's audio, made again from its public originals.
 - `originals`: where a moment of the analysed audio is in the original files.
 - `storyboard`, `teaser`, `coldopen`: what may be said, the checks on a script, the teaser's plan.
 - `tools`: the units of work the runner calls (inspect, find sounds, narrate, render, ...).
@@ -62,16 +63,16 @@ contracts
 
 The core stays free of torch and tensorflow. Models run in the separate `workers/` environment:
 `narrate.py` (Kokoro voice, checked by listening back with Whisper) and `whales.py` (Google's
-humpback and multispecies whale models).
+humpback and multispecies whale models). `workers/stills`, `workers/wan` and `workers/speech` run in GPU jobs.
 
 ## Data folder
 
 ```
 vox-maris-data/
-  recordings/    raw recordings and benchmark sets
+  recordings/    raw recordings; prepared/ holds the ones `voxmaris prepare` made
   library/       the app's working copies and listening pages
   runs/          one folder per analysis or teaser run
   backgrounds/   background clips, with places.json (clip -> place, depth)
-  models/        whale models
+  models/        whale models (`make whale-models`)
   maps/          pinned Natural Earth map cache
 ```

@@ -25,7 +25,7 @@ problem, the run, and where the evidence for each criterion is.
 - **Traceable sounds.** Each sound names the original file it came from, the time in that file and
   the UTC clock time, so anyone can check it against the source data.
 - **Shareable sounds.** Every sound has its own link, to ask someone what it is.
-- **A teaser video** (optional): a 40–50 s vertical short that opens on the recording's most striking
+- **A teaser video** (optional): a vertical short of 35–55 s that opens on the recording's most striking
   call, shows where it was made and plays what was found.
 
 | Listening page | A shared sound | On a phone |
@@ -34,24 +34,52 @@ problem, the run, and where the evidence for each criterion is.
 
 ![Teaser frames](docs/images/teaser-frames.jpg)
 
-## Quick start
+## From a link to a video
 
-Needs Docker and [uv](https://docs.astral.sh/uv/). Recordings and results live in a data folder next
-to the repository (`../vox-maris-data` by default).
+No GPU, cloud account or language model needed. You need git, [uv](https://docs.astral.sh/uv/), ffmpeg and
+about 8 GB of disk. Tested on a Mac with Apple silicon; Linux has its own package list, but this path has
+not been run there.
+
+```sh
+git clone https://github.com/alex-kolmakov/vox-maris && cd vox-maris
+make setup setup-media whale-models
+
+# 15 minutes from a hydrophone off Hawaii (24 MB)
+curl -fLo ../reef.flac https://storage.googleapis.com/noaa-passive-bioacoustic/onms/audio/pm01/onms_pm01_20221001/audio/ONMS_PM01_671129638_20221001_002958.flac
+echo '{"place": "Northwestern Hawaiian Islands", "lat": 22.66, "lon": -161.04, "depth_m": 55, "date": "1 October 2022"}' > ../reef.json
+uv run voxmaris run ../reef.flac --id reef --video --meta ../reef.json --title "A reef off Hawaii"
+```
+
+The video is `../vox-maris-data/runs/reef/artifacts/video.mp4`: a minute, narrated, with the sounds it found.
+It takes about two minutes, plus the first run's download of the voice and listening models (about 3.5 GB).
+
+For the **vertical teaser**, give the same run any short underwater clip to play over:
+
+```sh
+uv run voxmaris teaser ../vox-maris-data/runs/reef --id reef-teaser --format vertical --agent none --background clip.mp4
+```
+
+`--agent none` writes the script from a template; a model profile from `src/voxmaris/models.yaml` writes a better one.
+Making the clips too, for many recordings at once, needs GPU jobs: see [docs/production.md](docs/production.md).
+
+## The library
+
+Needs Docker as well. Recordings and results live in a data folder next to the repository
+(`../vox-maris-data` by default).
 
 ```sh
 make up                      # build and start the library on http://127.0.0.1:8780
-make up PUBLISH=100.x.y.z    # or publish it on another address, for example a Tailscale one
+make up PUBLISH=100.x.y.z    # the first time only: publish it on another address (later, edit .env)
 make logs                    # follow the web app and the job workers
 make down                    # stop it
 ```
 
 Then open the library and press **Add recording** (WAV or FLAC, a file or a link).
 
-Teasers need two more things: a language model for the script (a profile in
-`src/voxmaris/models.yaml`; a local model in LM Studio by default) and a background clip for the
-place or depth (see [docs/backgrounds.md](docs/backgrounds.md)). Without them a recording still gets
-its listening page.
+A teaser also needs a background clip for the place or depth (see [docs/backgrounds.md](docs/backgrounds.md)).
+Its script is written by a local model in LM Studio, or from a template with `VOXMARIS_TEASER_AGENT=none` in
+`.env`. Without a clip a recording still gets its listening page. For whales to be named, run
+`make whale-models` once.
 
 ## How it works
 
@@ -74,15 +102,17 @@ make setup         # install dependencies and the pre-commit hooks
 make check         # the full gate: ruff, mypy (strict), import layers, tests with coverage
 make test          # tests only
 make setup-media   # the separate environment for narration and the whale models
+make whale-models  # download the whale models themselves (129 MB)
 ```
 
 Python 3.12. The command line does everything the app does and more: `voxmaris run`, `voxmaris teaser`,
-`voxmaris produce` (teasers in bulk, see [docs/production.md](docs/production.md)), `voxmaris report` (`--help` on each). How the code is organised is in
+and, for teasers in bulk ([docs/production.md](docs/production.md)), `voxmaris prepare`, `produce` and `report`
+(`--help` on each). How the code is organised is in
 [docs/architecture.md](docs/architecture.md).
 
 ## Data and credits
 
-The example recordings are from NOAA's passive acoustic archive (NCEI, Google Cloud public data).
-Each recording's original files are linked from its page.
+The example recordings are from NOAA's passive acoustic archive (NCEI, Google Cloud public data) and, for
+Monterey Bay, MBARI's Pacific Ocean Sound Recordings (AWS open data, CC BY 4.0). Each recording's original files are linked from its page.
 
 Licence: MIT.
