@@ -23,8 +23,8 @@ from PIL import Image
 
 WIDTH, HEIGHT = 176, 320
 DEEP_M = 200.0
-BAR_ROWS, BAR_FLAT, BAR_STEP, BAR_BLACK, BAR_STEP_BLACK = 3, 3.0, 10.0, 15.0, 40.0
-DAYLIGHT = 25.0
+BAR_ROWS, BAR_FLAT, BAR_STEP, BAR_BLACK = 3, 3.0, 10.0, 15.0
+DAYLIGHT = 40.0  # a dark blue fade scored 37 and passed; the faintest surface scored 46
 STATIC = 10.0
 DRIFT = 60.0
 TOP = 60  # rows
@@ -32,7 +32,7 @@ BAND = 10
 
 
 def _bar(gray: np.ndarray[Any, Any]) -> bool:
-    """A flat band at the top. Black water is flat too, so a dark band needs a harder edge."""
+    """A flat band at the top. Black water is flat too, so a black band is never called a bar."""
     flat, level = gray.std(axis=1), gray.mean(axis=1)
     rows = 0
     while rows < HEIGHT // 2 and flat[rows] < BAR_FLAT and abs(level[rows] - level[0]) < 4:
@@ -40,7 +40,7 @@ def _bar(gray: np.ndarray[Any, Any]) -> bool:
     if rows < BAR_ROWS:
         return False
     step = abs(level[rows + 2] - level[rows - 1])
-    return bool(step >= (BAR_STEP if level[0] > BAR_BLACK else BAR_STEP_BLACK))
+    return bool(level[0] > BAR_BLACK and step >= BAR_STEP)
 
 
 def _daylight(gray: np.ndarray[Any, Any]) -> bool:

@@ -10,7 +10,7 @@ looks:
     model: sana
     steps: 20
     guidance: 4.5
-    prompt: >-
+    prompt: &ahead >-
       Underwater photograph of the seabed, seen from one meter above, looking down and ahead.
       {scene}. {light}. Muted color.
   down:
@@ -25,6 +25,11 @@ looks:
     steps: 50
     guidance: 4.0
     prompt: *down
+  ahead-zimage:
+    model: zimage
+    steps: 50
+    guidance: 4.0
+    prompt: *ahead
 
 light:
   deep: Flat white light on the seabed nearby, fading to solid black at the top of the picture

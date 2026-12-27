@@ -22,11 +22,14 @@ questions:
   wrong_habitat: shows a clearly different habitat than expected
   wrong_light: >-
     clearly contradicts the expected light, or shows the water surface or sun rays where the brief
-    says they must not be; brighter or dimmer than expected is fine
-  above_water: the camera is above the water, or the picture shows sky, land or a shore
+    says they must not be, or far things are as bright and colourful as near ones; brighter or
+    dimmer than expected is fine
+  above_water: >-
+    any sky, sun, clouds, land or shore, or the waterline seen from the side with air above it, or
+    the camera is above the water looking down through its surface
   wrong_view: >-
-    the camera is not low over the seabed: it looks up, or it is far away, or little or no seabed
-    is visible
+    the camera is not low over the seabed and looking ahead: it looks up, or straight down so that
+    nothing recedes into the distance, or it is far away, or little or no seabed is visible
   writing: any text, letters, signature, watermark, logo or border
   equipment_or_people: >-
     any person, hand or other body part, diver, lamp, hydrophone, instrument, cable, mooring,
@@ -39,6 +42,6 @@ questions:
     sea cucumber, worm, crab, jellyfish
   coral: coral or sponges are visible although the brief says they are not allowed
   malformed: >-
-    a coral, sponge or plant is deformed, fused with something else, or has a shape, colour or
-    texture that is an obvious artefact
+    a coral, sponge or plant is deformed, fused with something else, unnaturally bright like paint
+    or neon, or has a shape or texture that is an obvious artefact
   dark_edge_object: an unexplained dark object cuts in from an edge; plain dark water is fine
