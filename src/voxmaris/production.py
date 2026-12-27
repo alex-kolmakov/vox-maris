@@ -17,8 +17,6 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -33,7 +31,6 @@ from voxmaris.store import atomic_write
 PER_ROUND = 2  # still candidates for a recording in one job
 TRIES = {"still": 3, "clip": 3, "speech": 2}  # jobs a recording may be in, per stage
 MAX_LOST_JOBS = 3  # jobs that failed or lost their machine, in the whole run
-SIDE_BY_SIDE = 4  # clips judged at the same time; one takes about six minutes
 MAX_ASKED = 3  # times a job is collected before a missing answer counts as a rejection
 WORKER = {"still": ("stills", ".png", "30m"), "clip": ("wan", ".mp4", "60m"),
           "speech": ("speech", ".wav", "30m")}  # fmt: skip
@@ -291,21 +288,17 @@ class Floor:
             return bool(row.get("judged")) and row["judge"] == JUDGE_VERSION
 
         for pause in (0.0, *stills.ASK_AGAIN_S):
-            waiting = {i: name for i, name in names.items() if not answered(name)}
+            waiting = [i for i, name in names.items() if not answered(name)]
             if not waiting:
                 break
             time.sleep(pause)
-            with ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
-                asked = {
-                    pool.submit(
-                        copy_context().run, clips.check, folder / f"{name}.mp4", rows[i]["rec"],
-                        self.writing,
-                    ): name
-                    for i, name in waiting.items()
-                }  # fmt: skip
-                for answer in as_completed(asked):
-                    kept[asked[answer]] = answer.result()
-                    path.write_text(json.dumps(kept, indent=1))
+            asked = stills.side_by_side(
+                lambda i: clips.check(folder / f"{names[i]}.mp4", rows[i]["rec"], self.writing),
+                waiting,
+            )
+            for i, found in asked:
+                kept[names[i]] = found
+                path.write_text(json.dumps(kept, indent=1))
         unchecked = []
         for i, name in names.items():
             if kept[name]["passed"]:

@@ -22,7 +22,9 @@ import json
 import random
 import time
 from base64 import b64encode
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,7 @@ from voxmaris.workflow import _new_budget
 
 WIDTH, HEIGHT = 704, 1280  # the clip's own size, so the video model uses the whole picture
 JOB_TIMEOUT = "30m"
+JUDGES = 4  # pictures or clips judged at the same time
 ASK_AGAIN_S = (20.0, 60.0)  # the hosted judge is sometimes overloaded for a moment
 SURFACE_M = 50.0  # the owner's rule: deeper than this, no water surface and no daylight from it
 
@@ -151,6 +154,14 @@ def verdict(path: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]
             "warnings": found.warnings(), "seen": found.seen}  # fmt: skip
 
 
+def side_by_side[T](ask: Callable[[str], T], names: Iterable[str]) -> Iterator[tuple[str, T]]:
+    """`ask` about every name, JUDGES at a time; answers come as they are ready."""
+    with ThreadPoolExecutor(JUDGES) as pool:
+        asked = {pool.submit(copy_context().run, ask, name): name for name in names}
+        for answer in as_completed(asked):
+            yield asked[answer], answer.result()
+
+
 def judge_all(
     pictures: dict[str, Path], recordings: list[dict[str, Any]], verdicts_path: Path,
     writing: Writing,
@@ -169,8 +180,10 @@ def judge_all(
         if not missing:
             break
         time.sleep(wait)
-        for name in missing:
-            kept[name] = judge | verdict(pictures[name], by_id[name.rsplit("-", 1)[0]], writing)
+        for name, found in side_by_side(
+            lambda name: verdict(pictures[name], by_id[name.rsplit("-", 1)[0]], writing), missing
+        ):
+            kept[name] = judge | found
             verdicts_path.write_text(json.dumps(kept, indent=1))
     return {name: kept[name] for name in pictures}
 

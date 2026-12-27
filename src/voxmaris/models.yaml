@@ -51,6 +51,6 @@ profiles:
     temperature: 0.0
     seed: 7
     max_tokens: 12000  # it thinks before answering
-    request_timeout_s: 120.0
+    request_timeout_s: 75.0  # the slowest answer took 68 s; some requests never get one
     usd_per_1k_input: 0.0003
     usd_per_1k_output: 0.0012
