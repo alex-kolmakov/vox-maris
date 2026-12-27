@@ -15,12 +15,14 @@ from voxmaris import clips, nebius_run, production, stills
 from voxmaris.agent.producer import produce
 from voxmaris.agent.profiles import load_profile
 from voxmaris.agent.still_judge import JUDGE_VERSION
+from voxmaris.contracts import SpanKind
 from voxmaris.errors import AgentStoppedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings
 from voxmaris.production import Floor, NotAllowedError
 from voxmaris.stills import open_run
 from voxmaris.teaser_run import Model
+from voxmaris.trace import check_trace
 
 RECS = [{"id": i, "place": i, "depth_m": 900.0, "biome": "mud"} for i in ("a", "b", "c")]
 SCRIPTS = {i: {"h_hook": "Listen."} for i in ("a", "b", "c")}
@@ -137,7 +139,9 @@ def test_the_agent_carries_every_recording_to_a_teaser_and_swaps_the_hopeless_on
 ) -> None:
     judge.bad = {"b", "a-0"}
     floor = _floor(tmp_path, limits)
-    report = produce(floor, floor.writing, NotAllowedError)
+    with floor.writing.tracer.span(SpanKind.RUN, "production"):
+        report = produce(floor, floor.writing, NotAllowedError)
+    assert check_trace(floor.writing.tracer.path) == []
     assert report.summary == "all done"
     assert floor.overview()["finished"] == ["a", "c"] and floor.finished()
     assert cloud.uploaded == ["runs/p/teasers/a.mp4", "runs/p/teasers/c.mp4"]

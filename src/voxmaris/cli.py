@@ -14,7 +14,7 @@ from voxmaris.agent.producer import produce
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.backgrounds_report import PAGE, make_backgrounds
 from voxmaris.clips import run as run_clips
-from voxmaris.contracts import Record, RunStatus
+from voxmaris.contracts import Record, RunStatus, SpanKind
 from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, run
@@ -252,7 +252,8 @@ def _produce(args: argparse.Namespace) -> int:
         sys.stdout.write(json.dumps(floor.overview(), indent=2) + "\n")
         return 0
     try:
-        report = produce(floor, writing, NotAllowedError)
+        with writing.tracer.span(SpanKind.RUN, "production"):
+            report = produce(floor, writing, NotAllowedError)
     except AgentStoppedError as exc:
         sys.stderr.write(f"stopped: {exc}. Run the same command to carry on.\n")
         return 1

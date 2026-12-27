@@ -7,6 +7,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +55,8 @@ class Tracer:
         self.record_id = record_id
         self.session_id = session_id or uuid.uuid4().hex
         self._clock = clock
-        self._stack: list[str] = []
+        # the open spans of this thread or task, so work side by side nests under its own parent
+        self._stack: ContextVar[tuple[str, ...]] = ContextVar("open_spans", default=())
 
     def _write(self, **fields: Any) -> None:
         event = Event(
@@ -71,10 +73,11 @@ class Tracer:
         """Open a span, nested under the current one, and close it with its outcome."""
         span = Span(uuid.uuid4().hex, kind)
         span.set(**attrs)
-        parent_id = self._stack[-1] if self._stack else None
+        above = self._stack.get()
+        parent_id = above[-1] if above else None
         common = {"event_id": span.event_id, "parent_id": parent_id, "kind": kind, "name": name}
         self._write(phase="start", **common, **{k: attrs[k] for k in _START_FIELDS & attrs.keys()})
-        self._stack.append(span.event_id)
+        self._stack.set((*above, span.event_id))
         try:
             yield span
         except Exception as exc:
@@ -83,10 +86,10 @@ class Tracer:
                 error_class=str(failure) if failure else "unexpected",
                 error=str(exc)[:_MAX_ERROR_CHARS],
             )
-            self._stack.pop()
+            self._stack.set(above)
             self._write(phase="end", status="error", **common, **span.attrs)
             raise
-        self._stack.pop()
+        self._stack.set(above)
         self._write(phase="end", status="ok", **common, **span.attrs)
 
 
