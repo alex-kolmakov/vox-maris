@@ -62,7 +62,7 @@ class BackgroundLoop:
         return out
 
     def _view(self, u: float, zoom: float, turn: float) -> Frame:
-        index = min(int(u * len(self.frames)), len(self.frames) - 1)
+        index = min(int(u * len(self.frames) + 1e-6), len(self.frames) - 1)
         image = Image.fromarray(self.frames[index])
         width, height = self.size
         angle = np.radians(abs(turn))  # zoom in just enough that a turned picture fills the frame
