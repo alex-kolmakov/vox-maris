@@ -101,7 +101,9 @@ class GuardedModel(WrapperModel):
             try:
                 return await super().request(messages, settings, parameters)
             except _TRANSIENT as exc:
-                if attempt >= self._limits.tool_max_attempts:
+                silent = isinstance(exc, ModelTimeoutError)
+                most = self._limits.timeout_attempts if silent else self._limits.tool_max_attempts
+                if attempt >= most:
                     raise AgentStoppedError(f"model unreachable: {type(exc).__name__}") from exc
                 self._budget.commit(self._budget.reserve(Resource.RETRIES, 1, "llm"))
                 span.set(attempt=attempt)

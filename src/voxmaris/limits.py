@@ -27,6 +27,7 @@ class Limits(BaseModel):
     run_wall_s: PositiveFloat
     run_retries: int = Field(ge=0)
     tool_max_attempts: PositiveInt
+    timeout_attempts: PositiveInt
     backoff_base_s: float = Field(ge=0)
     backoff_cap_s: float = Field(ge=0)
     max_dead_fraction: float = Field(ge=0, le=1)
@@ -35,6 +36,7 @@ class Limits(BaseModel):
     gpu_usd: float = Field(ge=0)
     judge_usd: float = Field(ge=0)
     judge_retries: int = Field(ge=0)
+    judge_timeout_attempts: PositiveInt
     agent_turns: PositiveInt
     script_revisions: int = Field(ge=0)
     voice_regenerations: int = Field(ge=0)

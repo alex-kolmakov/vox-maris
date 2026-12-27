@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.exceptions import ModelTimeoutError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from voxmaris import clips, nebius_run, pixels, production, stills
 from voxmaris.agent.producer import produce
 from voxmaris.agent.profiles import load_profile
-from voxmaris.agent.still_judge import JUDGE_VERSION, Faults
+from voxmaris.agent.still_judge import JUDGE_VERSION, Faults, judge_still
 from voxmaris.contracts import SpanKind
 from voxmaris.errors import AgentStoppedError
 from voxmaris.limits import Limits
@@ -174,6 +175,19 @@ def test_the_judge_an_agent_itself_answers_inside_the_agents_tool(
     events = {e.event_id: e for e in read_events(path)}
     judged = {e.name for e in events.values() if e.name.startswith("judge ")}
     assert judged == {"judge a-0", "judge a-1", "judge b-0", "judge b-1"}
+
+
+def test_a_silent_judge_is_asked_twice_and_not_the_same_way(tmp_path: Path, limits: Limits) -> None:
+    asked: list[Any] = []
+
+    def silent(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        asked.append((info.model_settings or {}).get("temperature"))
+        raise ModelTimeoutError("judge", "no answer")
+
+    floor = _floor(tmp_path, limits, FunctionModel(silent))
+    with pytest.raises(AgentStoppedError):
+        judge_still(b"jpeg", "image/jpeg", stills.brief_for(RECS[0]), floor.writing)
+    assert len(asked) == 2 and asked[0] != asked[1]
 
 
 def test_an_agent_that_stops_early_is_sent_back(

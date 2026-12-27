@@ -38,7 +38,13 @@ def produce(floor: Floor, writing: Writing, refused: type[Exception]) -> Report:
     """Run the production to its end. Raises AgentStoppedError if the agent gives up or is cut
     off; everything it finished is saved, and running it again carries on."""
     words = load("producer")
-    writing = replace(writing, limits=writing.limits.model_copy(update={"agent_turns": TURNS}))
+    # the agent itself is asked again when it stays silent; only the judge is not
+    writing = replace(
+        writing,
+        limits=writing.limits.model_copy(
+            update={"agent_turns": TURNS, "timeout_attempts": writing.limits.tool_max_attempts}
+        ),
+    )
     agent: Agent[None, Report] = Agent(
         _guarded(writing), output_type=Report, instructions=words["instructions"], retries=5
     )

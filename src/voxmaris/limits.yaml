@@ -19,6 +19,7 @@ quiet_rms_dbfs: -90.0
 run_wall_s: 21600
 run_retries: 20
 tool_max_attempts: 4
+timeout_attempts: 4
 backoff_base_s: 1.0
 backoff_cap_s: 30.0
 max_dead_fraction: 0.1
@@ -32,6 +33,7 @@ gpu_usd: 2.0
 # sometimes overloaded, so one recording's limits above are too low
 judge_usd: 2.0
 judge_retries: 500
+judge_timeout_attempts: 1  # a silent judge is asked once more in another way, not the same again
 
 # Agent loops
 agent_turns: 8
