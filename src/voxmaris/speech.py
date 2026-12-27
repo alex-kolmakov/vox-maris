@@ -43,7 +43,14 @@ def run(
         run_id, requests, folder, repo, settings, watch_s, go, worker="speech", suffix=".wav"
     ):
         return {"planned": len(requests), "checked": True, "folder": str(folder)}
+    unheard = unpack(scripts, folder)
+    return {"lines": len(requests), "not_heard": unheard, "folder": str(folder)}
+
+
+def unpack(scripts: dict[str, dict[str, str]], folder: Path) -> list[str]:
+    """Each recording's lines into a folder of its own; returns the lines heard badly."""
     lines = json.loads((folder / "report.json").read_text())["lines"]
+    unheard = []
     for recording, script in scripts.items():
         mine = folder / recording
         mine.mkdir(exist_ok=True)
@@ -53,6 +60,7 @@ def run(
             shutil.copyfile(folder / f"{recording}.{segment}.wav", mine / f"{segment}.wav")
             kept = {k: line[k] for k in ("seconds", "recall", "regenerated")}
             rows[segment] = {"file": f"{segment}.wav", **kept}
+            if line["recall"] < MIN_RECALL:
+                unheard.append(f"{recording}.{segment}")
         (mine / "report.json").write_text(json.dumps(rows, indent=1))
-    unheard = [name for name, line in lines.items() if line["recall"] < MIN_RECALL]
-    return {"lines": len(requests), "not_heard": unheard, "folder": str(folder)}
+    return unheard

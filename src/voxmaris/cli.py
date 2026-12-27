@@ -10,14 +10,16 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from voxmaris.agent.producer import produce
 from voxmaris.agent.profiles import build_model, load_profile
 from voxmaris.backgrounds_report import PAGE, make_backgrounds
 from voxmaris.clips import run as run_clips
 from voxmaris.contracts import Record, RunStatus
-from voxmaris.errors import BudgetRefusedError
+from voxmaris.errors import AgentStoppedError, BudgetRefusedError
 from voxmaris.limits import Limits
 from voxmaris.nebius_run import NebiusSettings, run
 from voxmaris.paths import backgrounds_dir, data_root, models_dir, runs_dir
+from voxmaris.production import Floor, NotAllowedError
 from voxmaris.prompts import load as load_prompts
 from voxmaris.provenance import (
     DirtyRepositoryError,
@@ -27,11 +29,12 @@ from voxmaris.provenance import (
 )
 from voxmaris.speech import run as run_speech
 from voxmaris.spend import Spend
-from voxmaris.stills import agreement, write_scenes
+from voxmaris.stills import agreement, open_run, write_scenes
 from voxmaris.stills import run as run_stills
 from voxmaris.teaser import read_meta
 from voxmaris.teaser_run import VOICE_SPEED, Model, TeaserSettings, make_teaser
 from voxmaris.tools.background_clip import STEPS
+from voxmaris.tools.render_video import VIDEO_NAME
 from voxmaris.workflow import AgentConfig, MediaConfig, run_recording
 
 WORKERS = Path(__file__).resolve().parents[2] / "workers"
@@ -107,6 +110,15 @@ def build_parser() -> argparse.ArgumentParser:
     speech.add_argument("--runs-dir", type=Path, default=runs_dir())
     speech.add_argument("--go", action="store_true", help="start the job (billed)")
     speech.add_argument("--allow-dirty", action="store_true")
+    made = commands.add_parser("produce", help="an agent makes a teaser for every recording")
+    made.add_argument("records", type=Path, help="JSON lines: id, place, depth_m, biome, ...")
+    made.add_argument("--id", required=True, help="the run's id; the same id carries on")
+    made.add_argument("--spares", nargs="*", default=[], help="record ids kept in reserve")
+    made.add_argument("--agent", default="tokenfactory-vision", help="agent and judge profile")
+    made.add_argument("--runs-dir", type=Path, default=runs_dir())
+    made.add_argument("--limits", type=Path, default=None)
+    made.add_argument("--go", action="store_true", help="start (jobs are billed)")
+    made.add_argument("--allow-dirty", action="store_true")
     spend = commands.add_parser("spend", help="what Nebius has cost, against the ceilings")
     spend.add_argument("--minutes", type=float, default=0.0, help="a planned job's length")
     return parser
@@ -192,6 +204,62 @@ def _speech(args: argparse.Namespace) -> int:
     )  # fmt: skip
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
     return 0
+
+
+def _produce(args: argparse.Namespace) -> int:
+    """Run the whole production with the agent; the same command again carries on."""
+    commit = _committed(args)
+    model = _model(args)
+    if commit is None or model is None:
+        return 2
+    records = [json.loads(x) for x in args.records.read_text().splitlines() if x.strip()]
+    known = {r["id"] for r in records}
+    if unknown := set(args.spares) - known:
+        sys.stderr.write(f"no such records: {sorted(unknown)}\n")
+        return 2
+    limits, repo = Limits.load(args.limits), WORKERS.parent
+    store, writing = open_run(args.runs_dir, args.id, model, limits)
+
+    def script(i: str) -> Path:
+        return Path(args.runs_dir) / f"{i}-teaser/artifacts/script.json"
+
+    def assemble(rec: dict[str, Any], clip: Path, spoken: Path) -> tuple[dict[str, Any], Path]:
+        settings = TeaserSettings(
+            voice="bf_emma", speed=VOICE_SPEED, page_url="", title=rec["place"], media_python="",
+            narrate_worker="", wan_python="", wan_worker="", backgrounds=backgrounds_dir(),
+            background=clip, script_from=script(rec["id"]), narration_from=spoken,
+            shape="vertical",
+        )  # fmt: skip
+        out = f"{args.id}-{rec['id']}"
+        manifest = build_manifest(
+            repo, commit, {"production": args.id}, Path(__file__).resolve().parent
+        )
+        checks = make_teaser(
+            args.runs_dir / rec["id"], args.runs_dir, out, settings, None, limits, manifest
+        )
+        return checks, args.runs_dir / out / "artifacts" / VIDEO_NAME
+
+    floor = Floor(
+        folder=store.root, run_id=args.id, repo=repo, settings=_nebius_settings(repo, 0.0),
+        writing=writing, scripts={i: json.loads(script(i).read_text()) for i in known},
+        make_teaser=assemble, regenerations=limits.voice_regenerations,
+    )  # fmt: skip
+    floor.open(
+        [r for r in records if r["id"] not in args.spares],
+        [r for r in records if r["id"] in args.spares],
+    )
+    if not args.go:
+        sys.stdout.write(json.dumps(floor.overview(), indent=2) + "\n")
+        return 0
+    try:
+        report = produce(floor, writing, NotAllowedError)
+    except AgentStoppedError as exc:
+        sys.stderr.write(f"stopped: {exc}. Run the same command to carry on.\n")
+        return 1
+    result = {"summary": report.summary, **floor.overview()}
+    (store.root / "report.json").write_text(json.dumps(result, indent=1))
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
+    return 0 if not result["needs"] else 1
 
 
 def _spend(args: argparse.Namespace) -> int:
@@ -413,6 +481,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     makers = {
         "teaser": _teaser, "backgrounds": _backgrounds, "clips": _clips, "stills": _stills,
         "nebius": _nebius, "spend": _spend, "speech": _speech,
+        "produce": _produce,
     }  # fmt: skip
     if args.command in makers:
         return makers[args.command](args)

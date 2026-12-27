@@ -56,7 +56,13 @@ from voxmaris.tools.background_clip import (
     request_for,
     request_name,
 )
-from voxmaris.tools.narrate import Narrate, NarrateInput, NarrateOutput
+from voxmaris.tools.narrate import (
+    NARRATION_DIR,
+    Narrate,
+    NarrateInput,
+    NarrateOutput,
+    SegmentAudio,
+)
 from voxmaris.tools.render_video import RenderInput, RenderVideo, VideoReport
 from voxmaris.trace import Tracer
 from voxmaris.workflow import _new_budget
@@ -81,6 +87,7 @@ class TeaserSettings:
     backgrounds: Path
     background: Path | None = None  # an existing clip instead of a generated one
     script_from: Path | None = None  # a saved script.json, used word for word
+    narration_from: Path | None = None  # lines already spoken (speech.py), with their report
     shape: str = "landscape"  # or "vertical", a phone short
     steps: int = 25
 
@@ -248,6 +255,21 @@ def _checks(
     return checks
 
 
+def _given_narration(folder: Path, script: dict[str, str], art: Path) -> NarrateOutput:
+    """Lines spoken elsewhere, copied in; every line of the script must be there."""
+    report = json.loads((folder / "report.json").read_text())
+    if set(report) != set(script):
+        raise ValueError(f"the narration has {sorted(report)}, the script {sorted(script)}")
+    into = art / NARRATION_DIR
+    into.mkdir(exist_ok=True)
+    for row in report.values():
+        shutil.copyfile(folder / row["file"], into / row["file"])
+    return NarrateOutput(segments={
+        k: SegmentAudio(**{**row, "file": f"{NARRATION_DIR}/{row['file']}"})
+        for k, row in report.items()
+    })  # fmt: skip
+
+
 def make_teaser(
     finished: Path, runs_root: Path, out_id: str, settings: TeaserSettings,
     model: Model | None, limits: Limits, manifest: dict[str, Any],
@@ -298,13 +320,16 @@ def make_teaser(
     (art / "facts.json").write_text(json.dumps(facts, indent=1))
     (art / "script.json").write_text(json.dumps(script.script, indent=1))
 
-    narration = runner.call(
-        Narrate(),
-        NarrateInput(
-            texts=script.script, voice=settings.voice, regenerations=limits.voice_regenerations,
-            python=settings.media_python, worker=settings.narrate_worker, speed=settings.speed,
-        ),
-    )  # fmt: skip
+    if settings.narration_from is not None:
+        narration = _given_narration(settings.narration_from, script.script, art)
+    else:
+        narration = runner.call(
+            Narrate(),
+            NarrateInput(
+                texts=script.script, voice=settings.voice, regenerations=limits.voice_regenerations,
+                python=settings.media_python, worker=settings.narrate_worker, speed=settings.speed,
+            ),
+        )  # fmt: skip
     source = SourceRef(
         path=source_path, sha256=file_sha(Path(source_path)) or "",
         size_bytes=Path(source_path).stat().st_size,

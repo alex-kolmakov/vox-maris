@@ -196,6 +196,17 @@ def submit(
     return job_id
 
 
+def state_of(data: dict[str, Any]) -> str:
+    return str(_find(data, ("state", "phase")) or "UNKNOWN").upper()
+
+
+def job_state(job_id: str, settings: NebiusSettings) -> tuple[str, dict[str, Any]]:
+    """The job's state in capitals, and all Nebius says about it."""
+    ask = ["nebius", "ai", "job", "get", job_id, "--profile", settings.profile, "--format", "json"]
+    data = dict(json.loads(_nebius(ask)))
+    return state_of(data), data
+
+
 def watch(
     job_id: str, folder: Path, settings: NebiusSettings, poll_s: float = POLL_S
 ) -> dict[str, Any]:
@@ -203,10 +214,9 @@ def watch(
     log = folder / "states.jsonl"
     last = None
     missed = 0
-    ask = ["nebius", "ai", "job", "get", job_id, "--profile", settings.profile, "--format", "json"]
     while True:
         try:
-            data = json.loads(_nebius(ask))
+            state, data = job_state(job_id, settings)
             missed = 0
         except (RuntimeError, subprocess.TimeoutExpired):  # a lost connection, not a lost job
             missed += 1
@@ -214,14 +224,13 @@ def watch(
                 raise
             time.sleep(poll_s)
             continue
-        state = str(_find(data, ("state", "phase")) or "UNKNOWN").upper()
         if state != last:
             with log.open("a") as handle:
                 handle.write(json.dumps({"at": time.time(), "state": state}) + "\n")
             last = state
         if state in ENDED:
             (folder / "job_final.json").write_text(json.dumps(data, indent=1))
-            return dict(data)
+            return data
         time.sleep(poll_s)
 
 
@@ -281,12 +290,23 @@ def batch(
     if not go:
         return False
     _finish(run_id, folder, repo, settings, watch_s, worker)
+    fetch_files(run_id, [*(f"{n}{suffix}" for n in wanted), "report.json"], folder, settings)
+    return True
+
+
+def fetch_files(run_id: str, names: list[str], folder: Path, settings: NebiusSettings) -> None:
+    """A run's files from the bucket; only a complete file ever has its final name."""
     s3 = _bucket(settings)
-    for name in [*(f"{n}{suffix}" for n in wanted), "report.json"]:
+    for name in names:
         partial = folder / f"{name}.part"
         s3.download_file(settings.bucket_name, f"runs/{run_id}/{name}", str(partial))
         partial.replace(folder / name)
-    return True
+
+
+def upload(path: Path, key: str, settings: NebiusSettings) -> str:
+    """Put a finished file in the bucket; returns its address there."""
+    _bucket(settings).upload_file(str(path), settings.bucket_name, key)
+    return f"s3://{settings.bucket_name}/{key}"
 
 
 def fetch(run_id: str, rows: list[dict[str, Any]], folder: Path, cache: Path,

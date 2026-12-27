@@ -137,7 +137,7 @@ def _jpeg(path: Path) -> bytes:
     return out.getvalue()
 
 
-def _verdict(path: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]:
+def verdict(path: Path, rec: dict[str, Any], writing: Writing) -> dict[str, Any]:
     measured = pixels.still_faults(path, float(rec["depth_m"]))
     if measured:
         return {"judged": True, "passed": False, "faults": measured, "warnings": [],
@@ -169,7 +169,7 @@ def judge_all(
             break
         time.sleep(wait)
         for name in missing:
-            kept[name] = judge | _verdict(pictures[name], by_id[name.rsplit("-", 1)[0]], writing)
+            kept[name] = judge | verdict(pictures[name], by_id[name.rsplit("-", 1)[0]], writing)
             verdicts_path.write_text(json.dumps(kept, indent=1))
     return {name: kept[name] for name in pictures}
 

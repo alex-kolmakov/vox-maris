@@ -1,0 +1,91 @@
+"""The agent that runs a production: it decides which GPU job to start next, waits for it, looks at
+what came back, and decides again. It can only do what the floor (production.py) allows."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai import Agent, ModelRetry
+
+from voxmaris.agent.writer import Writing, _guarded, _run
+from voxmaris.contracts import SpanKind
+from voxmaris.prompts import load
+
+TURNS = 80
+
+
+class Floor(Protocol):
+    def overview(self) -> dict[str, Any]: ...
+    def submit(self, stage: str, recordings: list[str]) -> dict[str, Any]: ...
+    def wait(self) -> dict[str, Any]: ...
+    def collect(self) -> dict[str, Any]: ...
+    def swap(self, recording: str, spare: str, reason: str) -> dict[str, Any]: ...
+    def assemble(self, recordings: list[str]) -> dict[str, Any]: ...
+    def finished(self) -> bool: ...
+
+
+class Report(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    summary: str = Field(description="what was finished, what failed and why, in a few sentences")
+
+
+def produce(floor: Floor, writing: Writing, refused: type[Exception]) -> Report:
+    """Run the production to its end. Raises AgentStoppedError if the agent gives up or is cut
+    off; everything it finished is saved, and running it again carries on."""
+    words = load("producer")
+    writing = replace(writing, limits=writing.limits.model_copy(update={"agent_turns": TURNS}))
+    agent: Agent[None, Report] = Agent(
+        _guarded(writing), output_type=Report, instructions=words["instructions"], retries=5
+    )
+
+    def step(name: str, act: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        with writing.tracer.span(SpanKind.STEP, name):
+            try:
+                return act()
+            except refused as exc:  # an answer the agent can act on, not a failure
+                return {"refused": str(exc)}
+
+    @agent.tool_plain(sequential=True)
+    def overview() -> dict[str, Any]:
+        """What every recording has and needs, the open job, and the spares."""
+        return step("overview", floor.overview)
+
+    @agent.tool_plain(sequential=True)
+    def submit_job(
+        stage: Literal["still", "clip", "speech"], recordings: list[str]
+    ) -> dict[str, Any]:
+        """Start one GPU job for a stage and these recordings. Returns the job's id at once."""
+        return step("submit_job", lambda: floor.submit(stage, recordings))
+
+    @agent.tool_plain(sequential=True)
+    def wait_for_job() -> dict[str, Any]:
+        """Watch the open job until it ends; returns how it ended."""
+        return step("wait_for_job", floor.wait)
+
+    @agent.tool_plain(sequential=True)
+    def collect_job() -> dict[str, Any]:
+        """Fetch what the ended job made and check it."""
+        return step("collect_job", floor.collect)
+
+    @agent.tool_plain(sequential=True)
+    def swap_recording(recording: str, spare: str, reason: str) -> dict[str, Any]:
+        """Replace a recording that has no tries left with a spare."""
+        return step("swap_recording", lambda: floor.swap(recording, spare, reason))
+
+    @agent.tool_plain(sequential=True)
+    def assemble_teasers(recordings: list[str]) -> dict[str, Any]:
+        """Build, check and publish teasers for recordings that need only that."""
+        return step("assemble_teasers", lambda: floor.assemble(recordings))
+
+    @agent.output_validator
+    def done(report: Report) -> Report:
+        if not floor.finished():
+            raise ModelRetry("The production is not finished; look at the overview and go on.")
+        return report
+
+    result: Report = _run(agent, words["start"], writing, "low")
+    return result
