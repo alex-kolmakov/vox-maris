@@ -23,7 +23,20 @@ project makes them in bulk: **a list of recordings in, one checked teaser for ea
 | 95% within 20 minutes of work each | 57 minutes | **missed**: the judge often gave no answer and was asked again |
 
 The author then marked each finished teaser once. **The automatic checks had passed 10 of 10; the author passed 5.** All five
-fails were for clips that moved too fast and shook, which no check looks for.
+fails were for clips that moved too fast and shook, which no check looked for at the time.
+
+## The checks against a person
+
+| Check | Marked by the author | Bad ones caught | Good ones wrongly rejected |
+|---|---|---|---|
+| Vision model on stills (DeepSeek V4.1 Flash) | 15 stills | 3 of 7 | 0 of 8 |
+| Speed limit on clips, added after `capstone-1` | 19 clips | 8 of 9 | 2 of 10 |
+
+- The vision model sees what doesn't belong (it caught all three intruders in earlier clips: a man, a hand and a fish). It misses
+  more than half of what a person rejects.
+- The speed limit was chosen on the same 19 clips it is scored on, so expect it to do worse on new ones.
+- A second run, `capstone-2`, with longer clips and the speed limit, was stopped unfinished: its first job had
+  six of ten clips rejected by plain measurements, and the hosted judge had become too slow to answer about the others.
 
 ## Where the evidence is
 
@@ -39,7 +52,7 @@ fails were for clips that moved too fast and shook, which no check looks for.
 | Reliability | the run was killed while job `aijob-e00bt5qaf1wd9cvhcs` was running and carried on with the same job: one "submitted" and several "job ended" entries for it in the log of [capstone-1-production.json](evidence/capstone-1-production.json). Tests: [test_production.py](../tests/unit/test_production.py) |
 | Observability | [dashboard](evidence/capstone-1-dashboard.html) (download and open it) with a trace per recording; every step and model call in [capstone-1-events.jsonl](evidence/capstone-1-events.jsonl) |
 | Reproducibility | [docs/production.md](../docs/production.md): setup, model API, bucket, what is pinned; [.env.example](../.env.example) |
-| Quality against people | [teaser-labels.json](evidence/teaser-labels.json) |
+| Quality against people | above, and the marks for `capstone-1`: [teaser-labels.json](evidence/teaser-labels.json) |
 | Sharing | to come |
 
 ## Without a cloud account
