@@ -156,7 +156,8 @@ def measure(folder: Path, job_costs: dict[str, float]) -> dict[str, Any]:
         "p95_minutes": bool(done) and found["p95_minutes"] <= goals["p95_minutes"],
         "usd_per_teaser": bool(done) and found["usd_per_teaser"] <= goals["usd_per_teaser"],
     }
-    return {"run": folder.name, "metrics": found, "slo": goals, "slo_met": checks,
+    return {"run": folder.name, "reused_from": state.get("reused_from", ""),
+            "metrics": found, "slo": goals, "slo_met": checks,
             "jobs": jobs, "teasers": teasers}  # fmt: skip
 
 
@@ -202,6 +203,8 @@ def dashboard(found: dict[str, Any]) -> str:
         _tile("Rejected and made again", str(m["rejected"])),
         _tile("Decisions by the agent", str(m["agent_decisions"])),
     ])  # fmt: skip
+    reused = f"Stills and narration were taken from {found['reused_from']}; cost and time here "
+    reused += "leave them out."
     legend = "".join(f"<span><i class={k}></i>{v}</span>" for k, v in KINDS.items())
     jobs = "".join(
         f"<tr><td>{e(j['name'])}<td>{e(j['job_id'])}<td>{j['files']}<td>{j['waited_s'] / 60:.1f}"
@@ -223,6 +226,7 @@ def dashboard(found: dict[str, Any]) -> str:
     )  # fmt: skip
     return (
         PAGE.replace("@@RUN@@", e(found["run"]))
+        .replace("@@REUSED@@", f"<p>{e(reused)}</p>" if found["reused_from"] else "")
         .replace("@@TILES@@", tiles)
         .replace("@@LEGEND@@", legend)
         .replace("@@COST@@", _bars(found["teasers"], "usd", "${:.3f}"))
@@ -270,7 +274,7 @@ td,th{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--line)
 details{padding:7px 0;border-bottom:1px solid var(--line)}summary{cursor:pointer}
 #tip{position:fixed;display:none;background:var(--ink);color:var(--card);padding:5px 9px;
 border-radius:6px;font-size:13px;pointer-events:none;max-width:260px}
-</style></head><body><main><h1>Production run @@RUN@@</h1><div class=tiles>@@TILES@@</div>
+</style></head><body><main><h1>Production run @@RUN@@</h1>@@REUSED@@<div class=tiles>@@TILES@@</div>
 <section><h2>Cost of each recording, rejected tries included</h2><div class=legend>@@LEGEND@@</div>
 @@COST@@</section>
 <section><h2>Time worked on each recording</h2><p>Waiting for a machine and loading models is in the

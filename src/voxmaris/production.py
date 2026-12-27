@@ -15,6 +15,7 @@ carries on from production.json: finished pictures, clips and teasers are never 
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -32,8 +33,9 @@ PER_ROUND = 2  # still candidates for a recording in one job
 TRIES = {"still": 3, "clip": 3, "speech": 2}  # jobs a recording may be in, per stage
 MAX_LOST_JOBS = 3  # jobs that failed or lost their machine, in the whole run
 MAX_ASKED = 3  # times a job is collected before a missing answer counts as a rejection
-WORKER = {"still": ("stills", ".png", "30m"), "clip": ("wan", ".mp4", "60m"),
-          "speech": ("speech", ".wav", "30m")}  # fmt: skip
+WORKER = {"still": ("stills", ".png"), "clip": ("wan", ".mp4"), "speech": ("speech", ".wav")}
+# minutes a job may take: to load its models, and for each file. Also what must be left to spend
+MINUTES = {"still": (12, 0.5), "clip": (15, 3.0), "speech": (15, 0.1)}
 Assemble = Callable[[dict[str, Any], Path, Path], tuple[dict[str, Any], Path]]
 
 
@@ -74,6 +76,25 @@ class Floor:
             "jobs": [], "log": [],
         }  # fmt: skip
         self._save("opened", {"recordings": len(recordings), "spares": len(spares)})
+
+    def reuse(self, earlier: Path) -> None:
+        """Take the accepted stills and narration of an earlier production, so that only clips
+        and teasers are made. Does nothing in a run that has already begun."""
+        if self.state.get("reused_from") or self.state["jobs"]:
+            return
+        for i, old in json.loads((earlier / "production.json").read_text())["recordings"].items():
+            row = self.state["recordings"].get(i)
+            if row is None:
+                continue
+            row["still"] = old["still"]
+            if old["speech"]:
+                spoken = json.loads((earlier / old["speech"] / "report.json").read_text())
+                if set(spoken) == set(self.scripts[i]):
+                    into = self.folder / "reused-speech" / i
+                    shutil.copytree(earlier / old["speech"], into, dirs_exist_ok=True)
+                    row["speech"] = str(into.relative_to(self.folder))
+        self.state["reused_from"] = earlier.name
+        self._save("reused", {"from": earlier.name})
 
     def _find_job(self) -> None:
         """A run killed while it submitted: keep the job if Nebius had answered, else forget it."""
@@ -162,8 +183,9 @@ class Floor:
         folder.mkdir(exist_ok=True)
         requests = self._requests(stage, recordings)
         (folder / "requests.json").write_text(json.dumps(requests, indent=1))
-        worker, _, timeout = WORKER[stage]
-        settings = replace(self.settings, timeout=timeout)
+        worker, _ = WORKER[stage]
+        load, each = MINUTES[stage]
+        settings = replace(self.settings, timeout=f"{round(load + each * len(requests))}m")
         run_id = f"{self.run_id}-{name}"
         job = {
             "name": name, "stage": stage, "recordings": recordings, "run_id": run_id,
@@ -226,7 +248,7 @@ class Floor:
             return {"job": job["ended"], "note": "nothing was made; submit it again"}
         folder = self.folder / job["name"]
         requests = json.loads((folder / "requests.json").read_text())
-        _, suffix, _ = WORKER[job["stage"]]
+        _, suffix = WORKER[job["stage"]]
         missing = [f"{r['name']}{suffix}" for r in requests
                    if not (folder / f"{r['name']}{suffix}").is_file()]  # fmt: skip
         if missing or not (folder / "report.json").is_file():

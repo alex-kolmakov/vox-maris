@@ -222,6 +222,20 @@ def test_killed_while_submitting(
     assert again.state["recordings"]["a"]["tries"]["still"] == int(answered)
 
 
+def test_a_second_run_reuses_stills_and_narration(
+    tmp_path: Path, limits: Limits, cloud: Cloud, judge: Judge
+) -> None:
+    first = _floor(tmp_path / "one", limits)
+    for stage in ("still", "speech"):
+        _job(first, stage, ["a", "b"])
+    again = _floor(tmp_path / "two", limits)
+    for _ in range(2):  # resuming changes nothing
+        again.reuse(first.folder)
+    assert again.overview()["needs"] == {"clip": ["a", "b"]}
+    assert _job(again, "clip", ["a", "b"])["accepted"] == ["a", "b"]
+    assert again.assemble(["a"]) == {"a": "published"}
+
+
 def test_a_lost_job_costs_no_try_and_is_submitted_again(
     tmp_path: Path, limits: Limits, cloud: Cloud, judge: Judge
 ) -> None:

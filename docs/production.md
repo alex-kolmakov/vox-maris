@@ -7,7 +7,8 @@ voxmaris produce capstone/records.jsonl --id my-run --spares monterey-mars wedde
 ```
 
 Without `--go` it only shows what the run would need. If it is stopped or killed, the same command
-carries on.
+carries on. With `--reuse <run id>` it takes the accepted stills and narration of an earlier run and
+makes only clips and teasers.
 
 ## What happens
 

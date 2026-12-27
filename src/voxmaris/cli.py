@@ -115,6 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
     made.add_argument("records", type=Path, help="JSON lines: id, place, depth_m, biome, ...")
     made.add_argument("--id", required=True, help="the run's id; the same id carries on")
     made.add_argument("--spares", nargs="*", default=[], help="record ids kept in reserve")
+    made.add_argument("--only", nargs="*", default=[], help="only these record ids")
+    made.add_argument("--reuse", default="", help="take stills and narration from this run")
     made.add_argument("--agent", default="tokenfactory-vision", help="agent and judge profile")
     made.add_argument("--runs-dir", type=Path, default=runs_dir())
     made.add_argument("--limits", type=Path, default=None)
@@ -222,6 +224,8 @@ def _produce(args: argparse.Namespace) -> int:
     if commit is None or model is None:
         return 2
     records = [json.loads(x) for x in args.records.read_text().splitlines() if x.strip()]
+    if args.only:
+        records = [r for r in records if r["id"] in {*args.only, *args.spares}]
     known = {r["id"] for r in records}
     if unknown := set(args.spares) - known:
         sys.stderr.write(f"no such records: {sorted(unknown)}\n")
@@ -257,6 +261,8 @@ def _produce(args: argparse.Namespace) -> int:
         [r for r in records if r["id"] not in args.spares],
         [r for r in records if r["id"] in args.spares],
     )
+    if args.reuse:
+        floor.reuse(args.runs_dir / args.reuse)
     if not args.go:
         sys.stdout.write(json.dumps(floor.overview(), indent=2) + "\n")
         return 0
