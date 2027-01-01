@@ -19,6 +19,8 @@ for each out.** An agent runs it.
 `capstone-1`, 27 December 2026: ten recordings and two spares in, ten teasers in the bucket. One
 spare, Monterey, took the place of Fram Strait, whose teaser came out too short.
 
+**[Watch all ten teasers](https://github.com/alex-kolmakov/vox-maris/releases/tag/capstone-1)**, including the five the author failed.
+
 | Goal, written before the run had made a teaser ([slo.yaml](../src/voxmaris/slo.yaml)) | Result | |
 |---|---|---|
 | At least 90% published | 10 of 10 | met |

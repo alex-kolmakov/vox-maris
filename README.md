@@ -34,6 +34,8 @@ problem, the run, and where the evidence for each criterion is.
 
 ![Teaser frames](docs/images/teaser-frames.jpg)
 
+[Watch ten teasers](https://github.com/alex-kolmakov/vox-maris/releases/tag/capstone-1) made in one production run, with the author's mark for each.
+
 ## From a link to a video
 
 No GPU, cloud account or language model needed. You need git, [uv](https://docs.astral.sh/uv/),
