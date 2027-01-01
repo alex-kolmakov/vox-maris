@@ -24,6 +24,10 @@ entry, so an interrupted run resumes without repeating finished work, plus retri
 spend budget and a trace (`events.jsonl`). A run writes its results to `runs/<id>/` in the data
 folder.
 
+A chunk that fails is skipped and counted. If too many fail (`max_dead_fraction` in `limits.yaml`),
+the run fails: a recording whose sounds could not be found is not one without sounds. If the whale
+models fail, no whale is named and the run carries a warning.
+
 ## Layers
 
 A module may import only from layers below it. import-linter enforces this in `make check`.
@@ -58,12 +62,14 @@ contracts
   writing scripts, behind a spend and turn guard.
 - `nebius_run`, `stills`, `clips`, `speech`: one GPU job, and what each kind of job is asked for and
   how its results are checked. `production`: teasers in bulk (see [production.md](production.md)).
-- `workflow`: runs the pipeline for one recording. `cli`: the `voxmaris` command. `app`: the library.
+- `workflow`: runs the pipeline for one recording. `cli`: the `voxmaris` command. `app`: the
+  library.
 - `brand`: the logo and palette, computed from the magma spectrogram colours.
 
 The core stays free of torch and tensorflow. Models run in the separate `workers/` environment:
 `narrate.py` (Kokoro voice, checked by listening back with Whisper) and `whales.py` (Google's
-humpback and multispecies whale models). `workers/stills`, `workers/wan` and `workers/speech` run in GPU jobs.
+humpback and multispecies whale models). `workers/stills`, `workers/wan` and `workers/speech` run in
+GPU jobs.
 
 ## Data folder
 

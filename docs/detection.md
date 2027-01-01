@@ -1,8 +1,8 @@
 # How sounds are found
 
 Detection is plain signal processing in `src/voxmaris/detection.py`. Every setting is a constant or
-derived from the sample rate, so nothing is tuned per recording. Naming comes later and is covered by
-`sources.yaml`.
+derived from the sample rate, so nothing is tuned per recording. Naming comes later and is covered
+by `sources.yaml`.
 
 ## 1. Chunks and two resolutions
 
@@ -15,8 +15,8 @@ The audio is processed in 10-minute chunks. Each chunk becomes a spectrogram twi
 
 ## 2. Background and patches
 
-- **Background:** for each pitch row, the 20th percentile of its level over a sliding 3-minute window,
-  every 30 s. Slow changes such as weather, distant ships or a chorus become part of it.
+- **Background:** for each pitch row, the 20th percentile of its level over a sliding 3-minute
+  window, every 30 s. Slow changes such as weather, distant ships or a chorus become part of it.
 - **Excess:** a pixel's level minus the background, smoothed 3×3. Pixels more than 9 dB above count.
 - **Patches:** small holes are closed, and each connected region becomes a patch, a box with its own
   start, end, low and high pitch and peak excess. Regions shorter than the scale's minimum are only
@@ -64,8 +64,10 @@ A separate finder covers clicks and knocks:
 ## What a page shows
 
 A listening page lists clear sounds and short bursts, grouped by centre pitch: low (below 250 Hz),
-mid, and high (above 2 kHz). Named kinds come first. Sounds that failed the clear test are counted
-in the run's funnel (`summary.json`) but not shown.
+mid, and high (above 2 kHz). Named kinds come first. Within a group, clear sounds are shown longest
+first and short bursts strongest first; a sound's number, and so its link, follows its place in the
+recording. Sounds that failed the clear test are counted in the run's funnel (`summary.json`) but
+not shown.
 
 ## Compared with Raven
 
@@ -73,5 +75,5 @@ Raven Pro is an interactive tool. An analyst sets a detector, such as the band-l
 detector, for one target: a band, a threshold and a duration. They then review its selections. Vox
 Maris instead finds everything that stands out, with fixed settings. It names only what frozen rules
 and pretrained models support, and leaves the rest to listeners. Answers download in Raven's
-selection-table format, with `Begin File`, `File Offset (s)`, `Begin Date` and `Begin Clock Time`, so
-they open in Raven against the original files.
+selection-table format, with `Begin File`, `File Offset (s)`, `Begin Date` and `Begin Clock Time`,
+so they open in Raven against the original files.

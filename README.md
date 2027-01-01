@@ -19,14 +19,14 @@ problem, the run, and where the evidence for each criterion is.
 ## What you get
 
 - **A library** of recordings on a map, each with its place, depth and date.
-- **A listening page** per recording: every sound found, grouped by kind, best first. Play one and
-  tap what you think made it. Answers are saved to a database and download as a Raven selection
-  table.
+- **A listening page** per recording: every sound found, grouped by kind, the longest calls first.
+  Play one and tap what you think made it. Answers are saved to a database and download as a Raven
+  selection table.
 - **Traceable sounds.** Each sound names the original file it came from, the time in that file and
   the UTC clock time, so anyone can check it against the source data.
 - **Shareable sounds.** Every sound has its own link, to ask someone what it is.
-- **A teaser video** (optional): a vertical short of 35–55 s that opens on the recording's most striking
-  call, shows where it was made and plays what was found.
+- **A teaser video** (optional): a vertical short of 35–55 s that opens on the recording's most
+  striking call, shows where it was made and plays what was found.
 
 | Listening page | A shared sound | On a phone |
 |---|---|---|
@@ -36,9 +36,9 @@ problem, the run, and where the evidence for each criterion is.
 
 ## From a link to a video
 
-No GPU, cloud account or language model needed. You need git, [uv](https://docs.astral.sh/uv/), ffmpeg and
-about 8 GB of disk. Tested on a Mac with Apple silicon; Linux has its own package list, but this path has
-not been run there.
+No GPU, cloud account or language model needed. You need git, [uv](https://docs.astral.sh/uv/),
+ffmpeg and about 8 GB of disk. Tested on a Mac with Apple silicon; Linux has its own package list,
+but this path has not been run there.
 
 ```sh
 git clone https://github.com/alex-kolmakov/vox-maris && cd vox-maris
@@ -50,8 +50,9 @@ echo '{"place": "Northwestern Hawaiian Islands", "lat": 22.66, "lon": -161.04, "
 uv run voxmaris run ../reef.flac --id reef --video --meta ../reef.json --title "A reef off Hawaii"
 ```
 
-The video is `../vox-maris-data/runs/reef/artifacts/video.mp4`: a minute, narrated, with the sounds it found.
-It takes about two minutes, plus the first run's download of the voice and listening models (about 3.5 GB).
+The video is `../vox-maris-data/runs/reef/artifacts/video.mp4`: a minute, narrated, with the sounds
+it found. Analysis and video take two to three minutes, plus the first run's download of the voice
+and listening models (about 3.5 GB).
 
 For the **vertical teaser**, give the same run any short underwater clip to play over:
 
@@ -59,8 +60,9 @@ For the **vertical teaser**, give the same run any short underwater clip to play
 uv run voxmaris teaser ../vox-maris-data/runs/reef --id reef-teaser --format vertical --agent none --background clip.mp4
 ```
 
-`--agent none` writes the script from a template; a model profile from `src/voxmaris/models.yaml` writes a better one.
-Making the clips too, for many recordings at once, needs GPU jobs: see [docs/production.md](docs/production.md).
+`--agent none` writes the script from a template; a model profile from `src/voxmaris/models.yaml`
+writes a better one. Making the clips too, for many recordings at once, needs GPU jobs: see
+[docs/production.md](docs/production.md).
 
 ## The library
 
@@ -76,10 +78,10 @@ make down                    # stop it
 
 Then open the library and press **Add recording** (WAV or FLAC, a file or a link).
 
-A teaser also needs a background clip for the place or depth (see [docs/backgrounds.md](docs/backgrounds.md)).
-Its script is written by a local model in LM Studio, or from a template with `VOXMARIS_TEASER_AGENT=none` in
-`.env`. Without a clip a recording still gets its listening page. For whales to be named, run
-`make whale-models` once.
+A teaser also needs a background clip for the place or depth (see
+[docs/backgrounds.md](docs/backgrounds.md)). Its script is written by a local model in LM Studio, or
+from a template with `VOXMARIS_TEASER_AGENT=none` in `.env`. Without a clip a recording still gets
+its listening page. For whales to be named, run `make whale-models` once.
 
 ## How it works
 
@@ -92,10 +94,23 @@ Its script is written by a local model in LM Studio, or from a template with `VO
 4. **Publish** the listening page, and optionally write, voice and render the teaser. See
    [docs/teaser.md](docs/teaser.md).
 
-The language model never detects or names anything: it picks which claims to lead with and writes the
-narration, and code checks every line before it is used.
+The language model never detects or names anything: it picks which claims to lead with and writes
+the narration, and code checks every line before it is used.
+
+## Documentation
+
+| Page | What it covers |
+|---|---|
+| [capstone/README.md](capstone/README.md) | The capstone: the problem, the run, its results and the evidence |
+| [docs/production.md](docs/production.md) | Teasers in bulk: the agent, GPU jobs on Nebius, setup, cost, what is pinned |
+| [docs/teaser.md](docs/teaser.md) | What a teaser shows, and how its script and voice are checked |
+| [docs/backgrounds.md](docs/backgrounds.md) | Where the underwater clips come from |
+| [docs/detection.md](docs/detection.md) | How sounds are found, and how that compares with Raven |
+| [docs/architecture.md](docs/architecture.md) | Services, pipeline, code layers, data folder |
 
 ## Development
+
+Python 3.12.
 
 ```sh
 make setup         # install dependencies and the pre-commit hooks
@@ -105,14 +120,21 @@ make setup-media   # the separate environment for narration and the whale models
 make whale-models  # download the whale models themselves (129 MB)
 ```
 
-Python 3.12. The command line does everything the app does and more: `voxmaris run`, `voxmaris teaser`,
-and, for teasers in bulk ([docs/production.md](docs/production.md)), `voxmaris prepare`, `produce` and `report`
-(`--help` on each). How the code is organised is in
-[docs/architecture.md](docs/architecture.md).
+The command line does everything the app does, and more (`--help` on each):
+
+| Command | What it does |
+|---|---|
+| `voxmaris run` | analyse one recording |
+| `voxmaris teaser` | make a teaser from a finished analysis |
+| `voxmaris prepare` | download and analyse a list of recordings |
+| `voxmaris scenes` | have the agent describe the seabed at each place |
+| `voxmaris produce` | make a teaser for each recording on the list, on Nebius |
+| `voxmaris report` | cost, time and goals of a production run |
 
 ## Data and credits
 
-The example recordings are from NOAA's passive acoustic archive (NCEI, Google Cloud public data) and, for
-Monterey Bay, MBARI's Pacific Ocean Sound Recordings (AWS open data, CC BY 4.0). Each recording's original files are linked from its page.
+The example recordings are from NOAA's passive acoustic archive (NCEI, Google Cloud public data)
+and, for Monterey Bay, MBARI's Pacific Ocean Sound Recordings (AWS open data, CC BY 4.0). Each
+recording's original files are linked from its page.
 
-Licence: MIT.
+Licence: [MIT](LICENSE).

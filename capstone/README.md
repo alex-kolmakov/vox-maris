@@ -4,18 +4,20 @@ DataTalksClub, *Production AI Agents for Generative Media*. **Standard track.**
 
 ## The problem
 
-Research groups have published years of underwater recordings. Almost nobody listens to them: a file lasts hours, most of it
-sounds like noise, and an archive page shows a filename and a date. Vox Maris finds the sounds in a recording and
-asks people to help name them. For that, someone first has to stop and listen.
+Research groups have published years of underwater recordings. Almost nobody listens to them: a file
+lasts hours, most of it sounds like noise, and an archive page shows a filename and a date. Vox
+Maris finds the sounds in a recording and asks people to help name them. For that, someone first has
+to stop and listen.
 
-A short vertical video does that job: it opens on the recording's best sound, shows where it was made and
-what was found. Making one by hand takes video, narration and care not to claim more than the evidence allows. This
-project makes them in bulk: **a list of recordings in, one checked teaser for each out.** An agent runs it.
+A short vertical video does that job: it opens on the recording's best sound, shows where it was
+made and what was found. Making one by hand takes video, narration and care not to claim more than
+the evidence allows. This project makes them in bulk: **a list of recordings in, one checked teaser
+for each out.** An agent runs it.
 
 ## The run to look at
 
-`capstone-1`, 27 December 2026: ten recordings and two spares in, ten teasers in the bucket. One spare, Monterey,
-took the place of Fram Strait, whose teaser came out too short.
+`capstone-1`, 27 December 2026: ten recordings and two spares in, ten teasers in the bucket. One
+spare, Monterey, took the place of Fram Strait, whose teaser came out too short.
 
 | Goal, written before the run had made a teaser ([slo.yaml](../src/voxmaris/slo.yaml)) | Result | |
 |---|---|---|
@@ -23,16 +25,18 @@ took the place of Fram Strait, whose teaser came out too short.
 | At most $0.40 per teaser | $0.18 | met |
 | 95% within 20 minutes of work each | 57 minutes | **missed**: the judge often gave no answer and was asked again |
 
-The author then marked each finished teaser once. **The automatic checks had passed 10 of 10; the author passed 5.** All five
-fails were for clips that moved too fast and shook, which no check looked for at the time.
+The author then marked each finished teaser once. **The automatic checks had passed 10 of 10; the
+author passed 5.** All five fails were for clips that moved too fast and shook, which no check
+looked for at the time.
 
 Counting only the five the author passed, a teaser cost $0.35.
 
-**Two differences from what this repository makes today.** Monterey was analysed by an experimental version of the sound finder that
-was never merged. Its teaser says "more than nine thousand five hundred" sounds; the submitted code finds
-7,868, and [records.jsonl](records.jsonl) has a new script that says so. Clips now play at their own frame rate and are
-longer, so a rebuilt teaser doesn't match the published one frame by frame. The second spare, from the Weddell Sea, was
-never used and is no longer in the records: its archive offers no direct link to the files.
+**Two differences from what this repository makes today.** Monterey was analysed by an experimental
+version of the sound finder that was never merged. Its teaser says "more than nine thousand five
+hundred" sounds; the submitted code finds 7,868, and [records.jsonl](records.jsonl) has a new script
+that says so. Clips now play at their own frame rate and are longer, so a rebuilt teaser doesn't
+match the published one frame by frame. The second spare, from the Weddell Sea, was never used and
+is no longer in the records: its archive offers no direct link to the files.
 
 ## The checks against a person
 
@@ -41,11 +45,13 @@ never used and is no longer in the records: its archive offers no direct link to
 | Vision model on stills (DeepSeek V4.1 Flash) | 15 stills | 3 of 7 | 0 of 8 |
 | Speed limit on clips, added after `capstone-1` | 19 clips | 8 of 9 | 2 of 10 |
 
-- The vision model sees what doesn't belong (it caught all three intruders in earlier clips: a man, a hand and a fish). It misses
-  more than half of what a person rejects.
-- The speed limit was chosen on the same 19 clips it is scored on, so expect it to do worse on new ones.
-- A second run, `capstone-2`, with longer clips and the speed limit, was stopped unfinished: its first job had
-  six of ten clips rejected by plain measurements, and the hosted judge had become too slow to answer about the others.
+- The vision model sees what doesn't belong (it caught all three intruders in earlier clips: a man,
+  a hand and a fish). It misses more than half of what a person rejects.
+- The speed limit was chosen on the same 19 clips it is scored on, so expect it to do worse on new
+  ones.
+- A second run, `capstone-2`, with longer clips and the speed limit, was stopped unfinished: its
+  first job had six of ten clips rejected by plain measurements, and the hosted judge had become too
+  slow to answer about the others.
 
 ## Where the evidence is
 
@@ -66,12 +72,13 @@ never used and is no longer in the records: its archive offers no direct link to
 
 ## Without a cloud account
 
-To get a real video from a public recording, see [the README](../README.md#from-a-link-to-a-video). To see the agent work:
+To get a real video from a public recording, see [the README](../README.md#from-a-link-to-a-video).
+To see the agent work:
 
 ```sh
 make setup
 uv run pytest tests/unit/test_production.py
 ```
 
-The agent works through a small production, including a killed run, a lost job and a judge that never answers.
-Nebius, the bucket and the models are stand-ins.
+The agent works through a small production, including a killed run, a lost job and a judge that
+never answers. Nebius, the bucket and the models are stand-ins.
